@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import {
   DEPLOY_STEPS,
   STEP_DURATION_MS,
@@ -7,67 +8,48 @@ import {
   type SourceChange,
   type StepView,
 } from './deployment-types'
-import { getSourceChanges } from './source-org'
 
 const RUN_DURATION_MS = DEPLOY_STEPS.length * STEP_DURATION_MS
+const COLUMNS = 'id, name, source, target, status, changes, created_at, started_at, finished_at'
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+// Postgres unique_violation, raised by deployments_one_running_per_target_idx.
+const UNIQUE_VIOLATION = '23505'
 
-type DeploymentStore = {
-  deployments: Deployment[]
+type DeploymentRow = {
+  id: string
+  name: string
+  source: Deployment['source']
+  target: Deployment['target']
+  status: Deployment['status']
+  changes: SourceChange[]
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
 }
 
-// Versioned key so hot reloads never reuse a store shaped by an earlier schema.
-const globalForStore = globalThis as typeof globalThis & {
-  __opendeployStoreV3?: DeploymentStore
-}
+// Every function runs with the caller's Supabase session, so row-level security
+// limits reads and writes to the signed-in user's deployments.
+export type DeploymentDb = SupabaseClient
 
-function getStore(): DeploymentStore {
-  globalForStore.__opendeployStoreV3 ??= {
-    deployments: createSeedDeployments(Date.now()),
+export class DeploymentStoreError extends Error {
+  constructor(action: string, cause: unknown) {
+    super(`Could not ${action}.`, { cause })
+    this.name = 'DeploymentStoreError'
   }
-  return globalForStore.__opendeployStoreV3
 }
 
-function createSeedDeployments(now: number): Deployment[] {
-  const minutesAgo = (minutes: number) =>
-    new Date(now - minutes * 60_000).toISOString()
-
-  const succeeded = (
-    name: string,
-    source: Deployment['source'],
-    target: Deployment['target'],
-    changes: Deployment['changes'],
-    ageMinutes: number,
-  ): Deployment => ({
-    id: crypto.randomUUID(),
-    name,
-    source,
-    target,
-    status: 'succeeded',
-    changes,
-    createdAt: minutesAgo(ageMinutes + 2),
-    startedAt: minutesAgo(ageMinutes + 1),
-    finishedAt: minutesAgo(ageMinutes),
-  })
-
-  return [
-    succeeded('Opportunity stage update', 'dev', 'qa', getSourceChanges('dev').slice(0, 2), 45),
-    succeeded('Account validation rules', 'qa', 'uat', getSourceChanges('qa').slice(0, 2), 180),
-    succeeded('Quote PDF template', 'uat', 'prod', getSourceChanges('uat'), 4320),
-  ]
-}
-
-function settleDeployment(deployment: Deployment, now: number): void {
-  if (deployment.status !== 'running' || deployment.startedAt === null) return
-
-  const startedAt = Date.parse(deployment.startedAt)
-  if (now - startedAt < RUN_DURATION_MS) return
-
-  deployment.status = 'succeeded'
-  deployment.finishedAt = new Date(startedAt + RUN_DURATION_MS).toISOString()
-}
-
-function settleAll(now: number): void {
-  getStore().deployments.forEach((deployment) => settleDeployment(deployment, now))
+function fromRow(row: DeploymentRow): Deployment {
+  return {
+    id: row.id,
+    name: row.name,
+    source: row.source,
+    target: row.target,
+    status: row.status,
+    changes: row.changes,
+    createdAt: row.created_at,
+    startedAt: row.started_at,
+    finishedAt: row.finished_at,
+  }
 }
 
 function toView(deployment: Deployment, now: number): DeploymentView {
@@ -77,7 +59,6 @@ function toView(deployment: Deployment, now: number): DeploymentView {
     deployment.status === 'running'
       ? Math.floor(elapsedMs / STEP_DURATION_MS)
       : null
-
   const steps: StepView[] = DEPLOY_STEPS.map((label, index) => {
     if (deployment.status === 'succeeded') return { label, state: 'done' }
     if (activeIndex === null) return { label, state: 'pending' }
@@ -85,99 +66,156 @@ function toView(deployment: Deployment, now: number): DeploymentView {
     if (index === activeIndex) return { label, state: 'active' }
     return { label, state: 'pending' }
   })
-
   return { ...deployment, steps }
 }
 
-export function listDeployments(now = Date.now()): DeploymentView[] {
-  settleAll(now)
-  return getStore()
-    .deployments.map((deployment) => toView(deployment, now))
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+// Marks runs that have been going for the full simulated duration as succeeded.
+async function settleAll(db: DeploymentDb, now: number): Promise<void> {
+  const cutoff = new Date(now - RUN_DURATION_MS).toISOString()
+  const { data, error } = await db
+    .from('deployments')
+    .select('id, started_at')
+    .eq('status', 'running')
+    .lte('started_at', cutoff)
+  if (error) throw new DeploymentStoreError('load deployments', error)
+
+  for (const row of data as Pick<DeploymentRow, 'id' | 'started_at'>[]) {
+    if (row.started_at === null) continue
+    const finishedAt = new Date(Date.parse(row.started_at) + RUN_DURATION_MS).toISOString()
+    const { error: updateError } = await db
+      .from('deployments')
+      .update({ status: 'succeeded', finished_at: finishedAt })
+      .eq('id', row.id)
+      .eq('status', 'running')
+    if (updateError) throw new DeploymentStoreError('update deployments', updateError)
+  }
 }
 
-export function getDeployment(id: string, now = Date.now()): DeploymentView | null {
-  settleAll(now)
-  const deployment = getStore().deployments.find((candidate) => candidate.id === id)
+async function findDeployment(db: DeploymentDb, id: string): Promise<Deployment | null> {
+  if (!UUID_PATTERN.test(id)) return null
+  const { data, error } = await db
+    .from('deployments')
+    .select(COLUMNS)
+    .eq('id', id)
+    .maybeSingle()
+  if (error) throw new DeploymentStoreError('load the deployment', error)
+  return data ? fromRow(data as DeploymentRow) : null
+}
+
+export async function listDeployments(
+  db: DeploymentDb,
+  now = Date.now(),
+): Promise<DeploymentView[]> {
+  await settleAll(db, now)
+  const { data, error } = await db
+    .from('deployments')
+    .select(COLUMNS)
+    .order('created_at', { ascending: false })
+    .limit(200)
+  if (error) throw new DeploymentStoreError('load deployments', error)
+  return (data as DeploymentRow[]).map((row) => toView(fromRow(row), now))
+}
+
+export async function getDeployment(
+  db: DeploymentDb,
+  id: string,
+  now = Date.now(),
+): Promise<DeploymentView | null> {
+  await settleAll(db, now)
+  const deployment = await findDeployment(db, id)
   return deployment ? toView(deployment, now) : null
 }
 
-export function createDeployment(
+export async function createDeployment(
+  db: DeploymentDb,
+  userId: string,
   input: NewDeployment,
   now = Date.now(),
-): DeploymentView {
-  const deployment: Deployment = {
-    id: crypto.randomUUID(),
-    name: input.name,
-    source: input.source,
-    target: input.target,
-    status: 'draft',
-    changes: [],
-    createdAt: new Date(now).toISOString(),
-    startedAt: null,
-    finishedAt: null,
-  }
-  getStore().deployments.push(deployment)
-  return toView(deployment, now)
+): Promise<DeploymentView> {
+  const { data, error } = await db
+    .from('deployments')
+    .insert({
+      user_id: userId,
+      name: input.name,
+      source: input.source,
+      target: input.target,
+      status: 'draft',
+      changes: [],
+    })
+    .select(COLUMNS)
+    .single()
+  if (error) throw new DeploymentStoreError('create the deployment', error)
+  return toView(fromRow(data as DeploymentRow), now)
 }
 
-export type QueueDeploymentResult =
+type DraftUpdateResult =
   | { ok: true; deployment: DeploymentView }
   | { ok: false; reason: 'not_found' | 'not_draft' }
+
+// Updates a deployment only while it is still a draft, in a single statement.
+async function updateDraft(
+  db: DeploymentDb,
+  id: string,
+  values: { changes: SourceChange[]; status?: 'queued' },
+  now: number,
+): Promise<DraftUpdateResult> {
+  if (!UUID_PATTERN.test(id)) return { ok: false, reason: 'not_found' }
+  const { data, error } = await db
+    .from('deployments')
+    .update(values)
+    .eq('id', id)
+    .eq('status', 'draft')
+    .select(COLUMNS)
+    .maybeSingle()
+  if (error) throw new DeploymentStoreError('update the deployment', error)
+  if (data) return { ok: true, deployment: toView(fromRow(data as DeploymentRow), now) }
+  const existing = await findDeployment(db, id)
+  return { ok: false, reason: existing ? 'not_draft' : 'not_found' }
+}
+
+export type QueueDeploymentResult = DraftUpdateResult
 
 export function queueDeployment(
+  db: DeploymentDb,
   id: string,
   changes: SourceChange[],
   now = Date.now(),
-): QueueDeploymentResult {
-  const deployment = getStore().deployments.find((candidate) => candidate.id === id)
-  if (!deployment) return { ok: false, reason: 'not_found' }
-  if (deployment.status !== 'draft') return { ok: false, reason: 'not_draft' }
-
-  deployment.changes = changes
-  deployment.status = 'queued'
-  return { ok: true, deployment: toView(deployment, now) }
+): Promise<QueueDeploymentResult> {
+  return updateDraft(db, id, { changes, status: 'queued' }, now)
 }
 
-export type SaveSelectionResult =
-  | { ok: true; deployment: DeploymentView }
-  | { ok: false; reason: 'not_found' | 'not_draft' }
+export type SaveSelectionResult = DraftUpdateResult
 
 export function saveSelection(
+  db: DeploymentDb,
   id: string,
   changes: SourceChange[],
   now = Date.now(),
-): SaveSelectionResult {
-  const deployment = getStore().deployments.find((candidate) => candidate.id === id)
-  if (!deployment) return { ok: false, reason: 'not_found' }
-  if (deployment.status !== 'draft') return { ok: false, reason: 'not_draft' }
-
-  deployment.changes = changes
-  return { ok: true, deployment: toView(deployment, now) }
+): Promise<SaveSelectionResult> {
+  return updateDraft(db, id, { changes }, now)
 }
 
 export type StartDeploymentResult =
   | { ok: true; deployment: DeploymentView }
   | { ok: false; reason: 'not_found' | 'not_queued' | 'environment_busy' }
 
-export function startDeployment(
+export async function startDeployment(
+  db: DeploymentDb,
   id: string,
   now = Date.now(),
-): StartDeploymentResult {
-  settleAll(now)
-  const { deployments } = getStore()
-
-  const deployment = deployments.find((candidate) => candidate.id === id)
-  if (!deployment) return { ok: false, reason: 'not_found' }
-  if (deployment.status !== 'queued') return { ok: false, reason: 'not_queued' }
-
-  const environmentBusy = deployments.some(
-    (candidate) =>
-      candidate.target === deployment.target && candidate.status === 'running',
-  )
-  if (environmentBusy) return { ok: false, reason: 'environment_busy' }
-
-  deployment.status = 'running'
-  deployment.startedAt = new Date(now).toISOString()
-  return { ok: true, deployment: toView(deployment, now) }
+): Promise<StartDeploymentResult> {
+  await settleAll(db, now)
+  if (!UUID_PATTERN.test(id)) return { ok: false, reason: 'not_found' }
+  const { data, error } = await db
+    .from('deployments')
+    .update({ status: 'running', started_at: new Date(now).toISOString() })
+    .eq('id', id)
+    .eq('status', 'queued')
+    .select(COLUMNS)
+    .maybeSingle()
+  if (error?.code === UNIQUE_VIOLATION) return { ok: false, reason: 'environment_busy' }
+  if (error) throw new DeploymentStoreError('start the deployment', error)
+  if (data) return { ok: true, deployment: toView(fromRow(data as DeploymentRow), now) }
+  const existing = await findDeployment(db, id)
+  return { ok: false, reason: existing ? 'not_queued' : 'not_found' }
 }

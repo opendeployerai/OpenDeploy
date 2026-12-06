@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { startDeployment, type StartDeploymentResult } from '@/lib/deployment-store'
+import { requireUser, withStoreErrors } from '@/lib/supabase/route-auth'
 
 type FailureReason = Extract<StartDeploymentResult, { ok: false }>['reason']
 
@@ -20,14 +21,16 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params
-  const result = startDeployment(id)
-
-  if (!result.ok) {
-    return NextResponse.json(
-      { error: FAILURE_MESSAGE[result.reason] },
-      { status: FAILURE_STATUS[result.reason] },
-    )
-  }
-
-  return NextResponse.json({ deployment: result.deployment })
+  const auth = await requireUser()
+  if (!auth.ok) return auth.response
+  return withStoreErrors(async () => {
+    const result = await startDeployment(auth.db, id)
+    if (!result.ok) {
+      return NextResponse.json(
+        { error: FAILURE_MESSAGE[result.reason] },
+        { status: FAILURE_STATUS[result.reason] },
+      )
+    }
+    return NextResponse.json({ deployment: result.deployment })
+  })
 }

@@ -28,8 +28,10 @@ export async function POST(request: Request) {
     password,
     options: {
       data: { display_name: name.trim() },
+      // The dev override never applies in production builds.
       emailRedirectTo:
-        process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL ??
+        (process.env.NODE_ENV !== 'production' &&
+          process.env.NEXT_PUBLIC_DEV_SUPABASE_REDIRECT_URL) ||
         new URL('/auth/callback?next=/dashboard', request.url).toString(),
     },
   })

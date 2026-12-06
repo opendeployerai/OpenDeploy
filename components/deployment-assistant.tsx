@@ -45,14 +45,29 @@ export function DeploymentAssistant({ userName }: { userName: string }) {
   const loadedConversationId = useRef<string | null>(null)
 
   const conversationKey = activeId ? `/api/chats/${activeId}` : null
-  const { data: activeConversation, error: conversationError, mutate: mutateConversation } =
+  const { data: activeConversation, error: conversationError } =
     useSWR<ConversationResponse>(conversationKey, fetchJson)
+  // The server loads history from the database and saves both sides of the
+  // exchange, so the request carries only the conversation id and the new message.
   const transport = useMemo(
-    () => new DefaultChatTransport({ api: `/api/assistant?conversationId=${encodeURIComponent(activeId ?? '')}` }),
-    [activeId],
+    () =>
+      new DefaultChatTransport<DeploymentAssistantUIMessage>({
+        api: '/api/assistant',
+        prepareSendMessagesRequest: ({ messages: outgoing, body }) => ({
+          body: { conversationId: body?.conversationId, message: outgoing[outgoing.length - 1] },
+        }),
+      }),
+    [],
   )
+  // One chat instance for the page. Switching conversations replaces its messages,
+  // so a message sent right after creating a conversation is not lost.
   const { messages, setMessages, sendMessage, status, error: assistantError, stop } =
-    useChat<DeploymentAssistantUIMessage>({ id: activeId ?? 'new-conversation', transport })
+    useChat<DeploymentAssistantUIMessage>({
+      transport,
+      onFinish: () => {
+        void mutateCache((key) => typeof key === 'string' && key.startsWith('/api/chats'))
+      },
+    })
 
   const conversations = listData?.conversations ?? []
   const filteredConversations = conversations.filter((conversation) =>
@@ -78,32 +93,8 @@ export function DeploymentAssistant({ userName }: { userName: string }) {
     loadedConversationId.current = activeId
   }, [activeId, activeConversation, setMessages])
 
-  useEffect(() => {
-    if (!activeId || status !== 'ready') return
-    const lastAssistantMessage = [...messages].reverse().find((message) => message.role === 'assistant')
-    if (!lastAssistantMessage) return
-
-    let cancelled = false
-    void fetch(`/api/chats/${activeId}/messages`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: lastAssistantMessage }),
-    }).then(async (response) => {
-      if (!response.ok) throw new Error(await readErrorMessage(response, 'Could not save the assistant reply.'))
-      if (cancelled) return
-      setSavingError(null)
-      void mutateList()
-      void mutateConversation()
-    }).catch((saveError: unknown) => {
-      if (!cancelled) setSavingError(saveError instanceof Error ? saveError.message : 'Could not save the assistant reply.')
-    })
-
-    return () => {
-      cancelled = true
-    }
-  }, [activeId, messages, mutateConversation, mutateList, status])
-
   async function createConversation() {
+    if (isBusy) void stop()
     setSavingError(null)
     const response = await fetch('/api/chats', { method: 'POST' })
     if (!response.ok) throw new Error(await readErrorMessage(response, 'Could not start a conversation.'))
@@ -121,40 +112,28 @@ export function DeploymentAssistant({ userName }: { userName: string }) {
     if (!trimmed || isBusy) return
     setSavingError(null)
 
-    if (!activeId) {
+    let conversationId = activeId
+    if (!conversationId) {
       try {
-        await createConversation()
-        setDraft(trimmed)
+        conversationId = await createConversation()
       } catch (createError) {
         setSavingError(createError instanceof Error ? createError.message : 'Could not start a conversation.')
+        return
       }
-      return
     }
 
-    try {
-      const conversationId = activeId
-      const userMessage = {
-        id: crypto.randomUUID(),
-        role: 'user',
-        parts: [{ type: 'text', text: trimmed }],
-      }
-      const saveResponse = await fetch(`/api/chats/${conversationId}/messages`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: userMessage }),
-      })
-      if (!saveResponse.ok) {
-        throw new Error(await readErrorMessage(saveResponse, 'Could not save your message.'))
-      }
+    setDraft('')
+    void sendMessage({ text: trimmed }, { body: { conversationId } })
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }
 
-      setDraft('')
-      sendMessage({ text: trimmed })
-      void mutateList()
-      void mutateConversation()
-      requestAnimationFrame(() => textareaRef.current?.focus())
-    } catch (sendError) {
-      setSavingError(sendError instanceof Error ? sendError.message : 'Could not send your message.')
-    }
+  function openConversation(id: string) {
+    if (isBusy) void stop()
+    setMessages([])
+    loadedConversationId.current = null
+    setActiveId(id)
+    setSidebarOpen(false)
+    setSavingError(null)
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -177,6 +156,7 @@ export function DeploymentAssistant({ userName }: { userName: string }) {
       return
     }
     if (activeId === id) {
+      if (isBusy) void stop()
       setActiveId(null)
       setMessages([])
       loadedConversationId.current = null
@@ -232,7 +212,7 @@ export function DeploymentAssistant({ userName }: { userName: string }) {
             {!listData && !listError ? <p className="px-2 py-3 text-sm text-muted-foreground">Loading history…</p> : null}
             {filteredConversations.map((conversation) => (
               <div key={conversation.id} className={`group flex items-center gap-1 rounded-lg ${activeId === conversation.id ? 'bg-accent text-accent-foreground' : 'text-foreground hover:bg-accent/70'}`}>
-                <button type="button" onClick={() => { setMessages([]); loadedConversationId.current = null; setActiveId(conversation.id); setSidebarOpen(false); setSavingError(null) }} className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-left">
+                <button type="button" onClick={() => openConversation(conversation.id)} className="flex min-w-0 flex-1 flex-col gap-1 px-3 py-2.5 text-left">
                   <span className="truncate text-sm font-medium">{conversation.title}</span>
                   <span className="text-xs text-muted-foreground">{shortDate(conversation.updated_at)}</span>
                 </button>
@@ -296,7 +276,7 @@ export function DeploymentAssistant({ userName }: { userName: string }) {
                   </article>
                 ))}
                 {isBusy ? <div className="flex items-center gap-3 text-sm text-muted-foreground"><span className="flex size-8 items-center justify-center rounded-full border border-border bg-card"><Bot className="size-4" /></span><span className="animate-pulse">Working through the deployment steps…</span></div> : null}
-                {assistantError ? <p role="alert" className="ml-11 text-sm text-destructive">The assistant could not complete that request. Your message is saved; you can try again.</p> : null}
+                {assistantError ? <p role="alert" className="ml-11 text-sm text-destructive">The assistant could not complete that request. Please try again.</p> : null}
                 {savingError ? <p role="alert" className="ml-11 text-sm text-destructive">{savingError}</p> : null}
               </div>
             )}
@@ -305,13 +285,13 @@ export function DeploymentAssistant({ userName }: { userName: string }) {
           <div className="shrink-0 px-4 pb-4 pt-2 md:px-8 md:pb-6">
             <form onSubmit={(event) => void handleSubmit(event)} className="mx-auto flex w-full max-w-3xl flex-col gap-2 rounded-2xl border border-border bg-card p-3 shadow-sm focus-within:ring-2 focus-within:ring-ring/40">
               <label htmlFor="assistant-prompt" className="sr-only">Message the deployment assistant</label>
-              <textarea ref={textareaRef} id="assistant-prompt" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKeyDown} rows={2} maxLength={20000} disabled={!activeId} placeholder={activeId ? 'Ask about a deployment or describe a release…' : 'Start a conversation to begin…'} className="max-h-40 min-h-14 resize-y bg-transparent px-1 py-1 text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:opacity-60" />
+              <textarea ref={textareaRef} id="assistant-prompt" value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={handleKeyDown} rows={2} maxLength={20000} placeholder="Ask about a deployment or describe a release…" className="max-h-40 min-h-14 resize-y bg-transparent px-1 py-1 text-sm leading-relaxed outline-none placeholder:text-muted-foreground disabled:opacity-60" />
               <div className="flex items-center justify-between gap-3">
                 <span className="text-xs text-muted-foreground">Enter to send · Shift + Enter for a new line</span>
                 {isBusy ? (
                   <Button type="button" variant="outline" size="sm" onClick={() => stop()}><X className="size-4" /> Stop</Button>
                 ) : (
-                  <Button type="submit" size="sm" disabled={!draft.trim() || !activeId} aria-label="Send message"><ArrowUp className="size-4" /> Send</Button>
+                  <Button type="submit" size="sm" disabled={!draft.trim()} aria-label="Send message"><ArrowUp className="size-4" /> Send</Button>
                 )}
               </div>
             </form>
