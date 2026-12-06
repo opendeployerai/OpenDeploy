@@ -11,7 +11,8 @@ export function SignOutButton() {
   async function handleSignOut() {
     setIsSigningOut(true)
     try {
-      await fetch('/api/auth/logout', { method: 'POST' })
+      const response = await fetch('/api/auth/logout', { method: 'POST' })
+      if (!response.ok) throw new Error('Sign out failed.')
       router.push('/login')
       router.refresh()
     } finally {

@@ -1,17 +1,9 @@
-import { NextResponse, type NextRequest } from 'next/server'
-import {
-  deleteSession,
-  SESSION_COOKIE,
-  SESSION_COOKIE_OPTIONS,
-} from '@/lib/auth'
+import { NextResponse } from 'next/server'
+import { createClient } from '@/lib/supabase/server'
 
-export function POST(request: NextRequest) {
-  const token = request.cookies.get(SESSION_COOKIE)?.value
-  if (token) {
-    deleteSession(token)
-  }
-
-  const response = NextResponse.json({ ok: true })
-  response.cookies.set(SESSION_COOKIE, '', { ...SESSION_COOKIE_OPTIONS, maxAge: 0 })
-  return response
+export async function POST() {
+  const supabase = await createClient()
+  const { error } = await supabase.auth.signOut()
+  if (error) return NextResponse.json({ error: 'Could not sign out.' }, { status: 500 })
+  return NextResponse.json({ ok: true })
 }

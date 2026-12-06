@@ -1,16 +1,20 @@
-import { cookies } from 'next/headers'
+import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { DeploymentAssistant } from '@/components/deployment-assistant'
 import { DeploymentConsole } from '@/components/deployment-console'
 import { SignOutButton } from '@/components/sign-out-button'
-import { getUserForSession, SESSION_COOKIE } from '@/lib/auth'
+import { createClient } from '@/lib/supabase/server'
 
 export default async function DashboardPage() {
-  const token = (await cookies()).get(SESSION_COOKIE)?.value
-  const user = token ? getUserForSession(token) : null
-  if (!user) {
-    redirect('/login')
-  }
+  const supabase = await createClient()
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) redirect('/login')
+
+  const name =
+    (typeof user.user_metadata?.display_name === 'string' && user.user_metadata.display_name) ||
+    user.email ||
+    'OpenDeploy user'
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-12 px-6 py-12 md:px-10">
@@ -22,12 +26,12 @@ export default async function DashboardPage() {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-sm text-muted-foreground">{user.name}</span>
+          <span className="text-sm text-muted-foreground">{name}</span>
+          <Link href="/assistant" className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-3 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground">AI assistant</Link>
           <SignOutButton />
         </div>
       </header>
       <DeploymentConsole />
-      <DeploymentAssistant />
     </main>
   )
 }
