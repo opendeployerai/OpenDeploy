@@ -8,7 +8,7 @@ const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono'
 
 export const metadata: Metadata = {
   title: 'OpenDeploy',
-  description: 'Open-source deployment pipeline with a minimal interface.',
+  description: 'A focused Salesforce deployment workspace with private, persistent AI assistant conversations.',
   generator: 'v0.app',
   icons: {
     icon: [

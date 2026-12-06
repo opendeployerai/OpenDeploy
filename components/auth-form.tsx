@@ -36,6 +36,7 @@ export function AuthForm({ mode }: AuthFormProps) {
   const router = useRouter()
   const copy = AUTH_COPY[mode]
   const [error, setError] = useState<string | null>(null)
+  const [confirmationSent, setConfirmationSent] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -60,6 +61,12 @@ export function AuthForm({ mode }: AuthFormProps) {
         return
       }
 
+      const result = (await response.json()) as { confirmationRequired?: boolean }
+      if (mode === 'signup' && result.confirmationRequired) {
+        setConfirmationSent(true)
+        return
+      }
+
       router.push('/dashboard')
       router.refresh()
     } catch {
@@ -75,11 +82,18 @@ export function AuthForm({ mode }: AuthFormProps) {
         <h1 className="text-2xl font-semibold tracking-tight text-balance">{copy.title}</h1>
         <p className="text-sm text-muted-foreground">
           {mode === 'signup'
-            ? 'Accounts are kept in memory for this preview and reset when the server restarts.'
+            ? 'Create a secure account to keep your deployment conversations private.'
             : 'Use the email and password you signed up with.'}
         </p>
       </div>
 
+      {confirmationSent ? (
+        <div role="status" className="flex flex-col gap-3 rounded-xl border border-border bg-muted/50 p-5">
+          <p className="font-medium">Check your inbox</p>
+          <p className="text-sm leading-relaxed text-muted-foreground">If you can create an account with this address, a confirmation link is on its way. Use it to finish signing in.</p>
+          <Link href="/login" className="text-sm font-medium text-foreground underline-offset-4 hover:underline">Back to sign in</Link>
+        </div>
+      ) : (
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         {mode === 'signup' ? (
           <div className="flex flex-col gap-1.5">
@@ -141,13 +155,14 @@ export function AuthForm({ mode }: AuthFormProps) {
           {isSubmitting ? 'Please wait…' : copy.submit}
         </Button>
       </form>
+      )}
 
-      <p className="text-sm text-muted-foreground">
+      {!confirmationSent ? <p className="text-sm text-muted-foreground">
         {copy.switchPrompt}{' '}
         <Link href={copy.switchHref} className="font-medium text-foreground underline-offset-4 hover:underline">
           {copy.switchLabel}
         </Link>
-      </p>
+      </p> : null}
     </div>
   )
 }
