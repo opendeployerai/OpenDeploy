@@ -1,5 +1,5 @@
-import Link from 'next/link'
 import { redirect } from 'next/navigation'
+import { AskAiButton } from '@/components/assistant-panel'
 import { DeploymentConsole } from '@/components/deployment-console'
 import { SignOutButton } from '@/components/sign-out-button'
 import { createClient } from '@/lib/supabase/server'
@@ -27,7 +27,7 @@ export default async function DashboardPage() {
         </div>
         <div className="flex items-center gap-3">
           <span className="text-sm text-muted-foreground">{name}</span>
-          <Link href="/assistant" className="inline-flex h-9 items-center justify-center rounded-md border border-input bg-background px-3 text-sm font-medium transition-colors hover:bg-accent hover:text-accent-foreground">AI assistant</Link>
+          <AskAiButton />
           <SignOutButton />
         </div>
       </header>

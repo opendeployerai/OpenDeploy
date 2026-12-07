@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { AskAiButton } from '@/components/assistant-panel'
 import { useRouter } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
@@ -142,12 +143,15 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
     <div className="flex min-h-screen flex-col">
       <header className="border-b">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
-          <Link
-            href={DASHBOARD_PATH}
-            className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
-            ← All deployments
-          </Link>
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href={DASHBOARD_PATH}
+              className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            >
+              ← All deployments
+            </Link>
+            <AskAiButton />
+          </div>
           <div className="flex flex-col gap-1">
             <h1 className="text-xl font-semibold tracking-tight">
               {deployment?.name ?? 'Select changes'}

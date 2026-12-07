@@ -1,6 +1,7 @@
 'use client'
 
 import Link from 'next/link'
+import { AskAiButton } from '@/components/assistant-panel'
 import { useRouter } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
@@ -158,6 +159,7 @@ export function DeploymentReviewScreen({ deploymentId }: DeploymentReviewScreenP
                 Edit selection
               </Link>
             ) : null}
+            <AskAiButton />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
