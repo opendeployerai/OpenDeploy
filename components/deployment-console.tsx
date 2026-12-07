@@ -3,17 +3,18 @@
 import { useState } from 'react'
 import useSWR from 'swr'
 import { Button } from '@/components/ui/button'
-import type { DeploymentView } from '@/lib/deployment-types'
+import type { DeploymentResource } from '@/lib/deployments/view'
 import { fetchJson, readErrorMessage } from '@/lib/fetch-json'
 import { DeploymentList } from './deployment-list'
 import { NewDeploymentDialog } from './new-deployment-dialog'
 import { PipelineBoard } from './pipeline-board'
+import { useEnvironments } from './use-environments'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
 const ACTIVE_POLL_INTERVAL_MS = 1000
 
 type DeploymentsResponse = {
-  deployments: DeploymentView[]
+  deployments: DeploymentResource[]
 }
 
 type DeploymentFilter = 'all' | 'not-deployed'
@@ -42,6 +43,7 @@ export function DeploymentConsole() {
           : 0,
     },
   )
+  const { environments } = useEnvironments()
   const [isStarting, setIsStarting] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [filter, setFilter] = useState<DeploymentFilter>('all')
@@ -58,8 +60,11 @@ export function DeploymentConsole() {
     setIsStarting(true)
     setActionError(null)
     try {
-      const response = await fetch(`${DEPLOYMENTS_ENDPOINT}/${id}/run`, {
+      // Production targets also need a typed label; that dialog comes with the review screen update.
+      const response = await fetch(`${DEPLOYMENTS_ENDPOINT}/${id}/start`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
       })
       if (!response.ok) {
         setActionError(
@@ -119,6 +124,7 @@ export function DeploymentConsole() {
 
         <DeploymentList
           deployments={visibleDeployments}
+          environments={environments}
           isStarting={isStarting}
           onStart={handleStart}
           emptyMessage={activeOption.emptyMessage}

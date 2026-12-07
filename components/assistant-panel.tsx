@@ -98,9 +98,17 @@ function useShortcutKey(): string {
   )
 }
 
-type PanelContextValue = { open: boolean; setOpen: (open: boolean) => void; toggle: () => void }
+type PanelContextValue = {
+  enabled: boolean
+  open: boolean
+  setOpen: (open: boolean) => void
+  toggle: () => void
+}
 
 const PanelContext = createContext<PanelContextValue | null>(null)
+
+// Used when no AI provider is configured: the panel is never open and every action is a no-op.
+const DISABLED_PANEL: PanelContextValue = { enabled: false, open: false, setOpen: () => {}, toggle: () => {} }
 
 export function useAssistantPanel(): PanelContextValue {
   const value = useContext(PanelContext)
@@ -110,7 +118,22 @@ export function useAssistantPanel(): PanelContextValue {
 
 // Docks the assistant on the right of every signed-in page. It stays mounted
 // while closed, so a reply keeps streaming and the chat survives navigation.
-export function AssistantPanelProvider({ children }: { children: ReactNode }) {
+// When the assistant is not configured (Req 12.1), it renders the children only:
+// no panel, no Ctrl+I shortcut, and AskAiButton renders nothing.
+export function AssistantPanelProvider({
+  assistantEnabled,
+  children,
+}: {
+  assistantEnabled: boolean
+  children?: ReactNode
+}) {
+  if (!assistantEnabled) {
+    return <PanelContext.Provider value={DISABLED_PANEL}>{children}</PanelContext.Provider>
+  }
+  return <EnabledAssistantPanelProvider>{children}</EnabledAssistantPanelProvider>
+}
+
+function EnabledAssistantPanelProvider({ children }: { children: ReactNode }) {
   const open = useStoredValue(OPEN_KEY) === '1'
   const setOpen = useCallback((next: boolean) => writeStorage(OPEN_KEY, next ? '1' : '0'), [])
   const toggle = useCallback(() => setOpen(!open), [open, setOpen])
@@ -134,7 +157,7 @@ export function AssistantPanelProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [toggle])
 
-  const value = useMemo(() => ({ open, setOpen, toggle }), [open, setOpen, toggle])
+  const value = useMemo(() => ({ enabled: true, open, setOpen, toggle }), [open, setOpen, toggle])
 
   return (
     <PanelContext.Provider value={value}>
@@ -145,7 +168,8 @@ export function AssistantPanelProvider({ children }: { children: ReactNode }) {
 }
 
 export function AskAiButton() {
-  const { open, toggle } = useAssistantPanel()
+  const { enabled, open, toggle } = useAssistantPanel()
+  if (!enabled) return null
   return (
     <Button variant="outline" size="sm" onClick={toggle} aria-expanded={open} aria-controls={PANEL_ID}>
       Ask AI

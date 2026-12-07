@@ -1,19 +1,20 @@
 import { consumeStream, createAgentUIStreamResponse } from 'ai'
 import { NextResponse } from 'next/server'
+import { getConfig, type AiProvider } from '@/lib/config'
 import {
+  AssistantNotConfiguredError,
   createDeploymentAssistant,
   type DeploymentAssistantUIMessage,
 } from '@/lib/deployment-assistant'
-import type { ChatMessageRecord } from '@/lib/chat-types'
-import { getAdminClient } from '@/lib/supabase/admin'
-import { requireUser } from '@/lib/supabase/route-auth'
+import { REDACTED, redactText } from '@/lib/salesforce/redact'
+import { getStorage } from '@/lib/storage'
 
 export const maxDuration = 60
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const UNIQUE_VIOLATION = '23505'
 const HISTORY_LIMIT = 80
 const MAX_TEXT_LENGTH = 20000
+const DEFAULT_TITLE = 'New conversation'
 
 type TextPart = { type: 'text'; text: string }
 
@@ -37,16 +38,32 @@ function parseUserMessage(value: unknown): { id: string; parts: TextPart[]; cont
   return { id, parts: textParts, content }
 }
 
-export async function POST(request: Request) {
-  const auth = await requireUser()
-  if (!auth.ok) return auth.response
-  const { db, user } = auth
+const PROVIDER_NAMES: Record<AiProvider, string> = {
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+  'openai-compatible': 'OpenAI-compatible',
+}
 
-  // Users can only insert role = 'user' rows, so assistant replies need the service role.
-  const admin = getAdminClient()
-  if (!admin) {
-    console.error('SUPABASE_SERVICE_ROLE_KEY is not set; assistant replies cannot be saved.')
-    return NextResponse.json({ error: 'The assistant is not configured.' }, { status: 500 })
+/** The message shown when the model provider fails (Req 12.5). Never carries the provider's error body. */
+function providerFailureMessage(provider: AiProvider): string {
+  return `The ${PROVIDER_NAMES[provider]} request failed.`
+}
+
+/** A log line for a provider error: name and message only, with the API key and org secrets removed (Req 12.4). */
+function describeForLog(error: unknown, apiKey: string | null): string {
+  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+  const withoutKey = apiKey ? text.split(apiKey).join(REDACTED) : text
+  return redactText(withoutKey).slice(0, 500)
+}
+
+export async function POST(request: Request) {
+  // Without Model_Provider_Settings the assistant is off: reject before reading or storing anything (Req 12.1).
+  const ai = getConfig().ai
+  if (!ai) {
+    return NextResponse.json(
+      { error: 'The assistant is not configured.', code: 'assistant_disabled' },
+      { status: 503 },
+    )
   }
 
   const body: unknown = await request.json().catch(() => null)
@@ -60,90 +77,107 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Message is invalid or too long.' }, { status: 400 })
   }
 
-  const { data: conversation, error: conversationError } = await db
-    .from('chat_conversations')
-    .select('id, title')
-    .eq('id', conversationId)
-    .eq('user_id', user.id)
-    .maybeSingle()
-  if (conversationError) return NextResponse.json({ error: 'Could not access this conversation.' }, { status: 500 })
+  const storage = getStorage()
+
+  let conversation
+  try {
+    conversation = await storage.conversations.get(conversationId)
+  } catch (error) {
+    console.error('Could not access this conversation.', error)
+    return NextResponse.json({ error: 'Could not access this conversation.' }, { status: 500 })
+  }
   if (!conversation) return NextResponse.json({ error: 'Conversation not found.' }, { status: 404 })
 
-  // Insert only, never upsert: a reused id must not overwrite an earlier message.
-  const { error: insertError } = await db.from('chat_messages').insert({
-    conversation_id: conversationId,
-    client_message_id: message.id,
-    user_id: user.id,
-    role: 'user',
-    content: message.content,
-    parts: message.parts,
-  })
-  if (insertError?.code === UNIQUE_VIOLATION) {
-    // A retry of the same send is fine; a collision with an assistant message is not.
-    const { data: existing } = await db
-      .from('chat_messages')
-      .select('role')
-      .eq('conversation_id', conversationId)
-      .eq('client_message_id', message.id)
-      .maybeSingle()
-    if (existing?.role !== 'user') {
-      return NextResponse.json({ error: 'Message id is already in use.' }, { status: 409 })
+  // Insert only: a reused id must not overwrite an earlier message.
+  try {
+    const inserted = await storage.messages.insert({
+      conversationId,
+      clientMessageId: message.id,
+      role: 'user',
+      content: message.content,
+      parts: message.parts,
+    })
+    if (inserted === 'duplicate') {
+      // A retry of the same send is fine; a collision with an assistant message is not.
+      const existing = (await storage.messages.list(conversationId)).find(
+        (row) => row.client_message_id === message.id,
+      )
+      if (existing?.role !== 'user') {
+        return NextResponse.json({ error: 'Message id is already in use.' }, { status: 409 })
+      }
     }
-  } else if (insertError) {
+    const title =
+      conversation.title === DEFAULT_TITLE
+        ? message.content.trim().replace(/\s+/g, ' ').slice(0, 72)
+        : undefined
+    await storage.conversations.touch(conversationId, title)
+  } catch (error) {
+    console.error('Could not save the user message.', error)
     return NextResponse.json({ error: 'Could not save your message.' }, { status: 500 })
   }
 
-  const updates: { updated_at: string; title?: string } = { updated_at: new Date().toISOString() }
-  if (conversation.title === 'New conversation') {
-    updates.title = message.content.trim().replace(/\s+/g, ' ').slice(0, 72)
+  // History comes from storage, not the request body.
+  let history: DeploymentAssistantUIMessage[]
+  try {
+    const rows = await storage.messages.list(conversationId, HISTORY_LIMIT)
+    history = rows.map((row) => ({
+      id: row.client_message_id,
+      role: row.role,
+      parts: row.parts,
+    })) as DeploymentAssistantUIMessage[]
+  } catch (error) {
+    console.error('Could not load this conversation.', error)
+    return NextResponse.json({ error: 'Could not load this conversation.' }, { status: 500 })
   }
-  await db.from('chat_conversations').update(updates).eq('id', conversationId).eq('user_id', user.id)
 
-  // History comes from the database, not the request body.
-  const { data: rows, error: historyError } = await db
-    .from('chat_messages')
-    .select('client_message_id, role, parts')
-    .eq('conversation_id', conversationId)
-    .order('created_at', { ascending: false })
-    .limit(HISTORY_LIMIT)
-  if (historyError) return NextResponse.json({ error: 'Could not load this conversation.' }, { status: 500 })
+  const failureMessage = providerFailureMessage(ai.provider)
+  const onProviderError = (error: unknown) => {
+    console.error(`Assistant model request failed. ${describeForLog(error, ai.apiKey)}`)
+    return failureMessage
+  }
 
-  const history = (rows as Pick<ChatMessageRecord, 'client_message_id' | 'role' | 'parts'>[])
-    .reverse()
-    .map((row) => ({ id: row.client_message_id, role: row.role, parts: row.parts })) as DeploymentAssistantUIMessage[]
-
-  return createAgentUIStreamResponse({
-    agent: createDeploymentAssistant(db, user.id),
-    uiMessages: history,
-    originalMessages: history,
-    generateMessageId: () => crypto.randomUUID(),
-    abortSignal: request.signal,
-    // Stopping or closing the tab aborts the agent. Consuming the stream on the
-    // server still lets onEnd run, so the partial reply is saved.
-    consumeSseStream: consumeStream,
-    onEnd: async ({ responseMessage }) => {
-      if (responseMessage.parts.length === 0) return
-      const content = responseMessage.parts
-        .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-        .join('\n')
-      // conversationId was checked against user.id above.
-      const { error } = await admin.from('chat_messages').insert({
-        conversation_id: conversationId,
-        client_message_id: responseMessage.id,
-        user_id: user.id,
-        role: 'assistant',
-        content,
-        parts: responseMessage.parts,
-      })
-      if (error) {
-        console.error('Could not save the assistant reply.', error)
-        return
-      }
-      await db
-        .from('chat_conversations')
-        .update({ updated_at: new Date().toISOString() })
-        .eq('id', conversationId)
-        .eq('user_id', user.id)
-    },
-  })
+  // The user message is already saved, so a provider failure leaves it in the conversation (Req 12.5).
+  try {
+    return await createAgentUIStreamResponse({
+      agent: createDeploymentAssistant(),
+      uiMessages: history,
+      // Tool results are already redacted and never throw; keep their error text unchanged for the model.
+      redactToolErrors: false,
+      onError: onProviderError,
+      originalMessages: history,
+      generateMessageId: () => crypto.randomUUID(),
+      abortSignal: request.signal,
+      // Stopping or closing the tab aborts the agent. Consuming the stream on the
+      // server still lets onEnd run, so the partial reply is saved.
+      consumeSseStream: consumeStream,
+      onEnd: async ({ responseMessage }) => {
+        if (responseMessage.parts.length === 0) return
+        const content = responseMessage.parts
+          .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+          .join('\n')
+        try {
+          await storage.messages.insert({
+            conversationId,
+            clientMessageId: responseMessage.id,
+            role: 'assistant',
+            content,
+            parts: responseMessage.parts,
+          })
+          await storage.conversations.touch(conversationId)
+        } catch (error) {
+          console.error('Could not save the assistant reply.', error)
+        }
+      },
+    })
+  } catch (error) {
+    // The model or stream failed before the response started.
+    if (error instanceof AssistantNotConfiguredError) {
+      return NextResponse.json(
+        { error: 'The assistant is not configured.', code: 'assistant_disabled' },
+        { status: 503 },
+      )
+    }
+    onProviderError(error)
+    return NextResponse.json({ error: failureMessage, code: 'provider_error' }, { status: 502 })
+  }
 }

@@ -3,13 +3,18 @@ import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import {
   formatChangeCount,
-  getEnvironmentLabel,
-  type DeploymentView,
+  type DeploymentStatus,
+  type StepState,
 } from '@/lib/deployment-types'
+import type { DeploymentResource } from '@/lib/deployments/view'
+import { environmentLabel, type EnvironmentLabel } from '@/lib/environments/pipeline'
+import type { EnvironmentWithStatus } from '@/lib/environments/registry'
 import { StatusIndicator } from './status-indicator'
 
 type DeploymentListProps = {
-  deployments: DeploymentView[]
+  deployments: DeploymentResource[]
+  /** Active Environments, or null while they load. Used to mark removed ones (Req 6.10). */
+  environments: readonly EnvironmentWithStatus[] | null
   isStarting: boolean
   onStart: (id: string) => void
   emptyMessage?: string
@@ -18,8 +23,45 @@ type DeploymentListProps = {
 const selectionPath = (id: string) => `/deployments/${id}`
 const reviewPath = (id: string) => `/deployments/${id}/review`
 
+/** Statuses that have a job to look at: in progress or finished. */
+function hasStarted(status: DeploymentStatus): boolean {
+  return (
+    status === 'running' ||
+    status === 'succeeded' ||
+    status === 'failed' ||
+    status === 'canceled'
+  )
+}
+
+const STEP_CLASS: Record<StepState, string> = {
+  pending: 'text-muted-foreground/60',
+  active: 'font-medium text-foreground',
+  done: 'text-muted-foreground',
+  failed: 'font-medium text-destructive',
+  canceled: 'text-muted-foreground line-through',
+}
+
+const STEP_PREFIX: Record<StepState, string | null> = {
+  pending: null,
+  active: null,
+  done: '✓ ',
+  failed: '✕ ',
+  canceled: null,
+}
+
+function EnvironmentName({ label, removed, snapshotLabel }: EnvironmentLabel) {
+  if (!removed) return <>{label}</>
+  return (
+    <span className="italic" title={snapshotLabel ? `Saved as ${snapshotLabel}` : undefined}>
+      {label}
+      {snapshotLabel ? ` (${snapshotLabel})` : null}
+    </span>
+  )
+}
+
 export function DeploymentList({
   deployments,
+  environments,
   isStarting,
   onStart,
   emptyMessage = 'No deployments yet.',
@@ -51,8 +93,14 @@ export function DeploymentList({
                   </Link>
                 </p>
                 <p className="truncate font-mono text-xs text-muted-foreground">
-                  {getEnvironmentLabel(deployment.source)} →{' '}
-                  {getEnvironmentLabel(deployment.target)} ·{' '}
+                  <EnvironmentName
+                    {...environmentLabel(deployment.sourceEnvId, deployment.sourceLabel, environments)}
+                  />{' '}
+                  →{' '}
+                  <EnvironmentName
+                    {...environmentLabel(deployment.targetEnvId, deployment.targetLabel, environments)}
+                  />{' '}
+                  ·{' '}
                   {hasSelection
                     ? formatChangeCount(deployment.changes.length)
                     : 'No changes selected'}
@@ -90,7 +138,7 @@ export function DeploymentList({
                     </Button>
                   </>
                 ) : null}
-                {deployment.status === 'running' || deployment.status === 'succeeded' ? (
+                {hasStarted(deployment.status) ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -102,21 +150,15 @@ export function DeploymentList({
               </div>
             </div>
 
-            {deployment.status === 'running' || deployment.status === 'succeeded' ? (
+            {hasStarted(deployment.status) ? (
               <ol className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
                 {deployment.steps.map((step) => (
                   <li
                     key={step.label}
                     aria-current={step.state === 'active' ? 'step' : undefined}
-                    className={
-                      step.state === 'pending'
-                        ? 'text-muted-foreground/60'
-                        : step.state === 'active'
-                          ? 'font-medium text-foreground'
-                          : 'text-muted-foreground'
-                    }
+                    className={STEP_CLASS[step.state]}
                   >
-                    {step.state === 'done' ? '✓ ' : null}
+                    {STEP_PREFIX[step.state]}
                     {step.label}
                   </li>
                 ))}

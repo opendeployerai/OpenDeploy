@@ -1,3 +1,13 @@
+// Environments are saved Authorized_Orgs, defined with the Storage_Interface.
+export type { Environment, OrgSourceMode, OrgType } from './storage/types'
+import type { OrgSourceMode } from './storage/types'
+import type { ChangeComparison } from './salesforce/compare'
+
+/**
+ * @deprecated The fixed sample pipeline used by the earlier sample code. It is
+ * replaced by saved `Environment` records and removed once the routes and
+ * screens move to the Storage_Interface (tasks 9.5 and 11.2).
+ */
 export const ENVIRONMENTS = [
   { id: 'dev', label: 'Dev' },
   { id: 'qa', label: 'QA' },
@@ -5,9 +15,16 @@ export const ENVIRONMENTS = [
   { id: 'prod', label: 'Production' },
 ] as const
 
-export type EnvironmentId = (typeof ENVIRONMENTS)[number]['id']
+/** @deprecated Use `Environment` ids. See `ENVIRONMENTS`. */
+export type LegacyEnvironmentId = (typeof ENVIRONMENTS)[number]['id']
 
-export type DeploymentStatus = 'draft' | 'queued' | 'running' | 'succeeded'
+export type DeploymentStatus =
+  | 'draft'
+  | 'queued'
+  | 'running'
+  | 'succeeded'
+  | 'failed'
+  | 'canceled'
 
 export const DEPLOY_STEPS = [
   'Validate package',
@@ -18,12 +35,17 @@ export const DEPLOY_STEPS = [
 
 export const STEP_DURATION_MS = 1500
 
+export type SourceChangeKind = 'changed' | 'deleted'
+
 export type SourceChange = {
+  /** The `Type:FullName` identifier (Requirement 7.7). */
   id: string
   type: string
   name: string
   modifiedBy: string
   lastModified: string
+  /** Deleted components are shown but cannot be selected (Requirement 7.8). */
+  kind: SourceChangeKind
 }
 
 export type MetadataVersion = {
@@ -35,18 +57,26 @@ export type MetadataVersion = {
   body: string
 }
 
+/**
+ * `/api/environments/[id]/changes/[changeId]/source?target=…`: the current
+ * source and target versions of one Change, compared file by file. Version
+ * history is not available from the Salesforce CLI (Requirement 8.5).
+ */
 export type MetadataSourceResponse = {
-  change: SourceChange
-  comparable: boolean
-  source: { environment: EnvironmentId; versions: MetadataVersion[] }
-  target: { environment: EnvironmentId; body: string | null }
+  mode: OrgSourceMode
+  comparison: ChangeComparison
 }
 
+/**
+ * @deprecated Shape used by the earlier deployment store. The stored deployment
+ * with snapshot fields, validation, errors, and test failures is `Deployment`
+ * in `lib/storage/types.ts`; callers move to it in task 9.5.
+ */
 export type Deployment = {
   id: string
   name: string
-  source: EnvironmentId
-  target: EnvironmentId
+  source: LegacyEnvironmentId
+  target: LegacyEnvironmentId
   status: DeploymentStatus
   changes: SourceChange[]
   createdAt: string
@@ -56,7 +86,8 @@ export type Deployment = {
 
 export type NewDeployment = Pick<Deployment, 'name' | 'source' | 'target'>
 
-export type StepState = 'pending' | 'active' | 'done'
+/** `failed` and `canceled` mark the step where a job stopped. */
+export type StepState = 'pending' | 'active' | 'done' | 'failed' | 'canceled'
 
 export type StepView = {
   label: string
@@ -76,11 +107,11 @@ type ParseResult<T> = { ok: true; input: T } | { ok: false; error: string }
 const NAME_MAX_LENGTH = 80
 const CHANGE_ID_MAX_LENGTH = 100
 
-export function isEnvironmentId(value: unknown): value is EnvironmentId {
+export function isEnvironmentId(value: unknown): value is LegacyEnvironmentId {
   return ENVIRONMENTS.some((environment) => environment.id === value)
 }
 
-export function getEnvironmentLabel(id: EnvironmentId): string {
+export function getEnvironmentLabel(id: LegacyEnvironmentId): string {
   return ENVIRONMENTS.find((environment) => environment.id === id)?.label ?? id
 }
 

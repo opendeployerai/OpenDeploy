@@ -1,0 +1,74 @@
+{
+  "status": 0,
+  "result": {
+    "checkOnly": true,
+    "completedDate": "2026-05-04T16:02:10.000Z",
+    "createdBy": "005000000000002AAA",
+    "createdByName": "Grace Hopper",
+    "createdDate": "2026-05-04T16:01:00.000Z",
+    "details": {
+      "componentFailures": [
+        {
+          "changed": false,
+          "columnNumber": "5",
+          "componentType": "ApexClass",
+          "created": false,
+          "createdDate": "2026-05-04T16:02:00.000Z",
+          "deleted": false,
+          "fileName": "classes/AccountService.cls",
+          "fullName": "AccountService",
+          "lineNumber": "12",
+          "problem": "Variable does not exist: acct",
+          "problemType": "Error",
+          "success": false
+        },
+        {
+          "changed": false,
+          "componentType": "Flow",
+          "created": false,
+          "createdDate": "2026-05-04T16:02:00.000Z",
+          "deleted": false,
+          "fileName": "flows/Lead_Routing.flow",
+          "fullName": "Lead_Routing",
+          "problem": "This flow has an unused variable.",
+          "problemType": "Warning",
+          "success": true
+        }
+      ],
+      "componentSuccesses": [],
+      "runTestResult": {
+        "codeCoverage": [],
+        "failures": {
+          "id": "01p000000000009AAA",
+          "message": "System.AssertException: Assertion Failed: Expected: EMEA, Actual: null",
+          "methodName": "testRegionAssignment",
+          "name": "AccountServiceTest",
+          "namespace": null,
+          "stackTrace": "Class.AccountServiceTest.testRegionAssignment: line 27, column 1",
+          "time": "41.0",
+          "type": "Class"
+        },
+        "numFailures": "1",
+        "numTestsRun": "5",
+        "totalTime": "820.0"
+      }
+    },
+    "done": true,
+    "id": "0Af000000000123AAA",
+    "ignoreWarnings": false,
+    "lastModifiedDate": "2026-05-04T16:02:10.000Z",
+    "numberComponentErrors": 1,
+    "numberComponentsDeployed": 2,
+    "numberComponentsTotal": 3,
+    "numberTestErrors": 1,
+    "numberTestsCompleted": 4,
+    "numberTestsTotal": 5,
+    "rollbackOnError": true,
+    "runTestsEnabled": true,
+    "startDate": "2026-05-04T16:01:05.000Z",
+    "status": "Failed",
+    "success": false,
+    "files": []
+  },
+  "warnings": []
+}

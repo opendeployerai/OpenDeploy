@@ -1,0 +1,12 @@
+{
+  "status": "Canceled",
+  "numberComponentsTotal": 4,
+  "numberComponentsDeployed": 2,
+  "numberComponentErrors": 0,
+  "numberTestsTotal": 0,
+  "numberTestsCompleted": 0,
+  "numberTestErrors": 0,
+  "checkOnly": false,
+  "componentFailures": [],
+  "testFailures": []
+}

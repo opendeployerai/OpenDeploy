@@ -1,8 +1,8 @@
-import type { EnvironmentId, MetadataVersion, SourceChange } from './deployment-types'
+import type { LegacyEnvironmentId, MetadataVersion, SourceChange } from './deployment-types'
 
 // Stand-in for each environment's Salesforce org metadata. Replace these lookups
 // with real org queries once an org connection exists.
-const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
+const SAMPLE_SOURCE_CHANGES: Record<LegacyEnvironmentId, SourceChange[]> = {
   dev: [
     {
       id: 'dev-opp-stage-flow',
@@ -10,6 +10,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'Opportunity_Stage_Update',
       modifiedBy: 'Priya S.',
       lastModified: '2026-12-05T16:40:00.000Z',
+      kind: 'changed',
     },
     {
       id: 'dev-opp-stage-handler',
@@ -17,6 +18,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'OpportunityStageHandler',
       modifiedBy: 'Priya S.',
       lastModified: '2026-12-06T09:15:00.000Z',
+      kind: 'changed',
     },
     {
       id: 'dev-stage-tracker',
@@ -24,6 +26,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'stageTracker',
       modifiedBy: 'Marcus L.',
       lastModified: '2026-12-06T10:02:00.000Z',
+      kind: 'changed',
     },
     {
       id: 'dev-stage-reason-field',
@@ -31,6 +34,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'Opportunity.Stage_Reason__c',
       modifiedBy: 'Marcus L.',
       lastModified: '2026-12-03T14:30:00.000Z',
+      kind: 'changed',
     },
   ],
   qa: [
@@ -40,6 +44,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'Account.Industry_Required',
       modifiedBy: 'Dana K.',
       lastModified: '2026-12-04T11:20:00.000Z',
+      kind: 'changed',
     },
     {
       id: 'qa-account-validator',
@@ -47,6 +52,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'AccountValidator',
       modifiedBy: 'Dana K.',
       lastModified: '2026-12-05T08:45:00.000Z',
+      kind: 'changed',
     },
     {
       id: 'qa-lead-assignment-flow',
@@ -54,6 +60,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'Lead_Assignment',
       modifiedBy: 'Sam R.',
       lastModified: '2026-12-02T17:05:00.000Z',
+      kind: 'changed',
     },
   ],
   uat: [
@@ -63,6 +70,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'QuotePDFTemplate',
       modifiedBy: 'Lee T.',
       lastModified: '2026-11-28T12:00:00.000Z',
+      kind: 'changed',
     },
     {
       id: 'uat-quote-controller',
@@ -70,6 +78,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'QuotePDFController',
       modifiedBy: 'Lee T.',
       lastModified: '2026-11-29T15:30:00.000Z',
+      kind: 'changed',
     },
     {
       id: 'uat-quote-permission-set',
@@ -77,6 +86,7 @@ const SAMPLE_SOURCE_CHANGES: Record<EnvironmentId, SourceChange[]> = {
       name: 'Quote_Viewer',
       modifiedBy: 'Ava M.',
       lastModified: '2026-12-01T10:10:00.000Z',
+      kind: 'changed',
     },
   ],
   prod: [],
@@ -125,7 +135,7 @@ const QUOTE_CONTROLLER_UAT = `public with sharing class QuotePDFController {
 
 // Metadata bodies per change id and environment. An environment without an entry
 // means the component does not exist there yet.
-const SAMPLE_BODIES: Record<string, Partial<Record<EnvironmentId, string>>> = {
+const SAMPLE_BODIES: Record<string, Partial<Record<LegacyEnvironmentId, string>>> = {
   'dev-opp-stage-handler': { dev: OPPORTUNITY_HANDLER_DEV, qa: OPPORTUNITY_HANDLER_QA },
   'dev-stage-tracker': { dev: STAGE_TRACKER_DEV },
   'qa-account-validator': { qa: ACCOUNT_VALIDATOR, uat: ACCOUNT_VALIDATOR },
@@ -160,7 +170,7 @@ const QUOTE_CONTROLLER_UAT_V1 = `public with sharing class QuotePDFController {
 // SAMPLE_BODIES is always the latest version.
 type PreviousVersion = Omit<MetadataVersion, 'id' | 'number'>
 
-const SAMPLE_PREVIOUS_VERSIONS: Record<string, Partial<Record<EnvironmentId, PreviousVersion[]>>> = {
+const SAMPLE_PREVIOUS_VERSIONS: Record<string, Partial<Record<LegacyEnvironmentId, PreviousVersion[]>>> = {
   'dev-opp-stage-handler': {
     dev: [
       {
@@ -205,12 +215,12 @@ const SAMPLE_PREVIOUS_VERSIONS: Record<string, Partial<Record<EnvironmentId, Pre
 
 const COMPARABLE_TYPES: ReadonlySet<string> = new Set(['ApexClass', 'LWC'])
 
-export function getSourceChanges(source: EnvironmentId): SourceChange[] {
+export function getSourceChanges(source: LegacyEnvironmentId): SourceChange[] {
   return [...SAMPLE_SOURCE_CHANGES[source]]
 }
 
 export function resolveSourceChanges(
-  source: EnvironmentId,
+  source: LegacyEnvironmentId,
   changeIds: string[],
 ): SourceChange[] | null {
   const available = new Map(getSourceChanges(source).map((change) => [change.id, change]))
@@ -225,11 +235,11 @@ export function resolveSourceChanges(
   return resolved
 }
 
-export function getOrgBody(changeId: string, environment: EnvironmentId): string | null {
+export function getOrgBody(changeId: string, environment: LegacyEnvironmentId): string | null {
   return SAMPLE_BODIES[changeId]?.[environment] ?? null
 }
 
-export function getOrgVersions(changeId: string, environment: EnvironmentId): MetadataVersion[] {
+export function getOrgVersions(changeId: string, environment: LegacyEnvironmentId): MetadataVersion[] {
   const currentBody = getOrgBody(changeId, environment)
   const currentChange = getSourceChanges(environment).find((change) => change.id === changeId)
   if (currentBody === null || !currentChange) return []

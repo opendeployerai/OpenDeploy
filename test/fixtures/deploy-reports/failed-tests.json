@@ -1,0 +1,19 @@
+{
+  "status": "Failed",
+  "numberComponentsTotal": 2,
+  "numberComponentsDeployed": 2,
+  "numberComponentErrors": 0,
+  "numberTestsTotal": 5,
+  "numberTestsCompleted": 4,
+  "numberTestErrors": 1,
+  "checkOnly": false,
+  "componentFailures": [],
+  "testFailures": [
+    {
+      "className": "AccountServiceTest",
+      "methodName": "testRegionAssignment",
+      "message": "System.AssertException: Assertion Failed: Expected: EMEA, Actual: null",
+      "stackTrace": "Class.AccountServiceTest.testRegionAssignment: line 27, column 1"
+    }
+  ]
+}

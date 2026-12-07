@@ -6,6 +6,8 @@ const STATUS_LABEL: Record<DeploymentStatus, string> = {
   queued: 'Queued',
   running: 'Running',
   succeeded: 'Succeeded',
+  failed: 'Failed',
+  canceled: 'Canceled',
 }
 
 const STATUS_DOT_CLASS: Record<DeploymentStatus, string> = {
@@ -13,6 +15,8 @@ const STATUS_DOT_CLASS: Record<DeploymentStatus, string> = {
   queued: 'bg-muted-foreground/40',
   running: 'animate-pulse bg-foreground',
   succeeded: 'bg-emerald-600',
+  failed: 'bg-red-600',
+  canceled: 'border border-muted-foreground bg-transparent',
 }
 
 type StatusIndicatorProps = {

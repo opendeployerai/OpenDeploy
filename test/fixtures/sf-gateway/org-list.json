@@ -1,0 +1,77 @@
+{
+  "status": 0,
+  "result": {
+    "other": [
+      {
+        "accessToken": "[redacted]",
+        "instanceUrl": "https://acme--dev.sandbox.my.salesforce.com",
+        "orgId": "00D000000000002AAA",
+        "username": "dev@acme.example.sandbox",
+        "loginUrl": "https://test.salesforce.com",
+        "clientId": "PlatformCLI",
+        "isDevHub": false,
+        "alias": "acme-dev",
+        "isSandbox": true,
+        "connectedStatus": "Connected"
+      }
+    ],
+    "sandboxes": [
+      {
+        "accessToken": "[redacted]",
+        "instanceUrl": "https://acme--dev.sandbox.my.salesforce.com",
+        "orgId": "00D000000000002AAA",
+        "username": "dev@acme.example.sandbox",
+        "loginUrl": "https://test.salesforce.com",
+        "clientId": "PlatformCLI",
+        "isDevHub": false,
+        "alias": "acme-dev",
+        "isSandbox": true,
+        "connectedStatus": "Connected"
+      }
+    ],
+    "nonScratchOrgs": [
+      {
+        "accessToken": "[redacted]",
+        "instanceUrl": "https://acme.my.salesforce.com",
+        "orgId": "00D000000000001AAA",
+        "username": "admin@acme.example",
+        "loginUrl": "https://login.salesforce.com",
+        "clientId": "PlatformCLI",
+        "isDevHub": true,
+        "alias": "acme-prod",
+        "isSandbox": false,
+        "connectedStatus": "Connected"
+      },
+      {
+        "accessToken": "[redacted]",
+        "instanceUrl": "https://acme--uat.sandbox.my.salesforce.com",
+        "orgId": "00D000000000003AAA",
+        "username": "uat@acme.example.uat",
+        "loginUrl": "https://test.salesforce.com",
+        "clientId": "PlatformCLI",
+        "isDevHub": false,
+        "isSandbox": true,
+        "connectedStatus": "RefreshTokenAuthError"
+      }
+    ],
+    "devHubs": [],
+    "scratchOrgs": [
+      {
+        "accessToken": "[redacted]",
+        "instanceUrl": "https://power-dream-1234-dev-ed.scratch.my.salesforce.com",
+        "orgId": "00D000000000004AAA",
+        "username": "test-abc123@example.com",
+        "loginUrl": "https://power-dream-1234-dev-ed.scratch.my.salesforce.com",
+        "clientId": "PlatformCLI",
+        "isDevHub": false,
+        "alias": "feature-scratch",
+        "isSandbox": false,
+        "isScratch": true,
+        "isExpired": false,
+        "status": "Active",
+        "expirationDate": "2026-06-01"
+      }
+    ]
+  },
+  "warnings": []
+}

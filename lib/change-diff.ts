@@ -1,4 +1,4 @@
-import type { EnvironmentId, SourceChange } from './deployment-types'
+import type { LegacyEnvironmentId, SourceChange } from './deployment-types'
 import { diffLines, type DiffLine } from './line-diff'
 import { getOrgBody, isComparableType } from './source-org'
 
@@ -19,8 +19,8 @@ function toLines(body: string): string[] {
 // Lines describe the edit that moves the target org onto the source org's version.
 export function buildChangeDiffs(
   changes: SourceChange[],
-  source: EnvironmentId,
-  target: EnvironmentId,
+  source: LegacyEnvironmentId,
+  target: LegacyEnvironmentId,
 ): ChangeDiff[] {
   return changes.map((change) => {
     const base = { id: change.id, name: change.name, type: change.type }

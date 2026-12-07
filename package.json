@@ -3,20 +3,24 @@
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@12.3.4",
+  "engines": {
+    "node": ">=24.15"
+  },
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -H 127.0.0.1",
     "build": "next build",
-    "start": "next start",
+    "start": "next start -H 127.0.0.1",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "^4.0.115",
+    "@ai-sdk/openai": "^4.0.130",
+    "@ai-sdk/openai-compatible": "^3.0.100",
     "@ai-sdk/react": "^4.0.196",
     "@base-ui/react": "^1.5.0",
-    "@supabase/ssr": "^0.12.7",
-    "@supabase/supabase-js": "^2.120.0",
     "@vercel/analytics": "1.6.1",
     "ai": "^7.1.1",
     "class-variance-authority": "^0.7.1",
@@ -39,6 +43,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10.16.0",
     "eslint-config-next": "16.4.6",
+    "fast-check": "^4.11.0",
     "postcss": "^8.5",
     "tailwindcss": "^4.3.3",
     "typescript": "5.7.3",

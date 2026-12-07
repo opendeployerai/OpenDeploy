@@ -15,10 +15,17 @@ import {
 import {
   formatChangeCount,
   formatTimestamp,
-  getEnvironmentLabel,
-  type DeploymentView,
   type SourceChange,
 } from '@/lib/deployment-types'
+import {
+  describeListingSource,
+  isSelectable,
+  selectableIds,
+  toListingError,
+  type ChangeListingResponse,
+  type ListingErrorView,
+} from '@/lib/changes/selection-view'
+import type { DeploymentResource } from '@/lib/deployments/view'
 import { fetchJson, readErrorMessage } from '@/lib/fetch-json'
 import { cn } from '@/lib/utils'
 import { ChangeFilterBar } from './change-filter-bar'
@@ -29,11 +36,35 @@ const DASHBOARD_PATH = '/dashboard'
 const PAGE_SIZE = 50
 
 type DeploymentResponse = {
-  deployment: DeploymentView
+  deployment: DeploymentResource
 }
 
-type SourceChangesResponse = {
-  changes: SourceChange[]
+/** Thrown by `fetchListing`, carrying the CLI message and install link (Req 7.11). */
+class ListingError extends Error {
+  readonly view: ListingErrorView
+  constructor(view: ListingErrorView) {
+    super(view.message)
+    this.name = 'ListingError'
+    this.view = view
+  }
+}
+
+async function fetchListing(url: string): Promise<ChangeListingResponse> {
+  let response: Response
+  try {
+    response = await fetch(url)
+  } catch {
+    throw new ListingError(toListingError(null))
+  }
+  if (!response.ok) {
+    throw new ListingError(toListingError(await response.json().catch(() => null)))
+  }
+  return (await response.json()) as ChangeListingResponse
+}
+
+function listingErrorView(error: unknown): ListingErrorView | null {
+  if (!error) return null
+  return error instanceof ListingError ? error.view : toListingError(null)
 }
 
 type ChangeSelectionScreenProps = {
@@ -53,14 +84,20 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
   const deployment = deploymentData?.deployment
   const isEditable = deployment?.status === 'draft'
 
+  const changesKey = deployment
+    ? `/api/environments/${encodeURIComponent(deployment.sourceEnvId)}/changes`
+    : null
   const {
     data: changesData,
     error: changesError,
     isLoading: isLoadingChanges,
-  } = useSWR<SourceChangesResponse>(
-    deployment ? `/api/environments/${deployment.source}/changes` : null,
-    fetchJson<SourceChangesResponse>,
-  )
+    mutate: mutateChanges,
+  } = useSWR<ChangeListingResponse>(isEditable ? changesKey : null, fetchListing, {
+    revalidateOnFocus: false,
+  })
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [refreshError, setRefreshError] = useState<ListingErrorView | null>(null)
+  const listingError = refreshError ?? listingErrorView(changesError)
 
   const [filters, setFilters] = useState<ChangeFilters>(DEFAULT_CHANGE_FILTERS)
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
@@ -88,13 +125,29 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
   )
   const shownChanges = matchingChanges.slice(0, visibleCount)
   const remainingCount = matchingChanges.length - shownChanges.length
-  const matchingIds = matchingChanges.map((change) => change.id)
+  // Deleted Changes are listed but never selected (Req 7.8).
+  const matchingIds = selectableIds(matchingChanges)
   const allMatchingSelected =
     matchingIds.length > 0 && matchingIds.every((id) => selectedIdSet.has(id))
 
-  const sourceLabel = deployment ? getEnvironmentLabel(deployment.source) : ''
-  const targetLabel = deployment ? getEnvironmentLabel(deployment.target) : ''
+  const sourceLabel = deployment?.sourceLabel ?? ''
+  const targetLabel = deployment?.targetLabel ?? ''
   const canReview = selectedIds.length > 0 && !isSubmitting
+
+  // Queries the org again instead of reusing the cached listing (Req 7.9).
+  async function refreshChanges() {
+    if (!changesKey) return
+    setIsRefreshing(true)
+    setRefreshError(null)
+    try {
+      const listing = await fetchListing(`${changesKey}?refresh=1`)
+      await mutateChanges(listing, { revalidate: false })
+    } catch (error) {
+      setRefreshError(listingErrorView(error))
+    } finally {
+      setIsRefreshing(false)
+    }
+  }
 
   function updateFilters(patch: Partial<ChangeFilters>) {
     setFilters((current) => ({ ...current, ...patch }))
@@ -184,6 +237,32 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
 
         {isEditable ? (
           <>
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <p className="text-muted-foreground">
+                {changesData ? (
+                  <>
+                    <span className="font-medium text-foreground">
+                      {describeListingSource(changesData)}
+                    </span>
+                    {' · Last fetched '}
+                    <time dateTime={changesData.fetchedAt}>
+                      {formatTimestamp(changesData.fetchedAt)}
+                    </time>
+                  </>
+                ) : (
+                  'Changes have not been fetched yet.'
+                )}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isRefreshing || isLoadingChanges}
+                onClick={refreshChanges}
+              >
+                {isRefreshing ? 'Refreshing…' : 'Refresh'}
+              </Button>
+            </div>
+
             <ChangeFilterBar
               filters={filters}
               types={types}
@@ -211,12 +290,28 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
               </Button>
             </div>
 
-            {changesError ? (
-              <p role="alert" className="text-sm text-destructive">
-                Could not load changes from {sourceLabel}.
-              </p>
+            {listingError ? (
+              <div role="alert" className="flex flex-col gap-1 rounded-md border border-destructive/40 px-4 py-3 text-sm">
+                <p className="font-medium text-destructive">
+                  Could not load changes from {sourceLabel}.
+                </p>
+                <p className="whitespace-pre-wrap text-destructive">{listingError.message}</p>
+                {listingError.installUrl ? (
+                  <a
+                    href={listingError.installUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-fit underline underline-offset-4"
+                  >
+                    Install the Salesforce CLI
+                  </a>
+                ) : null}
+                <p className="text-muted-foreground">
+                  The saved selection ({formatChangeCount(savedIds.length)}) is unchanged.
+                </p>
+              </div>
             ) : null}
-            {!isLoadingChanges && !changesError && changes.length === 0 ? (
+            {!isLoadingChanges && !listingError && changesData && changes.length === 0 ? (
               <p className="text-sm text-muted-foreground">
                 No changes found in {sourceLabel}.
               </p>
@@ -230,25 +325,52 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
             {shownChanges.length > 0 ? (
               <ul className="divide-y rounded-lg border">
                 {shownChanges.map((change) => {
-                  const isChecked = selectedIdSet.has(change.id)
+                  const selectable = isSelectable(change)
+                  const isChecked = selectable && selectedIdSet.has(change.id)
                   return (
                     <li
                       key={change.id}
                       className={cn(
-                        'flex items-center gap-2 pr-3 hover:bg-muted/50',
+                        'flex items-center gap-2 pr-3',
+                        selectable ? 'hover:bg-muted/50' : 'opacity-70',
                         isChecked && 'bg-muted/40',
                       )}
                     >
-                      <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-4 px-4 py-3">
+                      <label
+                        className={cn(
+                          'flex min-w-0 flex-1 items-center gap-4 px-4 py-3',
+                          selectable ? 'cursor-pointer' : 'cursor-not-allowed',
+                        )}
+                      >
                         <input
                           type="checkbox"
                           value={change.id}
                           checked={isChecked}
+                          disabled={!selectable}
+                          aria-describedby={selectable ? undefined : `deleted-${change.id}`}
                           onChange={() => toggleChange(change.id)}
                           className="size-4 shrink-0 accent-primary"
                         />
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <span className="truncate text-sm font-medium">{change.name}</span>
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={cn(
+                                'truncate text-sm font-medium',
+                                !selectable && 'line-through',
+                              )}
+                            >
+                              {change.name}
+                            </span>
+                            {selectable ? null : (
+                              <span
+                                id={`deleted-${change.id}`}
+                                className="shrink-0 rounded border border-destructive/40 px-1.5 py-0.5 text-[10px] font-medium uppercase text-destructive"
+                                title="Deleted in the source org. Deletions cannot be selected."
+                              >
+                                Deleted
+                              </span>
+                            )}
+                          </span>
                           <span className="truncate text-xs text-muted-foreground">
                             {change.type}
                           </span>
@@ -260,14 +382,16 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
                           </time>
                         </span>
                       </label>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`View source of ${change.name}`}
-                        onClick={() => setSourceChange(change)}
-                      >
-                        Source
-                      </Button>
+                      {selectable ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`View source of ${change.name}`}
+                          onClick={() => setSourceChange(change)}
+                        >
+                          Source
+                        </Button>
+                      ) : null}
                     </li>
                   )
                 })}
@@ -292,8 +416,10 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
         <MetadataSourceDialog
           key={sourceChange.id}
           change={sourceChange}
-          source={deployment.source}
-          target={deployment.target}
+          source={deployment.sourceEnvId}
+          target={deployment.targetEnvId}
+          sourceLabel={sourceLabel}
+          targetLabel={targetLabel}
           onClose={() => setSourceChange(null)}
         />
       ) : null}

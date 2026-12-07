@@ -1,0 +1,12 @@
+{
+  "status": "Succeeded",
+  "numberComponentsTotal": 3,
+  "numberComponentsDeployed": 3,
+  "numberComponentErrors": 0,
+  "numberTestsTotal": 4,
+  "numberTestsCompleted": 4,
+  "numberTestErrors": 0,
+  "checkOnly": false,
+  "componentFailures": [],
+  "testFailures": []
+}

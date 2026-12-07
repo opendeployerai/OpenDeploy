@@ -1,0 +1,29 @@
+{
+  "status": "Failed",
+  "numberComponentsTotal": 3,
+  "numberComponentsDeployed": 1,
+  "numberComponentErrors": 2,
+  "numberTestsTotal": 0,
+  "numberTestsCompleted": 0,
+  "numberTestErrors": 0,
+  "checkOnly": true,
+  "componentFailures": [
+    {
+      "component": "AccountService",
+      "type": "ApexClass",
+      "fileName": "classes/AccountService.cls",
+      "line": 12,
+      "column": 5,
+      "problem": "Variable does not exist: acct"
+    },
+    {
+      "component": "Account.Region__c",
+      "type": "CustomField",
+      "fileName": "objects/Account/fields/Region__c.field-meta.xml",
+      "line": null,
+      "column": null,
+      "problem": "Picklist value set is not valid"
+    }
+  ],
+  "testFailures": []
+}

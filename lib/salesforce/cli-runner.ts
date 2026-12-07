@@ -1,0 +1,262 @@
+/**
+ * CLI_Runner: runs Salesforce CLI commands as child processes and parses
+ * their JSON output (Req 4.1, 4.4, 4.5, 4.6, 4.7, 4.8).
+ *
+ * - Spawned without a shell, with an argument list and `--json` appended.
+ * - Telemetry, auto-update, and version checks are disabled; colour is off.
+ * - Each command has a timeout; on expiry the whole process tree is killed.
+ * - At most MAX_CONCURRENT_SF processes run at once.
+ * - stdout and stderr are redacted before they are parsed or returned.
+ */
+
+import { spawn } from 'node:child_process'
+import { getSfLocation, type SfLocation } from './cli-locate'
+import { redact, redactText } from './redact'
+
+export type CliCommand = {
+  /** Never includes the executable; '--json' is appended. */
+  args: string[]
+  timeoutMs: number
+  /** A Staging_Project, checked by staging.ts. */
+  cwd?: string
+}
+
+export type CliErrorKind = 'not_installed' | 'timeout' | 'command_failed' | 'bad_output'
+
+export type CliError = {
+  kind: CliErrorKind
+  /** CLI error name, such as INVALID_TYPE. */
+  name: string
+  /** Already redacted. */
+  message: string
+}
+
+export type CliResult<T> = { ok: true; result: T; warnings: string[] } | { ok: false; error: CliError }
+
+export const MAX_CONCURRENT_SF = 3
+
+export const SF_ENV = {
+  SF_DISABLE_TELEMETRY: 'true',
+  SF_AUTOUPDATE_DISABLE: 'true',
+  SF_SKIP_NEW_VERSION_CHECK: 'true',
+  FORCE_COLOR: '0',
+} as const
+
+export const CLI_INSTALL_URL = 'https://developer.salesforce.com/tools/salesforcecli'
+
+/* ---------------------------------------------------------------- semaphore */
+
+let active = 0
+const waiting: Array<() => void> = []
+
+async function acquire(): Promise<void> {
+  if (active < MAX_CONCURRENT_SF) {
+    active++
+    return
+  }
+  await new Promise<void>((resolve) => waiting.push(resolve))
+}
+
+function release(): void {
+  const next = waiting.shift()
+  if (next) next() // the slot passes directly to the next waiter
+  else active--
+}
+
+/* ----------------------------------------------------------------- helpers */
+
+function notInstalled(message: string): CliResult<never> {
+  return {
+    ok: false,
+    error: {
+      kind: 'not_installed',
+      name: 'SfNotInstalled',
+      message: redactText(`${message} Install it from ${CLI_INSTALL_URL}.`),
+    },
+  }
+}
+
+/** Kills the process and its children: taskkill /T /F on Windows, SIGKILL to the group elsewhere. */
+function killTree(pid: number | undefined, fallback: () => void): void {
+  if (pid === undefined) {
+    fallback()
+    return
+  }
+  if (process.platform === 'win32') {
+    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
+      shell: false,
+      windowsHide: true,
+      stdio: 'ignore',
+    })
+    killer.on('error', fallback)
+    killer.on('exit', (code) => {
+      if (code !== 0) fallback()
+    })
+    return
+  }
+  try {
+    process.kill(-pid, 'SIGKILL') // the child leads its own process group (detached)
+  } catch {
+    fallback()
+  }
+}
+
+function parseJson(text: string): unknown {
+  const trimmed = text.trim()
+  if (trimmed === '') return undefined
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    // Tolerate stray lines (such as Node warnings) around the JSON document.
+    const start = trimmed.indexOf('{')
+    const end = trimmed.lastIndexOf('}')
+    if (start === -1 || end <= start) return undefined
+    try {
+      return JSON.parse(trimmed.slice(start, end + 1))
+    } catch {
+      return undefined
+    }
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function asString(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim() !== '' ? value : fallback
+}
+
+function toWarnings(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value.map((w) => (typeof w === 'string' ? w : JSON.stringify(w)))
+}
+
+function firstLine(text: string): string {
+  return text.trim().split(/\r?\n/)[0] ?? ''
+}
+
+/** Interprets a finished process. stdout and stderr are already redacted. */
+export function interpretOutput<T>(exitCode: number | null, stdout: string, stderr: string): CliResult<T> {
+  const parsed = redact(parseJson(stdout))
+  const failedExit = exitCode !== 0
+
+  if (!isRecord(parsed)) {
+    if (failedExit) {
+      return {
+        ok: false,
+        error: {
+          kind: 'command_failed',
+          name: 'SfCommandFailed',
+          message: firstLine(stderr) || firstLine(stdout) || `The Salesforce CLI exited with code ${exitCode}.`,
+        },
+      }
+    }
+    return {
+      ok: false,
+      error: {
+        kind: 'bad_output',
+        name: 'SfBadOutput',
+        message: 'The Salesforce CLI did not return JSON output.',
+      },
+    }
+  }
+
+  const status = typeof parsed.status === 'number' ? parsed.status : failedExit ? 1 : 0
+  if (status !== 0 || failedExit) {
+    return {
+      ok: false,
+      error: {
+        kind: 'command_failed',
+        name: asString(parsed.name, 'SfCommandFailed'),
+        message: asString(parsed.message, firstLine(stderr) || `The Salesforce CLI exited with code ${exitCode}.`),
+      },
+    }
+  }
+
+  return { ok: true, result: parsed.result as T, warnings: toWarnings(parsed.warnings) }
+}
+
+/* ------------------------------------------------------------------ runner */
+
+function spawnSf<T>(location: SfLocation, command: CliCommand): Promise<CliResult<T>> {
+  return new Promise((resolve) => {
+    const isWindows = process.platform === 'win32'
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(location.executable, [...location.prefixArgs, ...command.args, '--json'], {
+        shell: false,
+        windowsHide: true,
+        // A separate process group lets the timeout kill grandchildren too. On
+        // Windows, taskkill /T walks the tree instead, and detached would open a console.
+        detached: !isWindows,
+        cwd: command.cwd,
+        env: { ...process.env, ...SF_ENV },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (error) {
+      resolve(notInstalled(`The Salesforce CLI could not be started: ${(error as Error).message}.`))
+      return
+    }
+
+    let stdout = ''
+    let stderr = ''
+    let timedOut = false
+    let settled = false
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', (chunk: string) => (stdout += chunk))
+    child.stderr?.on('data', (chunk: string) => (stderr += chunk))
+
+    const finish = (result: CliResult<T>) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(result)
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      killTree(child.pid, () => child.kill('SIGKILL'))
+    }, command.timeoutMs)
+
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'EACCES') {
+        finish(notInstalled(`The Salesforce CLI could not be started (${error.code}).`))
+      } else {
+        finish({
+          ok: false,
+          error: { kind: 'command_failed', name: 'SfSpawnError', message: redactText(error.message) },
+        })
+      }
+    })
+
+    child.on('close', (code) => {
+      if (timedOut) {
+        finish({
+          ok: false,
+          error: {
+            kind: 'timeout',
+            name: 'SfTimeout',
+            message: `The Salesforce CLI command timed out after ${Math.round(command.timeoutMs / 1000)} s.`,
+          },
+        })
+        return
+      }
+      finish(interpretOutput<T>(code, redactText(stdout), redactText(stderr)))
+    })
+  })
+}
+
+/** Runs one `sf` command. Never throws; every failure is a CliError. */
+export async function runSf<T>(command: CliCommand): Promise<CliResult<T>> {
+  const location = getSfLocation()
+  if (location === null) return notInstalled('The Salesforce CLI (sf) is not installed or was not found.')
+
+  await acquire()
+  try {
+    return await spawnSf<T>(location, command)
+  } finally {
+    release()
+  }
+}

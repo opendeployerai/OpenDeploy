@@ -1,20 +1,24 @@
 import { NextResponse } from 'next/server'
-import { getDeployment } from '@/lib/deployment-store'
-import { requireUser, withStoreErrors } from '@/lib/supabase/route-auth'
+
+import { jsonError, withApiErrors } from '@/lib/api/errors'
+import { getConfig } from '@/lib/config'
+import { toDeploymentResource } from '@/lib/deployments/view'
+import { getStorage } from '@/lib/storage'
+
+export const runtime = 'nodejs'
 
 type RouteContext = {
   params: Promise<{ id: string }>
 }
 
+/** One deployment of the current org data source mode; other modes' deployments are not found (Req 5.4, 5.5). */
 export async function GET(_request: Request, { params }: RouteContext) {
   const { id } = await params
-  const auth = await requireUser()
-  if (!auth.ok) return auth.response
-  return withStoreErrors(async () => {
-    const deployment = await getDeployment(auth.db, id)
-    if (!deployment) {
-      return NextResponse.json({ error: 'Deployment not found.' }, { status: 404 })
+  return withApiErrors(async () => {
+    const deployment = await getStorage().deployments.get(id)
+    if (!deployment || deployment.mode !== getConfig().orgSource) {
+      return jsonError(404, 'not_found', 'Deployment not found.')
     }
-    return NextResponse.json({ deployment })
+    return NextResponse.json({ deployment: toDeploymentResource(deployment) })
   })
 }

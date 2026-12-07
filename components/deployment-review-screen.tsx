@@ -2,22 +2,42 @@
 
 import Link from 'next/link'
 import { AskAiButton } from '@/components/assistant-panel'
-import { useRouter } from 'next/navigation'
 import type { ReactNode } from 'react'
 import { useState } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import { Button } from '@/components/ui/button'
-import type { ValidationResult } from '@/lib/deployment-validation'
-import type { ChangeDiff, ChangeDiffStatus } from '@/lib/change-diff'
 import {
-  formatChangeCount,
-  formatTimestamp,
-  getEnvironmentLabel,
-  type DeploymentView,
-} from '@/lib/deployment-types'
-import { fetchJson, readErrorMessage } from '@/lib/fetch-json'
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { formatChangeCount, formatTimestamp } from '@/lib/deployment-types'
+import {
+  canConfirm,
+  describeActionFailure,
+  describeOutcome,
+  formatErrorLocation,
+  POLL_INTERVAL_MS,
+  PRODUCTION_TEST_LEVEL_NOTE,
+  productionBlocker,
+  shouldPoll,
+  TEST_LEVEL_LABEL,
+  testLevelChoice,
+  toActionFailure,
+  VALIDATION_STATUS_LABEL,
+  type ActionFailure,
+} from '@/lib/deployments/review-view'
+import type { ValidationCheck } from '@/lib/deployments/service'
+import type { DeploymentResource } from '@/lib/deployments/view'
+import type { ChangeComparison, FileComparisonStatus } from '@/lib/salesforce/compare'
+import type { ComponentError, OrgSourceMode, TestFailure, TestLevel } from '@/lib/storage/types'
+import { fetchJson } from '@/lib/fetch-json'
 import { cn } from '@/lib/utils'
 import { ChangeDiffView } from './change-diff-view'
+import { NO_VERSION_HISTORY_NOTICE } from './metadata-source-dialog'
 import { StatusIndicator } from './status-indicator'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
@@ -26,23 +46,33 @@ const STEP_STATE_LABEL = {
   pending: 'Pending',
   active: 'Running',
   done: 'Done',
+  failed: 'Failed',
+  canceled: 'Canceled',
 } as const
 
+const FILE_STATUS_LABEL: Record<FileComparisonStatus, string> = {
+  added: 'new',
+  modified: 'modified',
+  unchanged: 'unchanged',
+  removed: 'only in target',
+}
+
 type DeploymentResponse = {
-  deployment: DeploymentView
+  deployment: DeploymentResource
 }
 
 type DiffResponse = {
-  diffs: ChangeDiff[]
+  comparisons: ChangeComparison[]
 }
 
-type PendingAction = 'validate' | 'deploy'
+type PendingAction = 'validate' | 'deploy' | 'cancel'
 
 type DeploymentReviewScreenProps = {
   deploymentId: string
+  orgSource: OrgSourceMode
 }
 
-function describeDiffStatus(status: ChangeDiffStatus, targetLabel: string): string {
+function describeDiffStatus(status: ChangeComparison['status'], targetLabel: string): string {
   switch (status) {
     case 'new':
       return `New in ${targetLabel}`
@@ -50,8 +80,8 @@ function describeDiffStatus(status: ChangeDiffStatus, targetLabel: string): stri
       return `Differs in ${targetLabel}`
     case 'unchanged':
       return `Same in ${targetLabel}`
-    case 'not-comparable':
-      return 'No diff available'
+    case 'could-not-compare':
+      return 'Could not compare'
   }
 }
 
@@ -64,81 +94,240 @@ function MetadataItem({ label, children }: { label: string; children: ReactNode 
   )
 }
 
-export function DeploymentReviewScreen({ deploymentId }: DeploymentReviewScreenProps) {
-  const router = useRouter()
+function ComponentErrorList({ errors }: { errors: ComponentError[] }) {
+  if (errors.length === 0) return null
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium">Component errors ({errors.length})</h3>
+      <ul className="divide-y rounded-lg border">
+        {errors.map((error, index) => {
+          const location = formatErrorLocation(error)
+          return (
+            <li key={`${error.component}-${index}`} className="flex flex-col gap-0.5 px-4 py-3">
+              <span className="text-sm font-medium">
+                {error.component || 'Deployment'}
+                {error.type ? <span className="text-muted-foreground"> · {error.type}</span> : null}
+              </span>
+              {location ? <span className="font-mono text-xs text-muted-foreground">{location}</span> : null}
+              <span className="text-xs text-destructive">{error.problem}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
+function TestFailureList({ failures }: { failures: TestFailure[] }) {
+  if (failures.length === 0) return null
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className="text-sm font-medium">Test failures ({failures.length})</h3>
+      <ul className="divide-y rounded-lg border">
+        {failures.map((failure, index) => (
+          <li key={`${failure.className}.${failure.methodName}-${index}`} className="flex flex-col gap-0.5 px-4 py-3">
+            <span className="font-mono text-sm">
+              {failure.className}.{failure.methodName}
+            </span>
+            <span className="text-xs text-destructive">{failure.message}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function FailureAlert({ failure }: { failure: ActionFailure }) {
+  return (
+    <div role="alert" className="flex flex-col gap-1 text-sm text-destructive">
+      {describeActionFailure(failure).map((line) => (
+        <p key={line}>{line}</p>
+      ))}
+      {failure.loginCommands.map((command) => (
+        <code key={command} className="w-fit rounded bg-muted px-2 py-1 font-mono text-xs text-foreground">
+          {command}
+        </code>
+      ))}
+    </div>
+  )
+}
+
+async function readFailure(response: Response, fallback: string): Promise<{ failure: ActionFailure; body: unknown }> {
+  const body: unknown = await response.json().catch(() => null)
+  return { failure: toActionFailure(body, fallback), body }
+}
+
+function readChecks(body: unknown): ValidationCheck[] | null {
+  if (typeof body === 'object' && body !== null && 'checks' in body && Array.isArray(body.checks)) {
+    return body.checks as ValidationCheck[]
+  }
+  return null
+}
+
+export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentReviewScreenProps) {
   const { mutate } = useSWRConfig()
   const deploymentKey = `${DEPLOYMENTS_ENDPOINT}/${deploymentId}`
 
-  const { data, error } = useSWR<DeploymentResponse>(
+  // Reload every few seconds while the deployment or its validation runs (Req 10.4, 10.5).
+  const { data, error, mutate: mutateDeployment } = useSWR<DeploymentResponse>(
     deploymentKey,
     fetchJson<DeploymentResponse>,
+    { refreshInterval: (latest) => (shouldPoll(latest?.deployment) ? POLL_INTERVAL_MS : 0) },
   )
   const deployment = data?.deployment
 
   const { data: diffData, isLoading: isLoadingDiffs } = useSWR<DiffResponse>(
     deployment ? `${deploymentKey}/diff` : null,
     fetchJson<DiffResponse>,
+    { revalidateOnFocus: false },
   )
-  const diffById = new Map((diffData?.diffs ?? []).map((diff) => [diff.id, diff]))
+  const diffById = new Map((diffData?.comparisons ?? []).map((diff) => [diff.changeId, diff]))
 
-  const [validation, setValidation] = useState<ValidationResult | null>(null)
+  const [checks, setChecks] = useState<ValidationCheck[] | null>(null)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionFailure, setActionFailure] = useState<ActionFailure | null>(null)
+  const [chosenTestLevel, setChosenTestLevel] = useState<TestLevel | null>(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [typedLabel, setTypedLabel] = useState('')
+  const [cancelRequested, setCancelRequested] = useState(false)
 
-  const isDraft = deployment?.status === 'draft'
-  const isRunnable = isDraft || deployment?.status === 'queued'
-  const canDeploy = isRunnable && validation?.ok === true && pendingAction === null
-  const sourceLabel = deployment ? getEnvironmentLabel(deployment.source) : ''
-  const targetLabel = deployment ? getEnvironmentLabel(deployment.target) : ''
+  const status = deployment?.status
+  const isDraft = status === 'draft'
+  const isRunnable = isDraft || status === 'queued'
+  const isRunning = status === 'running'
+  const sourceLabel = deployment?.sourceLabel ?? ''
+  const targetLabel = deployment?.targetLabel ?? ''
+  const isProduction = deployment?.targetOrgType === 'production'
+  const levelChoice = testLevelChoice(deployment?.targetOrgType ?? 'sandbox')
+  const testLevel = levelChoice.fixed ? levelChoice.defaultLevel : (chosenTestLevel ?? levelChoice.defaultLevel)
+  const validation = deployment?.validation
+  const validationRunning = validation?.status === 'running'
+  const blocker = deployment ? productionBlocker(deployment) : null
+  const hasChanges = (deployment?.changes.length ?? 0) > 0
+  const canDeploy =
+    isRunnable && hasChanges && !validationRunning && blocker === null && pendingAction === null
 
-  const validationSummary =
-    validation === null
-      ? 'Validate before deploying.'
-      : validation.ok
-        ? 'All checks passed. Ready to deploy.'
-        : 'Some checks failed. Fix them before deploying.'
+  const footerSummary = validationRunning
+    ? 'Validation is running in the target org…'
+    : blocker
+      ? blocker.message
+      : validation?.status === 'failed'
+        ? 'The last validation failed. Fix the errors and validate again.'
+        : validation?.status === 'succeeded'
+          ? 'Validation passed. Ready to deploy.'
+          : isProduction
+            ? 'Validate before deploying to production.'
+            : 'Validate first, or deploy directly.'
+
+  async function refreshAfter(body?: unknown) {
+    const next =
+      typeof body === 'object' && body !== null && 'deployment' in body
+        ? (body as DeploymentResponse).deployment
+        : null
+    if (next) await mutateDeployment({ deployment: next }, { revalidate: true })
+    else await mutateDeployment()
+  }
 
   async function handleValidate() {
     setPendingAction('validate')
-    setActionError(null)
+    setActionFailure(null)
     try {
-      const response = await fetch(`${deploymentKey}/validate`, { method: 'POST' })
+      const response = await fetch(`${deploymentKey}/validate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(levelChoice.fixed ? {} : { testLevel }),
+      })
       if (!response.ok) {
-        setActionError(await readErrorMessage(response, 'Could not validate this deployment.'))
+        const { failure, body } = await readFailure(response, 'Could not validate this deployment.')
+        setChecks(readChecks(body))
+        // checks_failed lists failing checks; show other failures as an alert.
+        setActionFailure(failure.code === 'checks_failed' ? null : failure)
+        await refreshAfter(body)
         return
       }
-      setValidation((await response.json()) as ValidationResult)
+      const body: unknown = await response.json()
+      setChecks(readChecks(body))
+      await refreshAfter(body)
     } finally {
       setPendingAction(null)
     }
   }
 
-  async function handleDeploy() {
+  async function startDeployment(confirmLabel: string | null) {
     setPendingAction('deploy')
-    setActionError(null)
+    setActionFailure(null)
     try {
       if (isDraft) {
         const queued = await fetch(`${deploymentKey}/queue`, { method: 'POST' })
         if (!queued.ok) {
-          setActionError(await readErrorMessage(queued, 'Could not queue this deployment.'))
-          await mutate(deploymentKey)
-          return
+          const { failure } = await readFailure(queued, 'Could not queue this deployment.')
+          setActionFailure(failure)
+          await mutateDeployment()
+          return false
         }
       }
 
-      const started = await fetch(`${deploymentKey}/run`, { method: 'POST' })
+      const started = await fetch(`${deploymentKey}/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          confirmLabel === null ? { testLevel } : { confirmLabel },
+        ),
+      })
       if (!started.ok) {
-        setActionError(await readErrorMessage(started, 'Could not start this deployment.'))
-        await mutate(deploymentKey)
-        return
+        // A refused start keeps the deployment queued (Req 11.5).
+        const { failure, body } = await readFailure(started, 'Could not start this deployment.')
+        setActionFailure(failure)
+        await refreshAfter(body)
+        return false
       }
-
+      const body: unknown = await started.json()
+      setCancelRequested(false)
+      await refreshAfter(body)
       await mutate(DEPLOYMENTS_ENDPOINT)
-      router.push(DASHBOARD_PATH)
+      return true
     } finally {
       setPendingAction(null)
     }
   }
+
+  function handleDeploy() {
+    if (isProduction) {
+      setTypedLabel('')
+      setActionFailure(null)
+      setConfirmOpen(true)
+      return
+    }
+    void startDeployment(null)
+  }
+
+  async function handleConfirm() {
+    if (!canConfirm(typedLabel, targetLabel)) return
+    const started = await startDeployment(typedLabel)
+    if (started) setConfirmOpen(false)
+  }
+
+  async function handleCancel() {
+    setPendingAction('cancel')
+    setActionFailure(null)
+    try {
+      const response = await fetch(`${deploymentKey}/cancel`, { method: 'POST' })
+      if (!response.ok) {
+        const { failure, body } = await readFailure(response, 'Could not cancel this deployment.')
+        setActionFailure(failure)
+        await refreshAfter(body)
+        return
+      }
+      setCancelRequested(true)
+      await refreshAfter(await response.json().catch(() => null))
+    } finally {
+      setPendingAction(null)
+    }
+  }
+
+  const outcome = deployment ? describeOutcome(deployment.status) : null
+  const showProgress = status === 'running' || status === 'succeeded' || status === 'failed' || status === 'canceled'
+  const confirmMismatch = typedLabel !== '' && !canConfirm(typedLabel, targetLabel)
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -204,7 +393,10 @@ export function DeploymentReviewScreen({ deploymentId }: DeploymentReviewScreenP
               </h2>
               <dl className="grid grid-cols-1 gap-x-8 gap-y-4 rounded-lg border p-4 sm:grid-cols-2 lg:grid-cols-3">
                 <MetadataItem label="Source">{sourceLabel}</MetadataItem>
-                <MetadataItem label="Target">{targetLabel}</MetadataItem>
+                <MetadataItem label="Target">
+                  {targetLabel}
+                  {isProduction ? <span className="text-muted-foreground"> (production)</span> : null}
+                </MetadataItem>
                 <MetadataItem label="Status">
                   <StatusIndicator status={deployment.status} />
                 </MetadataItem>
@@ -218,6 +410,12 @@ export function DeploymentReviewScreen({ deploymentId }: DeploymentReviewScreenP
               <h2 id="changes-heading" className="text-sm font-medium text-muted-foreground">
                 {formatChangeCount(deployment.changes.length)} selected
               </h2>
+              {orgSource === 'cli' ? (
+                <p className="text-xs text-muted-foreground">
+                  Comparing the current versions in {sourceLabel} and {targetLabel}.{' '}
+                  {NO_VERSION_HISTORY_NOTICE}
+                </p>
+              ) : null}
               {deployment.changes.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No changes selected yet.</p>
               ) : (
@@ -235,18 +433,33 @@ export function DeploymentReviewScreen({ deploymentId }: DeploymentReviewScreenP
                           </span>
                           <span className="flex shrink-0 flex-wrap items-center gap-4 text-xs text-muted-foreground">
                             <span>{change.modifiedBy}</span>
-                            <span className="font-medium text-foreground">
+                            <span
+                              className={cn(
+                                'font-medium text-foreground',
+                                diff?.status === 'could-not-compare' && 'text-destructive',
+                              )}
+                            >
                               {diff
                                 ? describeDiffStatus(diff.status, targetLabel)
                                 : isLoadingDiffs
                                   ? 'Comparing…'
-                                  : 'No diff available'}
+                                  : 'No comparison available'}
                             </span>
                           </span>
                         </div>
-                        {diff && diff.lines.length > 0 ? (
-                          <ChangeDiffView lines={diff.lines} />
+                        {diff?.status === 'could-not-compare' ? (
+                          <p className="text-xs text-destructive">{diff.message}</p>
                         ) : null}
+                        {diff?.files.map((file) => (
+                          <div key={file.path} className="flex flex-col gap-1">
+                            <span className="font-mono text-xs text-muted-foreground">
+                              {file.path} ({FILE_STATUS_LABEL[file.status]})
+                            </span>
+                            {file.status !== 'unchanged' && file.lines.length > 0 ? (
+                              <ChangeDiffView lines={file.lines} />
+                            ) : null}
+                          </div>
+                        ))}
                       </li>
                     )
                   })}
@@ -254,41 +467,62 @@ export function DeploymentReviewScreen({ deploymentId }: DeploymentReviewScreenP
               )}
             </section>
 
-            {validation ? (
+            {checks || (validation && validation.status !== 'none') ? (
               <section aria-labelledby="validation-heading" className="flex flex-col gap-4">
                 <h2 id="validation-heading" className="text-sm font-medium text-muted-foreground">
                   Validation
                 </h2>
-                <ul className="divide-y rounded-lg border">
-                  {validation.checks.map((check) => (
-                    <li
-                      key={check.id}
-                      className="flex items-start justify-between gap-4 px-4 py-3"
-                    >
-                      <span className="flex min-w-0 flex-col gap-0.5">
-                        <span className="text-sm font-medium">{check.label}</span>
-                        <span className="text-xs text-muted-foreground">{check.detail}</span>
-                      </span>
+                {checks ? (
+                  <ul className="divide-y rounded-lg border">
+                    {checks.map((check) => (
+                      <li key={check.id} className="flex items-start justify-between gap-4 px-4 py-3">
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="text-sm font-medium">{check.label}</span>
+                          <span className="text-xs text-muted-foreground">{check.detail}</span>
+                        </span>
+                        <span
+                          className={cn(
+                            'shrink-0 text-xs font-medium',
+                            check.passed ? 'text-foreground' : 'text-destructive',
+                          )}
+                        >
+                          {check.passed ? 'Passed' : 'Failed'}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {validation && validation.status !== 'none' ? (
+                  <dl className="grid grid-cols-1 gap-x-8 gap-y-4 rounded-lg border p-4 sm:grid-cols-3">
+                    <MetadataItem label="Result">
                       <span
-                        className={cn(
-                          'shrink-0 text-xs font-medium',
-                          check.passed ? 'text-foreground' : 'text-destructive',
-                        )}
+                        aria-live="polite"
+                        className={cn(validation.status === 'failed' && 'text-destructive')}
                       >
-                        {check.passed ? 'Passed' : 'Failed'}
+                        {VALIDATION_STATUS_LABEL[validation.status]}
                       </span>
-                    </li>
-                  ))}
-                </ul>
+                    </MetadataItem>
+                    <MetadataItem label="Test level">
+                      {validation.testLevel ? TEST_LEVEL_LABEL[validation.testLevel] : '—'}
+                    </MetadataItem>
+                    <MetadataItem label="Finished">{formatTimestamp(validation.finishedAt)}</MetadataItem>
+                  </dl>
+                ) : null}
+                {validation ? (
+                  <>
+                    <ComponentErrorList errors={validation.errors} />
+                    <TestFailureList failures={validation.testFailures} />
+                  </>
+                ) : null}
               </section>
             ) : null}
 
-            {deployment.status === 'running' || deployment.status === 'succeeded' ? (
+            {showProgress ? (
               <section aria-labelledby="progress-heading" className="flex flex-col gap-4">
                 <h2 id="progress-heading" className="text-sm font-medium text-muted-foreground">
                   Run progress
                 </h2>
-                <ol className="divide-y rounded-lg border">
+                <ol className="divide-y rounded-lg border" aria-live="polite">
                   {deployment.steps.map((step) => (
                     <li
                       key={step.label}
@@ -299,49 +533,159 @@ export function DeploymentReviewScreen({ deploymentId }: DeploymentReviewScreenP
                         className={cn(
                           step.state === 'pending' && 'text-muted-foreground/60',
                           step.state === 'active' && 'font-medium',
+                          step.state === 'failed' && 'text-destructive',
                         )}
                       >
                         {step.label}
                       </span>
-                      <span className="text-xs text-muted-foreground">
+                      <span
+                        className={cn(
+                          'text-xs text-muted-foreground',
+                          step.state === 'failed' && 'text-destructive',
+                        )}
+                      >
                         {STEP_STATE_LABEL[step.state]}
                       </span>
                     </li>
                   ))}
                 </ol>
+                {outcome ? (
+                  <div className="flex flex-col gap-4">
+                    <div role="status" className="flex flex-col gap-1">
+                      <h3 className="text-sm font-medium">{outcome}</h3>
+                      {deployment.failureMessage ? (
+                        <p className="text-sm text-destructive">{deployment.failureMessage}</p>
+                      ) : null}
+                    </div>
+                    <ComponentErrorList errors={deployment.errors} />
+                    <TestFailureList failures={deployment.testFailures} />
+                  </div>
+                ) : null}
               </section>
             ) : null}
           </>
         ) : null}
       </main>
 
-      {deployment && isRunnable ? (
+      {deployment && (isRunnable || isRunning) ? (
         <footer className="sticky bottom-0 border-t bg-background">
-          <div className="mx-auto flex w-full max-w-5xl flex-col gap-2 px-6 py-4 md:px-10">
-            {actionError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {actionError}
-              </p>
+          <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-4 md:px-10">
+            {actionFailure && !confirmOpen ? <FailureAlert failure={actionFailure} /> : null}
+            {isRunnable ? (
+              <div className="flex flex-col gap-1">
+                <label htmlFor="test-level" className="text-xs text-muted-foreground">
+                  Test level
+                </label>
+                {levelChoice.fixed ? (
+                  <p id="test-level" className="text-sm">
+                    {TEST_LEVEL_LABEL[levelChoice.defaultLevel]}{' '}
+                    <span className="text-xs text-muted-foreground">{PRODUCTION_TEST_LEVEL_NOTE}</span>
+                  </p>
+                ) : (
+                  <select
+                    id="test-level"
+                    value={testLevel}
+                    disabled={pendingAction !== null}
+                    onChange={(event) => setChosenTestLevel(event.target.value as TestLevel)}
+                    className="h-8 w-fit rounded-md border bg-background px-2 text-sm"
+                  >
+                    {levelChoice.levels.map((level) => (
+                      <option key={level} value={level}>
+                        {TEST_LEVEL_LABEL[level]}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-4">
               <p className="text-sm" aria-live="polite">
-                {validationSummary}
+                {isRunning
+                  ? cancelRequested
+                    ? 'Cancel requested. Waiting for the Salesforce CLI to confirm.'
+                    : 'Deployment is running. Progress updates every few seconds.'
+                  : footerSummary}
               </p>
               <div className="flex gap-2">
-                <Button
-                  variant="outline"
-                  disabled={pendingAction !== null}
-                  onClick={handleValidate}
-                >
-                  {pendingAction === 'validate' ? 'Validating…' : 'Validate'}
-                </Button>
-                <Button disabled={!canDeploy} onClick={handleDeploy}>
-                  {pendingAction === 'deploy' ? 'Deploying…' : `Deploy to ${targetLabel}`}
-                </Button>
+                {isRunning ? (
+                  <Button
+                    variant="destructive"
+                    disabled={pendingAction !== null || cancelRequested}
+                    onClick={handleCancel}
+                  >
+                    {pendingAction === 'cancel' ? 'Canceling…' : 'Cancel deployment'}
+                  </Button>
+                ) : (
+                  <>
+                    <Button
+                      variant="outline"
+                      disabled={pendingAction !== null || validationRunning || !hasChanges}
+                      onClick={handleValidate}
+                    >
+                      {pendingAction === 'validate' || validationRunning ? 'Validating…' : 'Validate'}
+                    </Button>
+                    <Button disabled={!canDeploy} onClick={handleDeploy}>
+                      {pendingAction === 'deploy' ? 'Deploying…' : `Deploy to ${targetLabel}`}
+                    </Button>
+                  </>
+                )}
               </div>
             </div>
           </div>
         </footer>
+      ) : null}
+
+      {deployment && confirmOpen ? (
+        <Dialog open onOpenChange={(open) => (open ? undefined : setConfirmOpen(false))}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Deploy to {targetLabel}?</DialogTitle>
+              <DialogDescription>
+                This deploys {formatChangeCount(deployment.changes.length)} from {sourceLabel} to the
+                production org {targetLabel} with {TEST_LEVEL_LABEL.RunLocalTests.toLowerCase()}. Type{' '}
+                <strong className="font-mono text-foreground">{targetLabel}</strong> to confirm.
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              className="flex flex-col gap-2"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void handleConfirm()
+              }}
+            >
+              <label htmlFor="confirm-label" className="text-xs text-muted-foreground">
+                Target environment label
+              </label>
+              <input
+                id="confirm-label"
+                autoComplete="off"
+                autoFocus
+                value={typedLabel}
+                onChange={(event) => setTypedLabel(event.target.value)}
+                aria-invalid={confirmMismatch}
+                className="h-8 rounded-md border bg-background px-2 font-mono text-sm"
+              />
+              {confirmMismatch ? (
+                <p className="text-xs text-muted-foreground">
+                  The label must match {targetLabel} exactly, including capitals and spaces.
+                </p>
+              ) : null}
+              {actionFailure ? <FailureAlert failure={actionFailure} /> : null}
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setConfirmOpen(false)}>
+                  Keep queued
+                </Button>
+                <Button
+                  type="submit"
+                  variant="destructive"
+                  disabled={!canConfirm(typedLabel, targetLabel) || pendingAction !== null}
+                >
+                  {pendingAction === 'deploy' ? 'Deploying…' : `Deploy to ${targetLabel}`}
+                </Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
       ) : null}
     </div>
   )

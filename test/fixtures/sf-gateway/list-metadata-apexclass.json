@@ -1,0 +1,32 @@
+{
+  "status": 0,
+  "result": [
+    {
+      "createdById": "005000000000001AAA",
+      "createdByName": "Ada Lovelace",
+      "createdDate": "2025-01-10T10:00:00.000Z",
+      "fileName": "classes/AccountService.cls",
+      "fullName": "AccountService",
+      "id": "01p000000000001AAA",
+      "lastModifiedById": "005000000000002AAA",
+      "lastModifiedByName": "Grace Hopper",
+      "lastModifiedDate": "2026-05-03T09:30:00.000Z",
+      "manageableState": "unmanaged",
+      "type": "ApexClass"
+    },
+    {
+      "createdById": "005000000000001AAA",
+      "createdByName": "Ada Lovelace",
+      "createdDate": "2024-02-01T10:00:00.000Z",
+      "fileName": "classes/OldHelper.cls",
+      "fullName": "OldHelper",
+      "id": "01p000000000002AAA",
+      "lastModifiedById": "005000000000001AAA",
+      "lastModifiedByName": "Ada Lovelace",
+      "lastModifiedDate": "2024-02-01T10:00:00.000Z",
+      "manageableState": "unmanaged",
+      "type": "ApexClass"
+    }
+  ],
+  "warnings": []
+}

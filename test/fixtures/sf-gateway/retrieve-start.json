@@ -1,0 +1,89 @@
+{
+  "status": 0,
+  "result": {
+    "done": true,
+    "fileProperties": [
+      {
+        "createdById": "005000000000001AAA",
+        "createdByName": "Ada Lovelace",
+        "createdDate": "2025-01-10T10:00:00.000Z",
+        "fileName": "unpackaged/classes/AccountService.cls",
+        "fullName": "AccountService",
+        "id": "01p000000000001AAA",
+        "lastModifiedById": "005000000000002AAA",
+        "lastModifiedByName": "Grace Hopper",
+        "lastModifiedDate": "2026-05-03T09:30:00.000Z",
+        "manageableState": "unmanaged",
+        "type": "ApexClass"
+      },
+      {
+        "createdById": "005000000000001AAA",
+        "createdByName": "Ada Lovelace",
+        "createdDate": "2026-05-04T15:45:00.000Z",
+        "fileName": "unpackaged/lwc/accountCard",
+        "fullName": "accountCard",
+        "id": "0Rb000000000001AAA",
+        "lastModifiedById": "005000000000001AAA",
+        "lastModifiedByName": "Ada Lovelace",
+        "lastModifiedDate": "2026-05-04T15:45:00.000Z",
+        "manageableState": "unmanaged",
+        "type": "LightningComponentBundle"
+      },
+      {
+        "createdById": "",
+        "createdByName": "",
+        "createdDate": "2026-05-04T16:00:00.000Z",
+        "fileName": "unpackaged/package.xml",
+        "fullName": "unpackaged/package.xml",
+        "id": "",
+        "lastModifiedById": "",
+        "lastModifiedByName": "",
+        "lastModifiedDate": "2026-05-04T16:00:00.000Z",
+        "manageableState": "unmanaged",
+        "type": "Package"
+      }
+    ],
+    "id": "09S000000000001AAA",
+    "status": "Succeeded",
+    "success": true,
+    "messages": [
+      {
+        "fileName": "unpackaged/package.xml",
+        "problem": "Entity of type 'ApexClass' named 'MissingInTarget' cannot be found"
+      }
+    ],
+    "files": [
+      {
+        "fullName": "AccountService",
+        "type": "ApexClass",
+        "state": "Changed",
+        "filePath": "main/default/classes/AccountService.cls"
+      },
+      {
+        "fullName": "AccountService",
+        "type": "ApexClass",
+        "state": "Changed",
+        "filePath": "main/default/classes/AccountService.cls-meta.xml"
+      },
+      {
+        "fullName": "accountCard",
+        "type": "LightningComponentBundle",
+        "state": "Changed",
+        "filePath": "main/default/lwc/accountCard/accountCard.js"
+      },
+      {
+        "fullName": "accountCard",
+        "type": "LightningComponentBundle",
+        "state": "Changed",
+        "filePath": "main/default/lwc/accountCard/accountCard.html"
+      },
+      {
+        "fullName": "accountCard",
+        "type": "LightningComponentBundle",
+        "state": "Changed",
+        "filePath": "main/default/lwc/accountCard/accountCard.js-meta.xml"
+      }
+    ]
+  },
+  "warnings": []
+}

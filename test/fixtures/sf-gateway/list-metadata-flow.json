@@ -1,0 +1,17 @@
+{
+  "status": 0,
+  "result": {
+    "createdById": "005000000000001AAA",
+    "createdByName": "Ada Lovelace",
+    "createdDate": "2026-04-20T10:00:00.000Z",
+    "fileName": "flows/Lead_Routing.flow",
+    "fullName": "Lead_Routing",
+    "id": "300000000000001AAA",
+    "lastModifiedById": "005000000000001AAA",
+    "lastModifiedByName": "Ada Lovelace",
+    "lastModifiedDate": "2026-04-28T16:00:00.000Z",
+    "manageableState": "unmanaged",
+    "type": "Flow"
+  },
+  "warnings": []
+}

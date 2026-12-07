@@ -1,45 +1,33 @@
 import { NextResponse } from 'next/server'
-import { getDeployment, saveSelection } from '@/lib/deployment-store'
-import { parseSelectionInput } from '@/lib/deployment-types'
-import { resolveSourceChanges } from '@/lib/source-org'
-import { requireUser, withStoreErrors } from '@/lib/supabase/route-auth'
+import { z } from 'zod'
+
+import { deploymentFailureResponse } from '@/lib/api/deployment-errors'
+import { parseJsonBody, withApiErrors } from '@/lib/api/errors'
+import { getDeploymentService } from '@/lib/deployments/service'
+import { toDeploymentResource } from '@/lib/deployments/view'
+
+export const runtime = 'nodejs'
 
 type RouteContext = {
   params: Promise<{ id: string }>
 }
 
-const NOT_DRAFT_MESSAGE = 'Only draft deployments can change their selection.'
+const SelectionBody = z.object({
+  // Ids are `Type:FullName`; the service checks them against the source's listing (Req 7.7, 7.8).
+  changeIds: z.array(z.string().min(1).max(300)).max(10_000),
+})
 
+/**
+ * Replaces a draft's selection, which discards its stored validation (Req 9.8).
+ * When the source cannot be listed, the saved selection is unchanged (Req 7.11).
+ */
 export async function PUT(request: Request, { params }: RouteContext) {
   const { id } = await params
-  const auth = await requireUser()
-  if (!auth.ok) return auth.response
-  const body: unknown = await request.json().catch(() => null)
-  const parsed = parseSelectionInput(body)
-  if (!parsed.ok) {
-    return NextResponse.json({ error: parsed.error }, { status: 400 })
-  }
-  return withStoreErrors(async () => {
-    const deployment = await getDeployment(auth.db, id)
-    if (!deployment) {
-      return NextResponse.json({ error: 'Deployment not found.' }, { status: 404 })
-    }
-    if (deployment.status !== 'draft') {
-      return NextResponse.json({ error: NOT_DRAFT_MESSAGE }, { status: 409 })
-    }
-    const changes = resolveSourceChanges(deployment.source, parsed.input.changeIds)
-    if (!changes) {
-      return NextResponse.json(
-        { error: 'Some selected changes are not in the source environment.' },
-        { status: 400 },
-      )
-    }
-    const result = await saveSelection(auth.db, id, changes)
-    if (!result.ok) {
-      const status = result.reason === 'not_found' ? 404 : 409
-      const error = result.reason === 'not_found' ? 'Deployment not found.' : NOT_DRAFT_MESSAGE
-      return NextResponse.json({ error }, { status })
-    }
-    return NextResponse.json({ deployment: result.deployment })
+  const body = await parseJsonBody(request, SelectionBody)
+  if (!body.ok) return body.response
+  return withApiErrors(async () => {
+    const result = await getDeploymentService().saveSelection(id, [...new Set(body.value.changeIds)])
+    if (!result.ok) return deploymentFailureResponse(id, result)
+    return NextResponse.json({ deployment: toDeploymentResource(result.deployment) })
   })
 }
