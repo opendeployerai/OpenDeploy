@@ -4,6 +4,8 @@
  * Both orgs are retrieved into one comparison Staging_Project (`source/` and
  * `target/`), the files are grouped per Change, and each Change is compared
  * file by file. The staging folder is always deleted afterwards (Req 15.4).
+ * A `CompareSourceProvider` can replace the source-org retrieve, for example
+ * with a Local_Project's files; the target is still retrieved (R5.1).
  */
 
 import { randomUUID } from 'node:crypto'
@@ -138,8 +140,28 @@ async function retrieveSide(
   return side
 }
 
+/**
+ * Supplies the source side of a comparison without a source-org retrieve,
+ * for example a Local_Project's files read off disk (R5.1). `files` maps each
+ * Change id to its files, keyed by the same retrieve-folder-relative paths the
+ * target retrieve produces; `problems` holds a message per Change that could
+ * not be read (R5.4).
+ */
+export type CompareSourceProvider = (changeIds: string[]) => Promise<SideResult>
+
+async function provideSide(provider: CompareSourceProvider, changeIds: string[]): Promise<SideResult> {
+  try {
+    const result = await provider(changeIds)
+    return { files: result.files, problems: result.problems }
+  } catch (error) {
+    // The provider failed as a whole: no Change on the source side could be read.
+    const message = errorMessage(error)
+    return { files: new Map(), problems: new Map(changeIds.map((id) => [id, message])) }
+  }
+}
+
 export type CompareChangesInput = {
-  /** Username or alias of the source org. */
+  /** Username or alias of the source org. Ignored when `options.source` is given. */
   sourceOrg: string
   /** Username or alias of the target org. */
   targetOrg: string
@@ -154,6 +176,12 @@ export type CompareChangesOptions = {
   stagingRoot?: string
   /** Generates the comparison Staging_Project name. Must return a UUID. */
   uuid?: () => string
+  /**
+   * Source side provider. When given, the source files come from it and only
+   * the target org is retrieved into staging. Defaults to retrieving
+   * `input.sourceOrg` (org-to-org compare, R5.5).
+   */
+  source?: CompareSourceProvider
 }
 
 /**
@@ -173,7 +201,9 @@ export async function compareChanges(
 
   const project = await createStagingProject(root, name)
   try {
-    const source = await retrieveSide(gateway, input.sourceOrg, changeIds, path.join(project, 'source'))
+    const source = options.source
+      ? await provideSide(options.source, changeIds)
+      : await retrieveSide(gateway, input.sourceOrg, changeIds, path.join(project, 'source'))
     const target = await retrieveSide(gateway, input.targetOrg, changeIds, path.join(project, 'target'))
 
     return changeIds.map((changeId): ChangeComparison => {

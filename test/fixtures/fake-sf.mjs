@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for the Salesforce CLI used by lib/salesforce/cli-runner.test.ts.
 // The first argument selects the behaviour; the runner appends --json.
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const [mode, ...rest] = process.argv.slice(2)
@@ -66,6 +66,39 @@ switch (mode) {
       writeFileSync(path.join(logDir, `${process.pid}.json`), JSON.stringify({ start, end: Date.now() }))
       print({ status: 0, result: { pid: process.pid } })
     }, Number(ms))
+    break
+  }
+  case 'project': {
+    // project generate --name <name> --output-dir <dir>: writes a minimal standard project.
+    // The name `fail-generate` makes the command fail without writing anything.
+    const flag = (name) => {
+      const index = rest.indexOf(name)
+      return index === -1 ? undefined : rest[index + 1]
+    }
+    const name = flag('--name')
+    const outputDir = flag('--output-dir') ?? '.'
+    if (rest[0] !== 'generate' || !name) {
+      print({ status: 1, name: 'UnknownMode', message: `fake-sf: unsupported project command` })
+      process.exitCode = 1
+      break
+    }
+    if (name === 'fail-generate') {
+      print({ status: 1, name: 'GenerateFailed', message: 'Could not generate the project' })
+      process.exitCode = 1
+      break
+    }
+    const root = path.resolve(outputDir, name)
+    mkdirSync(path.join(root, 'force-app', 'main', 'default'), { recursive: true })
+    const project = {
+      packageDirectories: [{ path: 'force-app', default: true }],
+      name,
+      namespace: '',
+      sfdcLoginUrl: 'https://login.salesforce.com',
+      sourceApiVersion: '62.0',
+    }
+    writeFileSync(path.join(root, 'sfdx-project.json'), JSON.stringify(project, null, 2))
+    writeFileSync(path.join(root, '.forceignore'), '**/jsconfig.json\n')
+    print({ status: 0, result: { outputDir: path.resolve(outputDir), created: [`${name}/sfdx-project.json`] } })
     break
   }
   default:

@@ -66,6 +66,25 @@ export type RetrieveResult = {
   problems: RetrieveProblem[]
 }
 
+/** What a Project_Retrieve pulls from the org (R3.2, R3.3). */
+export type ProjectRetrieveSelection =
+  /** Individual Changes, as `Type:FullName` ids (passed as `--metadata <id>`). */
+  | { kind: 'changes'; changeIds: string[] }
+  /** Whole metadata types (passed as `--metadata <Type>`). Supported types only. */
+  | { kind: 'types'; metadataTypes: string[] }
+  /** A `package.xml` manifest inside the Project_Root (passed as `--manifest <path>`). */
+  | { kind: 'manifest'; manifestPath: string }
+
+export type ProjectRetrieveInput = {
+  /** Username or alias of the source org. */
+  org: string
+  /** The realpath-resolved Project_Root. The CLI runs with this as its working directory. */
+  projectRoot: string
+  /** The default Package_Directory, relative to the root with `/` separators (R3.7). */
+  defaultPackageDir: string
+  selection: ProjectRetrieveSelection
+}
+
 export type JobInput = {
   targetOrg: string
   /** A folder inside a Staging_Project. */
@@ -113,6 +132,12 @@ export interface OrgGateway {
   listOrgs(): Promise<AuthorizedOrg[]>
   listChanges(org: string, options: { windowDays: number; now: Date }): Promise<ChangeListing>
   retrieve(org: string, changeIds: string[], outputDir: string): Promise<RetrieveResult>
+  /**
+   * Project_Retrieve: retrieves in place into a Local_Project (design key decision 3). The
+   * result's `fileName`s are relative to the Project_Root. Both real gateways implement it;
+   * it is optional only so narrow test stubs of this interface need not.
+   */
+  retrieveToProject?(input: ProjectRetrieveInput): Promise<RetrieveResult>
   startValidation(input: JobInput): Promise<{ jobId: string }>
   startDeploy(input: JobInput): Promise<{ jobId: string }>
   quickDeploy(input: { targetOrg: string; validationJobId: string }): Promise<{ jobId: string }>

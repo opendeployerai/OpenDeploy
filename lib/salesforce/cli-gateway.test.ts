@@ -275,6 +275,102 @@ describe('retrieve', () => {
   })
 })
 
+describe('retrieveToProject', () => {
+  let projectRoot: string
+
+  beforeEach(async () => {
+    projectRoot = path.join(workDir, 'my-project')
+    await mkdir(path.join(projectRoot, 'manifest'), { recursive: true })
+    await writeFile(path.join(projectRoot, 'manifest', 'package.xml'), '<Package/>')
+  })
+
+  const retrieveResult = (filePath: string) => ({
+    json: {
+      status: 0,
+      result: {
+        status: 'Succeeded',
+        success: true,
+        files: [{ fullName: 'AccountService', type: 'ApexClass', state: 'Changed', filePath }],
+      },
+    },
+  })
+
+  const projectRun = async () => (await readLog()).find((r) => r.argv[0] === 'project')!
+
+  it('retrieves Changes in place with cwd set to the Project_Root and no --output-dir', async () => {
+    const abs = path.join(projectRoot, 'force-app', 'main', 'default', 'classes', 'AccountService.cls')
+    await useScenario({ 'project retrieve start': retrieveResult(abs) })
+    const ids = ['ApexClass:AccountService', 'Flow:Onboarding']
+    const result = await gateway().retrieveToProject({
+      org: 'acme-dev',
+      projectRoot,
+      defaultPackageDir: 'force-app',
+      selection: { kind: 'changes', changeIds: ids },
+    })
+
+    expect(result).toEqual({
+      files: [
+        {
+          changeId: 'ApexClass:AccountService',
+          type: 'ApexClass',
+          fullName: 'AccountService',
+          fileName: 'force-app/main/default/classes/AccountService.cls',
+        },
+      ],
+      problems: [],
+    })
+    const run = await projectRun()
+    expect(run.argv).toEqual([
+      'project', 'retrieve', 'start', '--target-org', 'acme-dev',
+      '--metadata', ids[0], '--metadata', ids[1], '--json',
+    ])
+    expect(await realpath(run.cwd)).toBe(await realpath(projectRoot))
+  })
+
+  it('passes metadata types as --metadata and a manifest as --manifest', async () => {
+    await useScenario({ 'project retrieve start': retrieveResult('force-app/main/default/classes/AccountService.cls') })
+    const gw = gateway()
+    await gw.retrieveToProject({
+      org: 'acme-dev',
+      projectRoot,
+      defaultPackageDir: 'force-app',
+      selection: { kind: 'types', metadataTypes: ['ApexClass', 'Flow'] },
+    })
+    await gw.retrieveToProject({
+      org: 'acme-dev',
+      projectRoot,
+      defaultPackageDir: 'force-app',
+      selection: { kind: 'manifest', manifestPath: 'manifest/package.xml' },
+    })
+
+    const runs = (await readLog()).filter((r) => r.argv[0] === 'project')
+    expect(runs.map((r) => r.argv)).toEqual([
+      ['project', 'retrieve', 'start', '--target-org', 'acme-dev', '--metadata', 'ApexClass', '--metadata', 'Flow', '--json'],
+      ['project', 'retrieve', 'start', '--target-org', 'acme-dev', '--manifest', path.join(projectRoot, 'manifest', 'package.xml'), '--json'],
+    ])
+    for (const run of runs) expect(await realpath(run.cwd)).toBe(await realpath(projectRoot))
+  })
+
+  it('rejects unsafe input without running the CLI', async () => {
+    await useScenario({ 'project retrieve start': retrieveResult('x') })
+    const gw = gateway()
+    const base = { org: 'acme-dev', projectRoot, defaultPackageDir: 'force-app' }
+    const cases = [
+      { ...base, selection: { kind: 'changes' as const, changeIds: ['--metadata'] } },
+      { ...base, selection: { kind: 'changes' as const, changeIds: [] } },
+      { ...base, selection: { kind: 'types' as const, metadataTypes: ['--manifest'] } },
+      { ...base, selection: { kind: 'manifest' as const, manifestPath: '../outside.xml' } },
+      { ...base, selection: { kind: 'manifest' as const, manifestPath: 'manifest/missing.xml' } },
+      { ...base, projectRoot: 'relative/path', selection: { kind: 'types' as const, metadataTypes: ['ApexClass'] } },
+      { ...base, projectRoot: project, selection: { kind: 'types' as const, metadataTypes: ['ApexClass'] } },
+    ]
+    for (const input of cases) {
+      await expect(gw.retrieveToProject(input)).rejects.toBeInstanceOf(InvalidGatewayArgumentError)
+    }
+    expect(await readLog()).toEqual([])
+  })
+})
+
 describe('deploy jobs', () => {
   const sourceDir = () => path.join(project, 'source')
 

@@ -6,9 +6,10 @@
  * starts a Salesforce CLI process and never imports `child_process` (Req 5.2).
  */
 
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { DEPLOY_STEPS, STEP_DURATION_MS, type LegacyEnvironmentId } from '../deployment-types'
+import { resolveProjectPath } from '../projects/path'
 import { getOrgBody, getSourceChanges } from '../source-org'
 import type { TestLevel } from '../storage/types'
 import { assertKnownOrg, formatChangeId, isValidMetadataId } from './args'
@@ -20,9 +21,24 @@ import {
   type JobInput,
   type OrgChange,
   type OrgGateway,
+  type ProjectRetrieveInput,
   type RetrievedFile,
   type RetrieveResult,
 } from './gateway'
+
+/** The `<types>` blocks of a `package.xml` manifest: each type name with its members. */
+export function parseManifest(xml: string): { type: string; members: string[] }[] {
+  const blocks: { type: string; members: string[] }[] = []
+  const text = (value: string) => value.trim()
+  for (const match of xml.matchAll(/<types>([\s\S]*?)<\/types>/g)) {
+    const body = match[1]
+    const name = /<name>([\s\S]*?)<\/name>/.exec(body)
+    if (!name) continue
+    const members = [...body.matchAll(/<members>([\s\S]*?)<\/members>/g)].map((m) => text(m[1])).filter((m) => m !== '')
+    blocks.push({ type: text(name[1]), members })
+  }
+  return blocks
+}
 
 /** A simulated job takes one step duration per deploy step, like today's run. */
 export const SAMPLE_RUN_DURATION_MS = DEPLOY_STEPS.length * STEP_DURATION_MS
@@ -267,7 +283,70 @@ export class SampleOrgGateway implements OrgGateway {
     for (const id of changeIds) {
       if (!isValidMetadataId(id)) throw gatewayError('InvalidMetadataId', `${id} is not a valid metadata identifier.`)
     }
+    return this.writeSampleComponents(environment, changeIds, async (fileName) => ({
+      target: path.join(outputDir, ...fileName.split('/')),
+      fileName,
+    }))
+  }
 
+  /**
+   * Simulated Project_Retrieve (R16.4): writes the sample bodies of the selected components into
+   * the project's default Package_Directory (R3.7). Never starts a CLI process. File names in the
+   * result are relative to the Project_Root.
+   */
+  async retrieveToProject(input: ProjectRetrieveInput): Promise<RetrieveResult> {
+    const { environment } = this.resolveOrg(input.org)
+    const changeIds = await this.selectedIds(environment, input)
+    const pkg = input.defaultPackageDir.replace(/\\/g, '/').replace(/^\.\/|\/+$/g, '')
+    return this.writeSampleComponents(environment, changeIds, async (fileName) => {
+      const rel = pkg === '' ? fileName : `${pkg}/${fileName}`
+      try {
+        return { target: await resolveProjectPath(input.projectRoot, rel), fileName: rel }
+      } catch {
+        throw gatewayError('InvalidProjectPath', 'The retrieve would write outside the project folder.')
+      }
+    })
+  }
+
+  /** The change ids a project retrieve selection names in the sample org. */
+  private async selectedIds(environment: LegacyEnvironmentId, input: ProjectRetrieveInput): Promise<string[]> {
+    const { selection } = input
+    const available = changesIn(environment).filter((change) => change.kind !== 'deleted')
+    switch (selection.kind) {
+      case 'changes':
+        if (selection.changeIds.length === 0) throw gatewayError('NothingToRetrieve', 'Choose at least one change to retrieve.')
+        for (const id of selection.changeIds) {
+          if (!isValidMetadataId(id)) throw gatewayError('InvalidMetadataId', `${id} is not a valid metadata identifier.`)
+        }
+        return [...new Set(selection.changeIds)]
+      case 'types': {
+        if (selection.metadataTypes.length === 0) throw gatewayError('NothingToRetrieve', 'Choose at least one metadata type to retrieve.')
+        const types = new Set(selection.metadataTypes)
+        return available.filter((change) => types.has(change.type)).map((change) => change.id)
+      }
+      case 'manifest': {
+        let text: string
+        try {
+          text = await readFile(await resolveProjectPath(input.projectRoot, selection.manifestPath), 'utf8')
+        } catch {
+          throw gatewayError('SfManifestNotFound', 'The manifest file cannot be read inside the project folder.')
+        }
+        const ids: string[] = []
+        for (const { type, members } of parseManifest(text)) {
+          if (members.includes('*')) ids.push(...available.filter((c) => c.type === type).map((c) => c.id))
+          ids.push(...members.filter((m) => m !== '*').map((m) => formatChangeId(type, m)).filter(isValidMetadataId))
+        }
+        return [...new Set(ids)]
+      }
+    }
+  }
+
+  /** Writes each component's sample files where `place` says and reports them. */
+  private async writeSampleComponents(
+    environment: LegacyEnvironmentId,
+    changeIds: string[],
+    place: (fileName: string) => Promise<{ target: string; fileName: string }>,
+  ): Promise<RetrieveResult> {
     const inOrg = new Set(changesIn(environment).map((change) => change.id))
     const result: RetrieveResult = { files: [], problems: [] }
 
@@ -285,10 +364,10 @@ export class SampleOrgGateway implements OrgGateway {
 
       const { type, name } = indexed.change
       for (const file of componentFiles(type, name, body)) {
-        const target = path.join(outputDir, ...file.fileName.split('/'))
+        const { target, fileName } = await place(file.fileName)
         await mkdir(path.dirname(target), { recursive: true })
         await writeFile(target, file.content, 'utf8')
-        const entry: RetrievedFile = { changeId, type, fullName: name, fileName: file.fileName }
+        const entry: RetrievedFile = { changeId, type, fullName: name, fileName }
         result.files.push(entry)
       }
     }

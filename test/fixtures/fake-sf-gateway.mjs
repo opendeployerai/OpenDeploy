@@ -6,7 +6,7 @@
 //   { "<command words>": { "fixture"?: "<file in sf-gateway/>", "json"?: {...}, "exitCode"?: n, "delayMs"?: n } }
 // `org list metadata` is looked up as "org list metadata <Type>" first, then "org list metadata".
 // When FAKE_SF_LOG names a folder, each call writes { argv, cwd, start, end } there.
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -32,6 +32,13 @@ const scenario = process.env.FAKE_SF_SCENARIO
 const entry = keys.map((key) => scenario[key]).find((value) => value !== undefined)
 
 const respond = () => {
+  // "writes": [{ "path": "<relative to cwd>", "content": "..." }] simulates files the CLI
+  // writes before it answers (or fails), for Project_Retrieve tests.
+  for (const file of entry?.writes ?? []) {
+    const target = path.resolve(process.cwd(), file.path)
+    mkdirSync(path.dirname(target), { recursive: true })
+    writeFileSync(target, file.content)
+  }
   let json
   if (entry === undefined) {
     json = { status: 1, name: 'FakeSfNoScenario', message: `fake-sf-gateway: no response for "${base}"` }

@@ -7,8 +7,10 @@
  * Salesforce ids, and folders must sit inside a Staging_Project.
  */
 
+import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { getConfig } from '@/lib/config'
+import { ProjectPathError, resolveProjectPath } from '@/lib/projects/path'
 import { filterRecent } from '../changes/filter'
 import type { ComponentError, OrgSourceMode, TestFailure, TestLevel } from '../storage/types'
 import { assertKnownOrg, formatChangeId, isValidMetadataId, parseChangeId, UnknownOrgError } from './args'
@@ -22,6 +24,8 @@ import {
   type JobInput,
   type OrgChange,
   type OrgGateway,
+  type ProjectRetrieveInput,
+  type ProjectRetrieveSelection,
   type RetrievedFile,
   type RetrieveProblem,
   type RetrieveResult,
@@ -258,14 +262,20 @@ const ENTITY = /Entity of type '([^']+)' named '([^']+)'/i
  * back to `fileProperties`. Components the org does not have ("cannot be
  * found") are not problems: the comparison treats them as absent.
  */
-export function parseRetrieveResult(result: unknown, requested: readonly string[], outputDir: string): RetrieveResult {
+export function parseRetrieveResult(
+  result: unknown,
+  /** The requested change ids, or null to accept every component (type and manifest retrieves). */
+  requested: readonly string[] | null,
+  outputDir: string,
+): RetrieveResult {
   if (!isRecord(result)) throw badOutput('`sf project retrieve start` returned an unexpected result.')
-  const wanted = new Set(requested)
+  const wanted = requested === null ? null : new Set(requested)
+  const isWanted = (changeId: string) => wanted === null || wanted.has(changeId)
   const files: RetrievedFile[] = []
   const problems: RetrieveProblem[] = []
   const seen = new Set<string>()
   const addProblem = (changeId: string, problem: string) => {
-    if (wanted.has(changeId)) problems.push({ changeId, problem })
+    if (isWanted(changeId)) problems.push({ changeId, problem })
   }
 
   const fileEntries = toArray(result.files).filter(isRecord)
@@ -280,7 +290,7 @@ export function parseRetrieveResult(result: unknown, requested: readonly string[
       continue
     }
     const filePath = str(entry.filePath)
-    if (!filePath || !wanted.has(changeId)) continue
+    if (!filePath || !isWanted(changeId)) continue
     const relative = path.relative(outputDir, path.resolve(outputDir, filePath))
     if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) continue
     const fileName = relative.split(path.sep).join('/')
@@ -296,9 +306,9 @@ export function parseRetrieveResult(result: unknown, requested: readonly string[
       const type = str(entry.type)
       const fullName = str(entry.fullName)
       const fileName = str(entry.fileName)
-      if (!type || !fullName || !fileName) continue
+      if (!type || !fullName || !fileName || type === 'Package') continue
       const changeId = formatChangeId(type, fullName)
-      if (!wanted.has(changeId) || seen.has(`${changeId}\n${fileName}`)) continue
+      if (!isWanted(changeId) || seen.has(`${changeId}\n${fileName}`)) continue
       seen.add(`${changeId}\n${fileName}`)
       files.push({ changeId, type, fullName, fileName })
     }
@@ -313,6 +323,29 @@ export function parseRetrieveResult(result: unknown, requested: readonly string[
   }
 
   return { files, problems }
+}
+
+/**
+ * Arguments for a Project_Retrieve (R3.2, R3.3). There is no `--output-dir`: the command runs
+ * with `cwd` set to the Project_Root, so the CLI places new components in the default
+ * Package_Directory itself (design key decision 3). `manifest` is the absolute, already
+ * contained manifest path. Inputs must already be validated.
+ */
+export function buildProjectRetrieveArgs(
+  target: string,
+  selection: ProjectRetrieveSelection,
+  manifest?: string,
+): string[] {
+  const base = ['project', 'retrieve', 'start', '--target-org', target]
+  switch (selection.kind) {
+    case 'changes':
+      return [...base, ...[...new Set(selection.changeIds)].flatMap((id) => ['--metadata', id])]
+    case 'types':
+      return [...base, ...[...new Set(selection.metadataTypes)].flatMap((type) => ['--metadata', type])]
+    case 'manifest':
+      if (!manifest) throw new InvalidGatewayArgumentError('manifestPath', 'A manifest path is required.')
+      return [...base, '--manifest', manifest]
+  }
 }
 
 /* -------------------------------------------------------------- report */
@@ -459,6 +492,84 @@ export class CliOrgGateway implements OrgGateway {
       }),
     )
     return parseRetrieveResult(result, ids, dir)
+  }
+
+  /**
+   * Runs `sf project retrieve start` in place, with `cwd` set to the Project_Root (R3.2, R3.3,
+   * R3.7). File names in the result are relative to the Project_Root.
+   */
+  async retrieveToProject(input: ProjectRetrieveInput): Promise<RetrieveResult> {
+    const { selection } = input
+    const root = this.projectRootOf(input.projectRoot)
+    let manifest: string | undefined
+    let requested: string[] | null = null
+    switch (selection.kind) {
+      case 'changes':
+        if (!Array.isArray(selection.changeIds) || selection.changeIds.length === 0) {
+          throw new InvalidGatewayArgumentError('changeIds', 'Choose at least one change to retrieve.')
+        }
+        for (const id of selection.changeIds) {
+          if (!parseChangeId(id)) throw new InvalidGatewayArgumentError('changeIds', `Not a valid change id: ${JSON.stringify(id)}.`)
+        }
+        requested = [...new Set(selection.changeIds)]
+        break
+      case 'types':
+        if (!Array.isArray(selection.metadataTypes) || selection.metadataTypes.length === 0) {
+          throw new InvalidGatewayArgumentError('metadataTypes', 'Choose at least one metadata type to retrieve.')
+        }
+        for (const type of selection.metadataTypes) {
+          if (typeof type !== 'string' || !isSupportedMetadataType(type)) {
+            throw new InvalidGatewayArgumentError('metadataTypes', `Not a supported metadata type: ${JSON.stringify(type)}.`)
+          }
+        }
+        break
+      case 'manifest':
+        manifest = await this.manifestIn(root, selection.manifestPath)
+        break
+      default:
+        throw new InvalidGatewayArgumentError('selection', 'Choose changes, metadata types, or a manifest to retrieve.')
+    }
+    const target = await this.knownOrg(input.org)
+    const result = unwrap(
+      await runSf<unknown>({
+        args: buildProjectRetrieveArgs(target, selection, manifest),
+        timeoutMs: TIMEOUTS.retrieve,
+        cwd: root,
+      }),
+    )
+    return parseRetrieveResult(result, requested, root)
+  }
+
+  /** An absolute Project_Root that is not inside the staging folder. */
+  private projectRootOf(value: string): string {
+    if (typeof value !== 'string' || value === '' || value.includes('\0') || !path.isAbsolute(value)) {
+      throw new InvalidGatewayArgumentError('projectRoot', 'The project folder must be an absolute path.')
+    }
+    const root = path.resolve(value)
+    const relative = path.relative(this.stagingRoot, root)
+    if (relative === '' || !(relative.startsWith('..') || path.isAbsolute(relative))) {
+      throw new InvalidGatewayArgumentError('projectRoot', 'A project cannot live inside the staging folder.')
+    }
+    return root
+  }
+
+  /** The manifest as an absolute path to an existing `.xml` file inside the Project_Root (R2.2). */
+  private async manifestIn(root: string, manifestPath: string): Promise<string> {
+    if (typeof manifestPath !== 'string' || manifestPath.trim() === '' || !/\.xml$/i.test(manifestPath)) {
+      throw new InvalidGatewayArgumentError('manifestPath', 'The manifest must be an .xml file inside the project.')
+    }
+    let file: string
+    try {
+      file = await resolveProjectPath(root, manifestPath)
+    } catch (error) {
+      if (error instanceof ProjectPathError) {
+        throw new InvalidGatewayArgumentError('manifestPath', 'The manifest must be inside the project folder.')
+      }
+      throw error
+    }
+    const info = await stat(file).catch(() => null)
+    if (!info?.isFile()) throw new InvalidGatewayArgumentError('manifestPath', 'The manifest file does not exist.')
+    return file
   }
 
   async startValidation(input: JobInput): Promise<{ jobId: string }> {

@@ -2,7 +2,9 @@ import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { compareChange, compareChanges, NOT_IN_SOURCE_MESSAGE } from './compare'
+import { NOT_IN_PROJECT_MESSAGE, readProjectChangeFiles } from '../projects/project-source'
+import type { PackageDirectory } from '../projects/sfdx-project'
+import { compareChange, compareChanges, NOT_IN_SOURCE_MESSAGE, type CompareSourceProvider } from './compare'
 import { OrgGatewayError, type OrgGateway, type RetrieveResult } from './gateway'
 import { SampleOrgGateway } from './sample-gateway'
 import { stagingRoot } from './staging'
@@ -202,6 +204,143 @@ describe('compareChanges', () => {
       expect(['new', 'modified', 'unchanged']).toContain(result.status)
       expect(result.files.length).toBeGreaterThan(0)
     }
+    expect(await stagingEntries()).toEqual([])
+  })
+})
+
+describe('compareChanges with a source provider', () => {
+  /** Wraps a gateway so the orgs it retrieves from are recorded. */
+  function recording(gateway: OrgGateway): { gateway: OrgGateway; retrieved: string[] } {
+    const retrieved: string[] = []
+    const inner = gateway.retrieve.bind(gateway)
+    gateway.retrieve = async (org, ids, outputDir) => {
+      retrieved.push(org)
+      return inner(org, ids, outputDir)
+    }
+    return { gateway, retrieved }
+  }
+
+  it('takes the source from the provider and retrieves only the target', async () => {
+    const { gateway, retrieved } = recording(
+      stubGateway({
+        tgt: {
+          'ApexClass:A': { 'main/default/classes/A.cls': 'one\nthree', 'main/default/classes/A.cls-meta.xml': 'm' },
+          'ApexClass:B': { 'main/default/classes/B.cls': 'same' },
+        },
+      }),
+    )
+    const requested: string[][] = []
+    const source: CompareSourceProvider = async (changeIds) => {
+      requested.push(changeIds)
+      return {
+        files: new Map([
+          ['ApexClass:A', new Map([['main/default/classes/A.cls', 'one\ntwo'], ['main/default/classes/A.cls-meta.xml', 'm']])],
+          ['ApexClass:B', new Map([['main/default/classes/B.cls', 'same']])],
+          ['ApexClass:C', new Map([['main/default/classes/C.cls', 'brand new']])],
+        ]),
+        problems: new Map(),
+      }
+    }
+
+    const results = await compareChanges(
+      { sourceOrg: 'unused', targetOrg: 'tgt', changeIds: ['ApexClass:A', 'ApexClass:B', 'ApexClass:C', 'ApexClass:A'] },
+      { gateway, dataDir, uuid: () => UUID, source },
+    )
+
+    expect(retrieved).toEqual(['tgt'])
+    expect(requested).toEqual([['ApexClass:A', 'ApexClass:B', 'ApexClass:C']])
+    expect(results.map((result) => [result.changeId, result.status])).toEqual([
+      ['ApexClass:A', 'modified'],
+      ['ApexClass:B', 'unchanged'],
+      ['ApexClass:C', 'new'],
+    ])
+    // Each file of a multi-file Change has its own line diff (R5.3).
+    expect(results[0].files.map((file) => [file.path, file.status])).toEqual([
+      ['main/default/classes/A.cls', 'modified'],
+      ['main/default/classes/A.cls-meta.xml', 'unchanged'],
+    ])
+    expect(await stagingEntries()).toEqual([])
+  })
+
+  it('marks a Change with a provider problem could-not-compare and compares the rest', async () => {
+    const gateway = stubGateway({
+      tgt: {
+        problems: { 'ApexClass:C': 'Insufficient access' },
+        content: { 'ApexClass:B': { 'classes/B.cls': 'old' } },
+      },
+    })
+    const source: CompareSourceProvider = async () => ({
+      files: new Map([
+        ['ApexClass:B', new Map([['classes/B.cls', 'new']])],
+        ['ApexClass:C', new Map([['classes/C.cls', 'c']])],
+      ]),
+      problems: new Map([['ApexClass:A', 'Could not read the component from the project: EACCES']]),
+    })
+
+    const results = await compareChanges(
+      { sourceOrg: 'unused', targetOrg: 'tgt', changeIds: ['ApexClass:A', 'ApexClass:B', 'ApexClass:C'] },
+      { gateway, stagingRoot: root, uuid: () => UUID, source },
+    )
+
+    expect(results[0]).toMatchObject({
+      status: 'could-not-compare',
+      message: 'Could not read the component from the project: EACCES',
+      files: [],
+    })
+    expect(results[1].status).toBe('modified')
+    expect(results[2]).toMatchObject({ status: 'could-not-compare', message: 'Insufficient access' })
+  })
+
+  it('marks every Change could-not-compare when the provider throws, and still cleans up', async () => {
+    const gateway = stubGateway({ tgt: {} })
+    const source: CompareSourceProvider = async () => {
+      throw new Error('The project folder is gone.')
+    }
+
+    const results = await compareChanges(
+      { sourceOrg: 'unused', targetOrg: 'tgt', changeIds: ['ApexClass:A', 'ApexClass:B'] },
+      { gateway, dataDir, uuid: () => UUID, source },
+    )
+
+    expect(results.every((result) => 'message' in result && result.message === 'The project folder is gone.')).toBe(true)
+    expect(await stagingEntries()).toEqual([])
+  })
+
+  it('compares a project on disk against the target through readProjectChangeFiles', async () => {
+    const projectRoot = path.join(dataDir, 'project')
+    const write = async (rel: string, body: string) => {
+      const file = path.join(projectRoot, ...rel.split('/'))
+      await mkdir(path.dirname(file), { recursive: true })
+      await writeFile(file, body, 'utf8')
+    }
+    await write('force-app/main/default/classes/A.cls', 'project body')
+    await write('force-app/main/default/classes/A.cls-meta.xml', 'meta')
+    await write('extra/main/default/classes/B.cls', 'same')
+    await write('extra/main/default/classes/B.cls-meta.xml', 'meta')
+    const packageDirs: PackageDirectory[] = [
+      { path: 'force-app', default: true },
+      { path: 'extra', default: false },
+    ]
+
+    const gateway = stubGateway({
+      tgt: {
+        'ApexClass:A': { 'main/default/classes/A.cls': 'org body', 'main/default/classes/A.cls-meta.xml': 'meta' },
+        'ApexClass:B': { 'main/default/classes/B.cls': 'same', 'main/default/classes/B.cls-meta.xml': 'meta' },
+      },
+    })
+
+    const results = await compareChanges(
+      { sourceOrg: 'unused', targetOrg: 'tgt', changeIds: ['ApexClass:A', 'ApexClass:B', 'ApexClass:Missing'] },
+      {
+        gateway,
+        dataDir,
+        uuid: () => UUID,
+        source: (changeIds) => readProjectChangeFiles(projectRoot, packageDirs, changeIds),
+      },
+    )
+
+    expect(results.map((result) => result.status)).toEqual(['modified', 'unchanged', 'could-not-compare'])
+    expect(results[2]).toMatchObject({ message: NOT_IN_PROJECT_MESSAGE })
     expect(await stagingEntries()).toEqual([])
   })
 })
