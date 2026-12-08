@@ -16,6 +16,15 @@ import { listChanges as defaultListChanges, type FinderListing } from './changes
 import { getConfig, type AiSettings } from './config'
 import { getDeploymentService, type DeploymentService, type ServiceFailure, type ValidationCheck } from './deployments/service'
 import { getOrgRegistry, type EnvironmentWithStatus } from './environments/registry'
+import { redactGitText } from './git/redact'
+import { listBranches, listRemotes, readStatus } from './git/repo'
+import { featureBranchName } from './git/refs'
+import { getPipelineService, type PipelineService } from './pipeline/pipelines'
+import { createRunRecorder, type RunRecorder } from './pipeline/runs'
+import { createStageStatusService, statusFor, type StageStatusService } from './pipeline/status'
+import { getStoryService, type StoryService } from './pipeline/stories'
+import { getLocalChanges, type LocalChangesService } from './projects/local-changes'
+import { getProjectRegistry, type LocalProjectView, type ProjectRegistry } from './projects/registry'
 import { redact } from './salesforce/redact'
 import {
   getStorage,
@@ -51,6 +60,11 @@ Outcomes:
 - canceled: the deploy job was canceled before it finished. Say so plainly.
 - A validation can be running, succeeded, or failed; report its component errors and test failures the same way.
 
+Projects and pipelines:
+- Projects are local Salesforce DX folders, named by their saved labels from listProjects. Use showLocalChanges, showGit, listUserStories, listPipelineStages, and showPromotionStatus to answer questions about them.
+- To deploy from a project, use createDeployment with sourceProject, select ids from showLocalChanges, and call validateAndDeploy. For a project source it only starts a check-only validation, whatever the target. Tell the user to start the deployment themselves on the review screen at the returned reviewUrl.
+- createUserStory is the only thing you can create in a pipeline. You cannot commit, merge, push, start a promotion or back-promotion, create or delete other branches, or turn version control on or off. Tell the user to do those on the screens.
+
 Rules:
 - Never invent environment labels, change ids, or deployment ids. Use only values returned by tools.
 - Only deploy when the user has asked for a deployment in this conversation.
@@ -65,10 +79,29 @@ export type AssistantFinder = {
   listChanges(envId: string, options?: { refresh?: boolean }): Promise<FinderListing>
 }
 
-export type AssistantService = Pick<DeploymentService, 'create' | 'saveSelection' | 'queue' | 'validate' | 'start'>
+export type AssistantService = Pick<DeploymentService, 'create' | 'saveSelection' | 'queue' | 'validate' | 'start'> &
+  /** Optional: project sources are compared with the files on disk (R6.4). Without it the stored hash is used. */
+  Partial<Pick<DeploymentService, 'currentSelectionHash'>>
+
+export type AssistantProjects = Pick<ProjectRegistry, 'list'>
+export type AssistantLocalChanges = Pick<LocalChangesService, 'getLocalChanges'>
+/** Read-only Git queries; the assistant has no commit, merge, push, or branch operation. */
+export type AssistantGit = { listBranches: typeof listBranches; readStatus: typeof readStatus; listRemotes: typeof listRemotes }
+/** `create` is the only mutating pipeline service the assistant can reach (Req 17.3). */
+export type AssistantStories = Pick<StoryService, 'list' | 'create'>
+export type AssistantPipelines = Pick<PipelineService, 'describe'>
+export type AssistantStatuses = Pick<StageStatusService, 'forProject'>
+export type AssistantRuns = Pick<RunRecorder, 'listPromotions'>
 
 export type DeploymentAssistantDeps = {
   service?: AssistantService
+  projects?: AssistantProjects
+  localChanges?: AssistantLocalChanges
+  git?: AssistantGit
+  stories?: AssistantStories
+  pipelines?: AssistantPipelines
+  statuses?: AssistantStatuses
+  runs?: AssistantRuns
   registry?: AssistantRegistry
   finder?: AssistantFinder
   storage?: () => Storage
@@ -117,13 +150,14 @@ function summarize(deployment: Deployment) {
     source: deployment.sourceLabel,
     target: deployment.targetLabel,
     targetIsProduction: deployment.targetOrgType === 'production',
+    sourceKind: deployment.source.kind,
     status: deployment.status,
     selectedChangeCount: deployment.changes.length,
     validationStatus: deployment.validation.status,
   }
 }
 
-function details(deployment: Deployment) {
+function details(deployment: Deployment, currentHash: string = deployment.selectionHash) {
   return {
     ...summarize(deployment),
     selectedChanges: deployment.changes.map((change) => change.id),
@@ -136,13 +170,23 @@ function details(deployment: Deployment) {
       testLevel: deployment.validation.testLevel,
       upToDate:
         deployment.validation.selectionHash !== null &&
-        deployment.validation.selectionHash === deployment.selectionHash,
+        deployment.validation.selectionHash === currentHash,
       componentErrors: deployment.validation.errors.map(describeComponentError),
       testFailures: deployment.validation.testFailures.map(describeTestFailure),
       finishedAt: deployment.validation.finishedAt,
     },
-    ...(deployment.targetOrgType === 'production' ? { reviewUrl: reviewUrlFor(deployment.id) } : {}),
+    ...(deployment.targetOrgType === 'production' || deployment.source.kind !== 'org' ? { reviewUrl: reviewUrlFor(deployment.id) } : {}),
   }
+}
+
+/** Applies `redactGitText` (Remote URL credentials, Git output) to every string in a JSON-safe value. */
+function redactGitStrings<T>(value: T): T {
+  if (typeof value === 'string') return redactGitText(value) as T
+  if (Array.isArray(value)) return value.map(redactGitStrings) as T
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactGitStrings(item)])) as T
+  }
+  return value
 }
 
 function describeChecks(checks: ValidationCheck[]) {
@@ -182,6 +226,16 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
     return deployment && deployment.mode === mode() ? deployment : null
   }
 
+  /**
+   * The hash a validation is compared against now. A project or promotion source hashes the
+   * selected files on disk, so it is not the hash stored at selection time (R6.4).
+   */
+  async function currentHash(deployment: Deployment): Promise<string> {
+    if (deployment.source.kind === 'org' || !service.currentSelectionHash) return deployment.selectionHash
+    const result = await service.currentSelectionHash(deployment.id)
+    return result.ok ? result.hash : deployment.selectionHash
+  }
+
   /** Finds a saved Environment by label, ignoring case and surrounding spaces (Req 13.2). */
   async function resolveEnvironment(label: string): Promise<EnvironmentLookup> {
     const environments = await registry.listEnvironments()
@@ -199,12 +253,50 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
     }
   }
 
+  const projects = () => deps.projects ?? getProjectRegistry()
+  const localChanges = () => deps.localChanges ?? { getLocalChanges }
+  const git = () => deps.git ?? { listBranches, readStatus, listRemotes }
+  const stories = () => deps.stories ?? getStoryService()
+  const pipelines = () => deps.pipelines ?? getPipelineService()
+  const statuses = () => deps.statuses ?? createStageStatusService()
+  const runs = () => deps.runs ?? createRunRecorder()
+
+  /** Finds a registered project by label (ignoring case and spaces) or by id. */
+  async function resolveProject(ref: string): Promise<{ ok: true; project: LocalProjectView } | { ok: false; error: string; validLabels: string[] }> {
+    const all = await projects().list()
+    const wanted = ref.trim().toLowerCase()
+    const project = all.find((p) => p.label.toLowerCase() === wanted) ?? all.find((p) => p.id === ref.trim())
+    if (project) return { ok: true, project }
+    const validLabels = all.map((p) => p.label)
+    return {
+      ok: false,
+      validLabels,
+      error:
+        validLabels.length === 0
+          ? `No project is labeled "${ref}". No projects are registered yet.`
+          : `No project is labeled "${ref}". Valid labels: ${validLabels.join(', ')}.`,
+    }
+  }
+
+  /** A project that is available and has Version_Control on, as the pipeline views require. */
+  async function resolvePipelineProject(ref: string) {
+    const found = await resolveProject(ref)
+    if (!found.ok) return found
+    if (!found.project.availability.available) {
+      return { ok: false as const, error: `The folder of the project ${found.project.label} is missing or is no longer a Salesforce DX project.`, validLabels: [] }
+    }
+    if (!found.project.versionControl) {
+      return { ok: false as const, error: `Version control is off for the project ${found.project.label}, so it has no Git data, stories, or pipeline.`, validLabels: [] }
+    }
+    return found
+  }
+
   async function safely<T>(run: () => Promise<T>): Promise<T | { error: string }> {
     try {
-      return redact(await run())
+      return redactGitStrings(redact(await run()))
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : String(error)
-      return redact({ error: message })
+      return redactGitStrings(redact({ error: message }))
     }
   }
 
@@ -230,20 +322,34 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
       safely(async () => {
         const deployment = await load(deploymentId)
         if (!deployment) return { error: NOT_FOUND_MESSAGE }
-        return { deployment: details(deployment) }
+        return { deployment: details(deployment, await currentHash(deployment)) }
       }),
 
-    createDeployment: (input: { name: string; source: string; target: string }) =>
+    createDeployment: (input: { name: string; source?: string; sourceProject?: string; target: string }) =>
       safely(async () => {
-        const source = await resolveEnvironment(input.source)
-        if (!source.ok) return { error: source.error, validLabels: source.validLabels }
+        if (input.sourceProject !== undefined && input.source !== undefined) {
+          return { error: 'Give either a source environment or a source project, not both.' }
+        }
+        if (input.sourceProject === undefined && input.source === undefined) {
+          return { error: 'Give a source environment or a source project.' }
+        }
+        let sourceInput: { sourceEnvId: string } | { source: { kind: 'project'; projectId: string } }
+        if (input.sourceProject !== undefined) {
+          const project = await resolveProject(input.sourceProject)
+          if (!project.ok) return { error: project.error, validLabels: project.validLabels }
+          sourceInput = { source: { kind: 'project', projectId: project.project.id } }
+        } else {
+          const source = await resolveEnvironment(input.source as string)
+          if (!source.ok) return { error: source.error, validLabels: source.validLabels }
+          sourceInput = { sourceEnvId: source.environment.id }
+        }
         const target = await resolveEnvironment(input.target)
         if (!target.ok) return { error: target.error, validLabels: target.validLabels }
         const created = await service.create({
           name: input.name,
-          sourceEnvId: source.environment.id,
           targetEnvId: target.environment.id,
-        })
+          ...sourceInput,
+        } as Parameters<AssistantService['create']>[0])
         if (!created.ok) return failureResult(created)
         return { deployment: summarize(created.deployment) }
       }),
@@ -305,10 +411,12 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
           deployment = queued.deployment
         }
 
-        if (deployment.targetOrgType === 'production') {
+        // A deployment from a Local_Project is never started here, whatever the target: only the
+        // Check_Only_Validation runs and the user starts it on the review screen (Req 17.4).
+        if (deployment.targetOrgType === 'production' || deployment.source.kind !== 'org') {
           const reviewUrl = reviewUrlFor(deployment.id)
           const validation = deployment.validation
-          const current = validation.selectionHash === deployment.selectionHash
+          const current = validation.selectionHash === (await currentHash(deployment))
           // A running or still-current successful validation is reused instead of starting another job.
           if (current && (validation.status === 'running' || validation.status === 'succeeded')) {
             return {
@@ -339,6 +447,115 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
         if (!started.ok) return { started: false, deployed: false, ...failureResult(started) }
         return { started: true, deployment: summarize(started.deployment), plan: started.plan }
       }),
+
+    listProjects: () =>
+      safely(async () => ({
+        projects: (await projects().list()).map((project) => ({
+          label: project.label,
+          root: project.root,
+          defaultPackageDir: project.defaultPackageDir,
+          versionControl: project.versionControl,
+          available: project.availability.available,
+          ...(project.availability.available ? {} : { unavailableReason: project.availability.reason }),
+        })),
+      })),
+
+    showLocalChanges: ({ project: ref }: { project: string }) =>
+      safely(async () => {
+        const found = await resolveProject(ref)
+        if (!found.ok) return { error: found.error, validLabels: found.validLabels }
+        const result = await localChanges().getLocalChanges(found.project.id)
+        if (result.status !== 'ok') return { project: found.project.label, ...result }
+        return {
+          project: found.project.label,
+          baseline: result.baseline,
+          computedAt: result.computedAt,
+          total: result.changes.length,
+          truncated: result.changes.length > CHANGE_LIMIT,
+          changes: result.changes.slice(0, CHANGE_LIMIT),
+        }
+      }),
+
+    showGit: ({ project: ref }: { project: string }) =>
+      safely(async () => {
+        const found = await resolvePipelineProject(ref)
+        if (!found.ok) return { error: found.error, validLabels: found.validLabels }
+        const root = found.project.root
+        const [branches, status, remotes] = await Promise.all([
+          git().listBranches(root),
+          git().readStatus(root),
+          git().listRemotes(root),
+        ])
+        if (!branches.ok) return { error: branches.error.message }
+        if (!status.ok) return { error: status.error.message }
+        const files = (list: { path: string; index: string; worktree: string }[]) =>
+          list.slice(0, CHANGE_LIMIT).map((file) => ({ path: file.path, index: file.index, worktree: file.worktree }))
+        return {
+          project: found.project.label,
+          branches: branches.value,
+          remotes: remotes.ok
+            ? remotes.value.map((remote) => ({ name: remote.name, fetchUrl: remote.fetchUrl, pushUrl: remote.pushUrl }))
+            : [],
+          status: {
+            currentBranch: status.value.currentBranch,
+            upstream: status.value.upstream,
+            ahead: status.value.ahead,
+            behind: status.value.behind,
+            hasCommits: status.value.hasCommits,
+            staged: files(status.value.staged),
+            changed: files(status.value.changed),
+            untracked: files(status.value.untracked),
+          },
+        }
+      }),
+
+    listUserStories: ({ project: ref }: { project: string }) =>
+      safely(async () => {
+        const found = await resolvePipelineProject(ref)
+        if (!found.ok) return { error: found.error, validLabels: found.validLabels }
+        return { project: found.project.label, stories: await stories().list(found.project.id) }
+      }),
+
+    listPipelineStages: ({ project: ref }: { project: string }) =>
+      safely(async () => {
+        const found = await resolvePipelineProject(ref)
+        if (!found.ok) return { error: found.error, validLabels: found.validLabels }
+        const stages = await pipelines().describe(found.project.id)
+        if (!stages || stages.length === 0) return { project: found.project.label, error: 'This project has no pipeline yet.' }
+        const [list, stored] = await Promise.all([stories().list(found.project.id), statuses().forProject(found.project.id)])
+        return {
+          project: found.project.label,
+          stages: stages.map((stage) => ({
+            id: stage.id,
+            position: stage.position,
+            environment: stage.environmentLabel,
+            branch: stage.envBranch,
+            runnable: stage.runnability.runnable,
+            ...(stage.runnability.runnable ? {} : { notRunnableReason: stage.runnability.message }),
+            stories: list.map((story) => {
+              const status = statusFor(stored, story.id, stage.id)
+              return { id: story.id, title: story.title, status: status.value, startStage: story.startStageId === stage.id }
+            }),
+          })),
+        }
+      }),
+
+    showPromotionStatus: ({ project: ref }: { project: string }) =>
+      safely(async () => {
+        const found = await resolvePipelineProject(ref)
+        if (!found.ok) return { error: found.error, validLabels: found.validLabels }
+        return { project: found.project.label, promotions: await runs().listPromotions(found.project.id) }
+      }),
+
+    /** The only mutating pipeline action: the same rules as the screen (Req 17.3). */
+    createUserStory: ({ project: ref, title, startStageId }: { project: string; title: string; startStageId?: string }) =>
+      safely(async () => {
+        const found = await resolvePipelineProject(ref)
+        if (!found.ok) return { error: found.error, validLabels: found.validLabels }
+        const created = await stories().create({ projectId: found.project.id, title, startStageId })
+        if (!created.ok) return { created: false, reason: created.reason, error: 'message' in created ? created.message : 'The project is busy with another operation. Try again shortly.' }
+        return { created: true, story: created.story, featureBranch: featureBranchName(created.story.id) }
+      }),
   }
 }
 
@@ -347,6 +564,7 @@ export type AssistantActions = ReturnType<typeof createAssistantActions>
 // --- Tools and agent -------------------------------------------------------
 
 const deploymentIdInput = z.object({ deploymentId: z.string().min(1) })
+const projectInput = z.object({ project: z.string().min(1).describe('Label of the project') })
 
 function createTools(actions: AssistantActions) {
   return {
@@ -376,7 +594,8 @@ function createTools(actions: AssistantActions) {
         'Create a new draft deployment from one saved environment to another, named by their labels. Source and target must differ.',
       inputSchema: z.object({
         name: z.string().describe('Short name for the deployment'),
-        source: z.string().describe('Label of the source environment'),
+        source: z.string().optional().describe('Label of the source environment'),
+        sourceProject: z.string().optional().describe('Label of a local project to deploy from, instead of a source environment'),
         target: z.string().describe('Label of the target environment'),
       }),
       execute: (input) => actions.createDeployment(input),
@@ -416,6 +635,52 @@ function createTools(actions: AssistantActions) {
         'Queue a draft deployment and start deploying it. For a production target it only starts a check-only validation and returns needsConfirmation with a reviewUrl where the user must confirm the deployment.',
       inputSchema: deploymentIdInput,
       execute: (input) => actions.validateAndDeploy(input),
+    }),
+
+    listProjects: tool({
+      description: 'List the registered local projects with their label, folder, whether version control is on, and whether the folder is available.',
+      inputSchema: z.object({}),
+      execute: () => actions.listProjects(),
+    }),
+
+    showLocalChanges: tool({
+      description: 'Show the local changes of a project, named by its label: components added, modified, or deleted since the baseline. The returned ids can be selected for a deployment from the project.',
+      inputSchema: projectInput,
+      execute: (input) => actions.showLocalChanges(input),
+    }),
+
+    showGit: tool({
+      description: 'Show the Git branches, remotes, and working tree status (staged, changed, and untracked files) of a project that has version control on.',
+      inputSchema: projectInput,
+      execute: (input) => actions.showGit(input),
+    }),
+
+    listUserStories: tool({
+      description: 'List the user stories of a project with their ids, titles, start stages, and committed components.',
+      inputSchema: projectInput,
+      execute: (input) => actions.listUserStories(input),
+    }),
+
+    listPipelineStages: tool({
+      description: 'List the pipeline stages of a project in order, with each stage\'s environment, branch, and each story\'s status there (not_present, in_promotion, or deployed).',
+      inputSchema: projectInput,
+      execute: (input) => actions.listPipelineStages(input),
+    }),
+
+    showPromotionStatus: tool({
+      description: 'List the promotions of a project with their state and the status of their latest pipeline run. This only reports; promotions are started by the user on the pipeline screen.',
+      inputSchema: projectInput,
+      execute: (input) => actions.showPromotionStatus(input),
+    }),
+
+    createUserStory: tool({
+      description: 'Create a user story and its feature branch in a project that has a pipeline. This creates nothing else.',
+      inputSchema: z.object({
+        project: z.string().describe('Label of the project'),
+        title: z.string().describe('Story title, 1 to 80 characters'),
+        startStageId: z.string().optional().describe('Stage id to start in; defaults to the first stage'),
+      }),
+      execute: (input) => actions.createUserStory(input),
     }),
   }
 }

@@ -1,12 +1,14 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearChangeCacheForTests } from './changes/finder'
 import { createAssistantActions, type AssistantActions } from './deployment-assistant'
 import { createDeploymentService, type DeploymentService } from './deployments/service'
 import { createOrgRegistry } from './environments/registry'
+import { createProjectRegistry } from './projects/registry'
+import type { StoryService } from './pipeline/stories'
 import { setOrgGatewayForTests } from './salesforce'
 import { REDACTED } from './salesforce/redact'
 import { SampleOrgGateway } from './salesforce/sample-gateway'
@@ -176,5 +178,110 @@ describe('redaction (Req 12.6)', () => {
     expect(result).not.toContain(sessionId)
     expect(result).not.toContain('force://')
     expect(result).toContain(REDACTED)
+  })
+})
+
+describe('project and pipeline tools (Req 17)', () => {
+  let projectRoot: string
+
+  async function registerProject(versionControl = false) {
+    projectRoot = path.join(dataDir, 'proj')
+    await mkdir(path.join(projectRoot, 'force-app', 'main', 'default', 'classes'), { recursive: true })
+    await writeFile(path.join(projectRoot, 'sfdx-project.json'), JSON.stringify({ packageDirectories: [{ path: 'force-app', default: true }] }))
+    await writeFile(path.join(projectRoot, 'force-app', 'main', 'default', 'classes', 'Foo.cls'), 'public class Foo {}')
+    await writeFile(
+      path.join(projectRoot, 'force-app', 'main', 'default', 'classes', 'Foo.cls-meta.xml'),
+      '<?xml version="1.0"?><ApexClass xmlns="http://soap.sforce.com/2006/04/metadata"><apiVersion>60.0</apiVersion><status>Active</status></ApexClass>',
+    )
+    const projects = createProjectRegistry({ storage: () => storage, mode: () => 'sample', dataDir: () => dataDir })
+    const registered = await projects.register({ root: projectRoot, label: 'Core' })
+    if (!registered.ok) throw new Error(registered.message)
+    if (versionControl) await storage.projects.setVersionControl(registered.project.id, true)
+    return { projects, project: registered.project }
+  }
+
+  function projectActions(extra: Parameters<typeof createAssistantActions>[0] = {}) {
+    return createAssistantActions({ service, registry, storage: () => storage, mode: () => 'sample', ...extra })
+  }
+
+  it('lists projects by label with availability and the version control flag', async () => {
+    const { projects } = await registerProject()
+    const result = ok(await projectActions({ projects }).listProjects())
+    expect(result).toMatchObject({ projects: [{ label: 'Core', available: true, versionControl: false }] })
+  })
+
+  it('reports an unknown project label with the valid ones', async () => {
+    const { projects } = await registerProject()
+    const result = await projectActions({ projects }).showLocalChanges({ project: 'Nope' })
+    expect(result).toMatchObject({ validLabels: ['Core'] })
+  })
+
+  it('refuses git, story, and pipeline views when version control is off', async () => {
+    const { projects } = await registerProject(false)
+    const a = projectActions({ projects })
+    for (const result of [await a.showGit({ project: 'core' }), await a.listUserStories({ project: 'core' }), await a.listPipelineStages({ project: 'core' }), await a.showPromotionStatus({ project: 'core' })]) {
+      expect(result).toMatchObject({ error: expect.stringContaining('Version control is off') })
+    }
+  })
+
+  it('creates a story through the story service and redacts the result', async () => {
+    const { projects, project } = await registerProject(true)
+    const create = vi.fn(async () => ({
+      ok: true as const,
+      story: { id: 'US-0001', projectId: project.id, title: 'force://c:s:t@x.my.salesforce.com', startStageId: 's1', changeList: [], createdAt: 'now' },
+    }))
+    const stories = { list: vi.fn(async () => []), create } as unknown as Pick<StoryService, 'list' | 'create'>
+    const result = ok(await projectActions({ projects, stories }).createUserStory({ project: 'Core', title: 'Add Foo' }))
+    expect(create).toHaveBeenCalledWith({ projectId: project.id, title: 'Add Foo', startStageId: undefined })
+    expect(result).toMatchObject({ created: true, featureBranch: 'feature/US-0001' })
+    expect(JSON.stringify(result)).not.toContain('force://')
+  })
+
+  it('returns the story service refusal as a plain error', async () => {
+    const { projects } = await registerProject(true)
+    const stories = {
+      list: async () => [],
+      create: async () => ({ ok: false as const, reason: 'invalid_title' as const, rule: 'empty' as const, message: 'Enter a title for the user story.' }),
+    }
+    const result = await projectActions({ projects, stories }).createUserStory({ project: 'Core', title: ' ' })
+    expect(result).toMatchObject({ created: false, reason: 'invalid_title', error: 'Enter a title for the user story.' })
+  })
+
+  it('redacts Remote URL credentials in git output (Req 17.6)', async () => {
+    const { projects } = await registerProject(true)
+    const git = {
+      listBranches: async () => ({ ok: true as const, value: [{ name: 'main', current: true, upstream: null }] }),
+      readStatus: async () => ({
+        ok: true as const,
+        value: { currentBranch: 'main', upstream: null, ahead: 0, behind: 0, hasCommits: true, staged: [], changed: [], untracked: [] },
+      }),
+      listRemotes: async () => ({
+        ok: true as const,
+        value: [{ name: 'origin', fetchUrl: 'https://user:hunter2@example.com/r.git', pushUrl: 'https://user:hunter2@example.com/r.git' }],
+      }),
+    }
+    const result = JSON.stringify(ok(await projectActions({ projects, git }).showGit({ project: 'Core' })))
+    expect(result).not.toContain('hunter2')
+    expect(result).toContain('"currentBranch":"main"')
+  })
+
+  it('deploys from a project by validating only and pointing to the review screen (Req 17.4)', async () => {
+    const { projects } = await registerProject()
+    const a = projectActions({ projects })
+    const created = ok(await a.createDeployment({ name: 'From project', sourceProject: 'core', target: 'QA' }))
+    if (!('deployment' in created) || !created.deployment) throw new Error('No deployment was created.')
+    const id = created.deployment.id
+    expect(created.deployment).toMatchObject({ sourceKind: 'project', targetIsProduction: false })
+    ok(await a.selectChanges({ deploymentId: id, changeIds: ['ApexClass:Foo'] }))
+
+    const result = await a.validateAndDeploy({ deploymentId: id })
+
+    expect(result).toMatchObject({ started: false, deployed: false, needsConfirmation: true, reviewUrl: `/deployments/${id}/review` })
+    expect(startCalls).toEqual([])
+  })
+
+  it('rejects giving both or neither of source and sourceProject', async () => {
+    expect(await actions.createDeployment({ name: 'x', target: 'QA' })).toMatchObject({ error: expect.any(String) })
+    expect(await actions.createDeployment({ name: 'x', source: 'Dev', sourceProject: 'Core', target: 'QA' })).toMatchObject({ error: expect.any(String) })
   })
 })
