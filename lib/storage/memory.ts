@@ -18,6 +18,37 @@
 //     recordProgress    while running or while the validation runs
 //     finishValidation  while the validation runs
 //   The void mutations do nothing when the expected state does not hold.
+// - Project labels are unique per mode, ignoring case, and Project_Roots are
+//   unique per mode. Removing a project removes its Retrieve_Snapshot; deployments
+//   that came from it keep their stored project label, and their projectId
+//   becomes '' as in SQLite's `on delete set null` (R1.8, R12.5).
+// - A Retrieve_Snapshot save replaces the project's previous baseline (R3.4).
+// - Git settings are one row per known project, upserted with the Remote URL
+//   redacted (R8.7), removed with the project, and left alone by
+//   setVersionControl (R7.5).
+// - Pipeline tables (Part 2b, migration 3):
+//     User_Story ids `US-0001` and Promotion ids `P0001` are allocated per
+//     project inside the insert (max + 1, never reused) (R14.1, R19.1).
+//     Story titles are 1 to 80 characters. `addChanges` unions into the change
+//     list, which never shrinks (R19.8).
+//     One pipeline per project; within it each Environment and each
+//     Environment_Branch appears once, and no Environment_Branch starts with
+//     `feature/` or `promotion/`, ignoring ASCII case as SQLite's `like` does
+//     (R13.3, R13.4). `save` keeps the pipeline id
+//     and keeps a stage's id when its Environment was already a stage, so
+//     stories' start stages and stage statuses survive a re-save.
+//     At most one promotion per project is outside the inactive states, on
+//     create and on setState (R14.11, `promotions_one_active_per_project`).
+//     Stage statuses are upserted per (project, story, stage); a missing row
+//     reads as `not_present` (R23.1).
+//     Run logs are stored as `redactGitText(message)` capped at
+//     LOG_MESSAGE_MAX characters by `capLogMessage` (never splitting a
+//     surrogate pair), and a run keeps at most LOG_LINES_MAX lines,
+//     dropping the oldest (R15, R8.7). Promotions and runs are never removed
+//     on reaching a final status (R15.6).
+//     Removing a project removes all of its pipeline rows, as the migration 3
+//     `on delete cascade` foreign keys do.
+// - A deployment's project or promotion source names a known project.
 // - A client message id is stored at most once per conversation.
 // - Removing a conversation removes its messages.
 //
@@ -27,24 +58,46 @@ import { randomUUID } from 'node:crypto'
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
 import { StorageConstraintError, StorageNotFoundError } from './errors'
 import {
+  INACTIVE_PROMOTION_STATES,
+  LOG_LINES_MAX,
+  capLogMessage,
+  type PipelineStage,
+  type StoryStageStatus,
+} from '../pipeline/types'
+import {
   DEFAULT_SETTINGS,
   type DeployOutcome,
   type Deployment,
   type DeploymentValidation,
   type Environment,
   type JobProgress,
+  type LocalProject,
   type MarkRunningResult,
   type MutationResult,
   type NewChatMessage,
   type NewDeploymentRecord,
   type NewEnvironment,
+  type NewLocalProject,
+  type NewPipelineRun,
+  type NewPromotion,
+  type NewStage,
+  type NewUserStory,
   type OrgSourceMode,
+  type Pipeline,
+  type PipelineRun,
+  type PipelineRunLog,
+  type Promotion,
+  type PromotionState,
+  type UserStory,
+  type ProjectGitSettings,
+  type RetrieveSnapshot,
   type SelectedChange,
   type Settings,
   type Storage,
   type TestLevel,
   type ValidationOutcome,
 } from './types'
+import { redactGitText, redactRemoteUrl } from '../git/redact'
 
 export type MemoryStorageOptions = {
   /** Clock used for generated timestamps. Defaults to the system clock. */
@@ -73,6 +126,34 @@ function emptyValidation(): DeploymentValidation {
   }
 }
 
+const STORY_TITLE_MAX = 80
+const STORY_ID_PREFIX = 'US-'
+const PROMOTION_ID_PREFIX = 'P'
+const RESERVED_BRANCH_PREFIXES = ['feature/', 'promotion/']
+
+/** Composite key for per-project rows; NUL cannot appear in an id. */
+function rowKey(...parts: string[]): string {
+  return parts.join('\u0000')
+}
+
+function isActivePromotion(state: PromotionState): boolean {
+  return !INACTIVE_PROMOTION_STATES.includes(state)
+}
+
+/**
+ * ASCII case-insensitive, like SQLite's `like` in the pipeline_stages CHECK
+ * (`env_branch not like 'feature/%' and env_branch not like 'promotion/%'`).
+ */
+function hasReservedBranchPrefix(branch: string): boolean {
+  const folded = branch.replace(/[A-Z]/g, (c) => c.toLowerCase())
+  return RESERVED_BRANCH_PREFIXES.some((prefix) => folded.startsWith(prefix))
+}
+
+/** Binary (code unit) order, as SQLite's default collation sorts text. */
+function compareCodeUnits(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
+}
+
 // Each record keeps an insertion sequence so equal timestamps sort stably.
 type Stored<T> = { seq: number; value: T }
 
@@ -86,6 +167,22 @@ export class MemoryStorage implements Storage {
   private readonly conversationRows = new Map<string, Stored<ChatConversation>>()
   private readonly messageRows = new Map<string, Stored<ChatMessageRecord>>()
   private readonly settingValues = new Map<keyof Settings, unknown>()
+  private readonly projectRows = new Map<string, Stored<LocalProject>>()
+  /** One Retrieve_Snapshot per project, keyed by project id. */
+  private readonly snapshotRows = new Map<string, RetrieveSnapshot>()
+  /** One ProjectGitSettings per project, keyed by project id. */
+  private readonly gitRows = new Map<string, ProjectGitSettings>()
+  /** User_Stories keyed by `${projectId}\u0000${storyId}`. */
+  private readonly storyRows = new Map<string, Stored<UserStory>>()
+  /** One Pipeline per project, keyed by project id; stages kept in position order. */
+  private readonly pipelineRows = new Map<string, Pipeline>()
+  /** Promotions keyed by `${projectId}\u0000${promotionId}`. */
+  private readonly promotionRows = new Map<string, Stored<Promotion>>()
+  /** Stage statuses keyed by `${projectId}\u0000${storyId}\u0000${stageId}`. */
+  private readonly stageStatusRows = new Map<string, { projectId: string; status: StoryStageStatus }>()
+  private readonly runRows = new Map<string, Stored<PipelineRun>>()
+  /** Log lines per run id, in append order. */
+  private readonly runLogs = new Map<string, PipelineRunLog[]>()
 
   constructor(options: MemoryStorageOptions = {}) {
     this.now = options.now ?? (() => new Date())
@@ -246,8 +343,15 @@ export class MemoryStorage implements Storage {
           throw new StorageConstraintError('environment_unknown', `No environment has the id ${envId}.`)
         }
       }
+      if (input.source && input.source.kind !== 'org' && !this.projectRows.has(input.source.projectId)) {
+        throw new StorageConstraintError(
+          'project_unknown',
+          `No project has the id ${input.source.projectId}.`,
+        )
+      }
       const deployment: Deployment = {
         ...copy(input),
+        source: copy(input.source ?? { kind: 'org' }),
         id: this.newId(),
         status: 'draft',
         changes: [],
@@ -448,6 +552,485 @@ export class MemoryStorage implements Storage {
       this.messageRows.set(message.id, { seq: this.nextSeq(), value: message })
       return 'inserted'
     },
+  }
+
+  // --- Local projects -----------------------------------------------------
+
+  private assertProjectUnique(input: NewLocalProject): void {
+    for (const { value: project } of this.projectRows.values()) {
+      if (project.mode !== input.mode) continue
+      if (project.label.toLowerCase() === input.label.toLowerCase()) {
+        throw new StorageConstraintError(
+          'project_label_taken',
+          `Another project is already labeled "${project.label}".`,
+        )
+      }
+      if (project.root === input.root) {
+        throw new StorageConstraintError(
+          'project_root_taken',
+          `The folder ${project.root} is already registered as "${project.label}".`,
+        )
+      }
+    }
+  }
+
+  readonly projects: Storage['projects'] = {
+    list: async ({ mode }) =>
+      [...this.projectRows.values()]
+        .filter((row) => row.value.mode === mode)
+        .sort((a, b) => a.value.createdAt.localeCompare(b.value.createdAt) || a.seq - b.seq)
+        .map((row) => copy(row.value)),
+
+    get: async (id) => {
+      const row = this.projectRows.get(id)
+      return row ? copy(row.value) : null
+    },
+
+    create: async (input: NewLocalProject) => {
+      this.assertProjectUnique(input)
+      const project: LocalProject = {
+        id: this.newId(),
+        mode: input.mode,
+        label: input.label,
+        root: input.root,
+        defaultPackageDir: input.defaultPackageDir,
+        versionControl: false,
+        createdAt: this.timestamp(),
+      }
+      this.projectRows.set(project.id, { seq: this.nextSeq(), value: project })
+      return copy(project)
+    },
+
+    setVersionControl: async (id, on) => {
+      const row = this.projectRows.get(id)
+      if (!row) throw new StorageNotFoundError('project', id)
+      row.value = { ...row.value, versionControl: on }
+    },
+
+    // Like `on delete cascade` in SQLite: the snapshot goes with the project.
+    // Like `on delete set null` on `source_project_id`: deployments that came
+    // from the project keep their stored label and read back with an empty
+    // projectId, matching SqliteStorage (R1.8, R12.5).
+    remove: async (id) => {
+      if (!this.projectRows.delete(id)) throw new StorageNotFoundError('project', id)
+      this.snapshotRows.delete(id)
+      this.gitRows.delete(id)
+      this.removePipelineData(id)
+      for (const row of this.deploymentRows.values()) {
+        const source = row.value.source
+        if (source.kind !== 'org' && source.projectId === id) {
+          row.value = { ...row.value, source: { ...source, projectId: '' } }
+        }
+      }
+    },
+  }
+
+  readonly retrieveSnapshots: Storage['retrieveSnapshots'] = {
+    get: async (projectId) => {
+      const snapshot = this.snapshotRows.get(projectId)
+      return snapshot ? copy(snapshot) : null
+    },
+
+    save: async (snapshot: RetrieveSnapshot) => {
+      if (!this.projectRows.has(snapshot.projectId)) {
+        throw new StorageConstraintError(
+          'project_unknown',
+          `No project has the id ${snapshot.projectId}.`,
+        )
+      }
+      this.snapshotRows.set(snapshot.projectId, copy(snapshot))
+    },
+  }
+
+  // Kept when Version_Control is turned off; removed with the project (R7.5).
+  readonly projectGit: Storage['projectGit'] = {
+    get: async (projectId) => {
+      const settings = this.gitRows.get(projectId)
+      return settings ? copy(settings) : null
+    },
+
+    save: async (settings: ProjectGitSettings) => {
+      if (!this.projectRows.has(settings.projectId)) {
+        throw new StorageConstraintError(
+          'project_unknown',
+          `No project has the id ${settings.projectId}.`,
+        )
+      }
+      this.gitRows.set(settings.projectId, {
+        projectId: settings.projectId,
+        remoteName: settings.remoteName,
+        remoteUrl: settings.remoteUrl === null ? null : redactRemoteUrl(settings.remoteUrl),
+        mainBranch: settings.mainBranch,
+        identitySet: settings.identitySet,
+        updatedAt: settings.updatedAt,
+      })
+    },
+
+    remove: async (projectId) => {
+      this.gitRows.delete(projectId)
+    },
+  }
+
+  // --- Pipelines (Part 2b) ------------------------------------------------
+
+  private assertProjectKnown(projectId: string): void {
+    if (!this.projectRows.has(projectId)) {
+      throw new StorageConstraintError('project_unknown', `No project has the id ${projectId}.`)
+    }
+  }
+
+  private assertDeploymentKnown(deploymentId: string | null): void {
+    if (deploymentId !== null && !this.deploymentRows.has(deploymentId)) {
+      throw new StorageConstraintError(
+        'deployment_unknown',
+        `No deployment has the id ${deploymentId}.`,
+      )
+    }
+  }
+
+  /** Like `on delete cascade` from every migration 3 pipeline table to `projects`. */
+  private removePipelineData(projectId: string): void {
+    for (const [k, row] of this.storyRows) {
+      if (row.value.projectId === projectId) this.storyRows.delete(k)
+    }
+    this.pipelineRows.delete(projectId)
+    for (const [k, row] of this.promotionRows) {
+      if (row.value.projectId === projectId) this.promotionRows.delete(k)
+    }
+    for (const [k, row] of this.stageStatusRows) {
+      if (row.projectId === projectId) this.stageStatusRows.delete(k)
+    }
+    for (const [id, row] of this.runRows) {
+      if (row.value.projectId === projectId) {
+        this.runRows.delete(id)
+        this.runLogs.delete(id)
+      }
+    }
+  }
+
+  /** The next per-project sequence number for ids shaped `<prefix><digits>`. */
+  private nextNumber(ids: Iterable<string>, prefix: string): number {
+    let max = 0
+    for (const id of ids) {
+      const n = Number(id.slice(prefix.length))
+      if (Number.isInteger(n)) max = Math.max(max, n)
+    }
+    return max + 1
+  }
+
+  private findPipeline(pipelineId: string): Pipeline {
+    for (const pipeline of this.pipelineRows.values()) {
+      if (pipeline.id === pipelineId) return pipeline
+    }
+    throw new StorageNotFoundError('pipeline', pipelineId)
+  }
+
+  private assertNoOtherActivePromotion(projectId: string, exceptId: string | null): void {
+    for (const { value } of this.promotionRows.values()) {
+      if (value.projectId !== projectId || value.id === exceptId) continue
+      if (isActivePromotion(value.state)) {
+        throw new StorageConstraintError(
+          'promotion_active',
+          `Promotion ${value.id} is already running for this project.`,
+        )
+      }
+    }
+  }
+
+  readonly userStories: Storage['userStories'] = {
+    list: async (projectId) =>
+      [...this.storyRows.values()]
+        .filter((row) => row.value.projectId === projectId)
+        .sort((a, b) => a.seq - b.seq)
+        .map((row) => copy(row.value)),
+
+    get: async (projectId, id) => {
+      const row = this.storyRows.get(rowKey(projectId, id))
+      return row ? copy(row.value) : null
+    },
+
+    create: async (input: NewUserStory) => {
+      this.assertProjectKnown(input.projectId)
+      if (input.title.length < 1 || input.title.length > STORY_TITLE_MAX) {
+        throw new StorageConstraintError(
+          'story_title_length',
+          `Title must be 1–${STORY_TITLE_MAX} characters.`,
+        )
+      }
+      const existing = [...this.storyRows.values()]
+        .filter((row) => row.value.projectId === input.projectId)
+        .map((row) => row.value.id)
+      const n = this.nextNumber(existing, STORY_ID_PREFIX)
+      const story: UserStory = {
+        id: `${STORY_ID_PREFIX}${String(n).padStart(4, '0')}`,
+        projectId: input.projectId,
+        title: input.title,
+        startStageId: input.startStageId,
+        changeList: [],
+        createdAt: this.timestamp(),
+      }
+      this.storyRows.set(rowKey(story.projectId, story.id), { seq: this.nextSeq(), value: story })
+      return copy(story)
+    },
+
+    addChanges: async (projectId, id, componentIds) => {
+      const row = this.storyRows.get(rowKey(projectId, id))
+      if (!row) throw new StorageNotFoundError('user_story', id)
+      const changeList = [...row.value.changeList]
+      const seen = new Set(changeList)
+      for (const componentId of componentIds) {
+        if (seen.has(componentId)) continue
+        seen.add(componentId)
+        changeList.push(componentId)
+      }
+      row.value = { ...row.value, changeList }
+      return copy(row.value)
+    },
+  }
+
+  readonly pipelines: Storage['pipelines'] = {
+    get: async (projectId) => {
+      const pipeline = this.pipelineRows.get(projectId)
+      return pipeline ? copy(pipeline) : null
+    },
+
+    save: async (input: { projectId: string; mainBranch: string; stages: NewStage[] }) => {
+      this.assertProjectKnown(input.projectId)
+      const envs = new Set<string>()
+      const branches = new Set<string>()
+      for (const stage of input.stages) {
+        if (hasReservedBranchPrefix(stage.envBranch)) {
+          throw new StorageConstraintError(
+            'pipeline_branch_reserved',
+            `The branch ${stage.envBranch} uses a prefix reserved for feature and promotion branches.`,
+          )
+        }
+        if (envs.has(stage.environmentId)) {
+          throw new StorageConstraintError(
+            'pipeline_environment_duplicate',
+            'Each environment can appear once per pipeline.',
+          )
+        }
+        if (branches.has(stage.envBranch)) {
+          throw new StorageConstraintError(
+            'pipeline_branch_duplicate',
+            'Each environment branch can appear once per pipeline.',
+          )
+        }
+        envs.add(stage.environmentId)
+        branches.add(stage.envBranch)
+      }
+      const existing = this.pipelineRows.get(input.projectId)
+      const pipelineId = existing?.id ?? this.newId()
+      const stages: PipelineStage[] = input.stages.map((stage, position) => ({
+        id:
+          existing?.stages.find((s) => s.environmentId === stage.environmentId)?.id ??
+          this.newId(),
+        pipelineId,
+        position,
+        environmentId: stage.environmentId,
+        envBranch: stage.envBranch,
+        autoValidate: stage.autoValidate ?? false,
+      }))
+      const pipeline: Pipeline = {
+        id: pipelineId,
+        projectId: input.projectId,
+        mainBranch: input.mainBranch,
+        autoValidate: existing?.autoValidate ?? false,
+        stages,
+      }
+      this.pipelineRows.set(input.projectId, pipeline)
+      return copy(pipeline)
+    },
+
+    setAutoValidate: async (pipelineId, on, stageId) => {
+      const pipeline = this.findPipeline(pipelineId)
+      if (stageId === undefined) {
+        pipeline.autoValidate = on
+        return
+      }
+      const stage = pipeline.stages.find((s) => s.id === stageId)
+      if (!stage) throw new StorageNotFoundError('pipeline_stage', stageId)
+      stage.autoValidate = on
+    },
+
+    reorder: async (pipelineId, orderedStageIds) => {
+      const pipeline = this.findPipeline(pipelineId)
+      const current = new Set(pipeline.stages.map((s) => s.id))
+      if (
+        orderedStageIds.length !== current.size ||
+        new Set(orderedStageIds).size !== orderedStageIds.length ||
+        orderedStageIds.some((id) => !current.has(id))
+      ) {
+        throw new StorageConstraintError(
+          'reorder_invalid',
+          "The new order must list each of the pipeline's stages exactly once.",
+        )
+      }
+      pipeline.stages = orderedStageIds.map((id, position) => ({
+        ...pipeline.stages.find((s) => s.id === id)!,
+        position,
+      }))
+      return copy(pipeline)
+    },
+  }
+
+  readonly promotions: Storage['promotions'] = {
+    list: async (projectId) =>
+      [...this.promotionRows.values()]
+        .filter((row) => row.value.projectId === projectId)
+        .sort((a, b) => a.seq - b.seq)
+        .map((row) => copy(row.value)),
+
+    get: async (projectId, id) => {
+      const row = this.promotionRows.get(rowKey(projectId, id))
+      return row ? copy(row.value) : null
+    },
+
+    create: async (input: NewPromotion) => {
+      this.assertProjectKnown(input.projectId)
+      this.assertNoOtherActivePromotion(input.projectId, null)
+      const existing = [...this.promotionRows.values()]
+        .filter((row) => row.value.projectId === input.projectId)
+        .map((row) => row.value.id)
+      const n = this.nextNumber(existing, PROMOTION_ID_PREFIX)
+      const id = `${PROMOTION_ID_PREFIX}${String(n).padStart(4, '0')}`
+      const promotion: Promotion = {
+        id,
+        projectId: input.projectId,
+        sourceStageId: input.sourceStageId,
+        destStageId: input.destStageId,
+        storyIds: [...input.storyIds],
+        branch: `promotion/${id}-${input.destEnvBranch}`,
+        state: 'created',
+        isBackPromotion: input.isBackPromotion,
+        deploymentId: null,
+        createdAt: this.timestamp(),
+      }
+      this.promotionRows.set(rowKey(promotion.projectId, id), {
+        seq: this.nextSeq(),
+        value: promotion,
+      })
+      return copy(promotion)
+    },
+
+    setState: async (projectId, id, state: PromotionState, patch: Partial<Promotion> = {}) => {
+      const row = this.promotionRows.get(rowKey(projectId, id))
+      if (!row) throw new StorageNotFoundError('promotion', id)
+      if (isActivePromotion(state)) this.assertNoOtherActivePromotion(projectId, id)
+      const next: Promotion = {
+        ...row.value,
+        ...copy(patch),
+        id: row.value.id,
+        projectId: row.value.projectId,
+        createdAt: row.value.createdAt,
+        state,
+      }
+      this.assertDeploymentKnown(next.deploymentId)
+      row.value = next
+      return copy(next)
+    },
+
+    listActive: async () =>
+      [...this.promotionRows.values()]
+        .filter((row) => isActivePromotion(row.value.state))
+        .sort((a, b) => a.seq - b.seq)
+        .map((row) => copy(row.value)),
+  }
+
+  readonly storyStageStatuses: Storage['storyStageStatuses'] = {
+    forProject: async (projectId) =>
+      [...this.stageStatusRows.values()]
+        .filter((row) => row.projectId === projectId)
+        .map((row) => copy(row.status))
+        .sort((a, b) => compareCodeUnits(a.storyId, b.storyId) || compareCodeUnits(a.stageId, b.stageId)),
+
+    set: async (projectId, status: StoryStageStatus) => {
+      this.assertProjectKnown(projectId)
+      this.stageStatusRows.set(rowKey(projectId, status.storyId, status.stageId), {
+        projectId,
+        status: {
+          storyId: status.storyId,
+          stageId: status.stageId,
+          value: status.value ?? 'not_present',
+          promotionId: status.promotionId ?? null,
+          updatedAt: status.updatedAt ?? null,
+          priorValue: status.priorValue ?? null,
+          priorPromotionId: status.priorPromotionId ?? null,
+        },
+      })
+    },
+  }
+
+  readonly pipelineRuns: Storage['pipelineRuns'] = {
+    create: async (input: NewPipelineRun) => {
+      this.assertProjectKnown(input.projectId)
+      const run: PipelineRun = {
+        id: this.newId(),
+        promotionId: input.promotionId,
+        projectId: input.projectId,
+        sourceStageId: input.sourceStageId,
+        destStageId: input.destStageId,
+        storyIds: [...input.storyIds],
+        branch: input.branch,
+        mergeResults: [],
+        deploymentId: null,
+        validationResult: null,
+        envMergeResult: null,
+        status: 'running',
+        startedAt: this.timestamp(),
+        finishedAt: null,
+      }
+      this.runRows.set(run.id, { seq: this.nextSeq(), value: run })
+      return copy(run)
+    },
+
+    get: async (id) => {
+      const row = this.runRows.get(id)
+      return row ? copy(row.value) : null
+    },
+
+    listForPromotion: async (projectId, promotionId) =>
+      [...this.runRows.values()]
+        .filter((row) => row.value.projectId === projectId && row.value.promotionId === promotionId)
+        .sort((a, b) => b.value.startedAt.localeCompare(a.value.startedAt) || b.seq - a.seq)
+        .map((row) => copy(row.value)),
+
+    update: async (id, patch) => {
+      const row = this.runRows.get(id)
+      if (!row) throw new StorageNotFoundError('pipeline_run', id)
+      const next: PipelineRun = {
+        ...row.value,
+        ...copy(patch),
+        id: row.value.id,
+        promotionId: row.value.promotionId,
+        projectId: row.value.projectId,
+      }
+      this.assertDeploymentKnown(next.deploymentId)
+      row.value = next
+      return copy(next)
+    },
+
+    appendLog: async (runId, line) => {
+      if (!this.runRows.has(runId)) {
+        throw new StorageConstraintError('pipeline_run_unknown', `No pipeline run has the id ${runId}.`)
+      }
+      const lines = this.runLogs.get(runId) ?? []
+      const last = lines[lines.length - 1]
+      lines.push({
+        runId,
+        seq: last ? last.seq + 1 : 1,
+        step: line.step,
+        level: line.level,
+        // Redact first so a secret that straddles the cap is still removed.
+        message: capLogMessage(redactGitText(line.message)),
+        at: line.at,
+      })
+      if (lines.length > LOG_LINES_MAX) lines.splice(0, lines.length - LOG_LINES_MAX)
+      this.runLogs.set(runId, lines)
+    },
+
+    logs: async (runId) => copy(this.runLogs.get(runId) ?? []),
   }
 
   // --- Settings -----------------------------------------------------------

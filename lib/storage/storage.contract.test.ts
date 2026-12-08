@@ -8,6 +8,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SourceChange, StepView } from '../deployment-types'
+import {
+  INACTIVE_PROMOTION_STATES,
+  LOG_LINES_MAX,
+  LOG_MESSAGE_MAX,
+  type NewPromotion,
+  type NewStage,
+  type Promotion,
+  type StoryStageStatus,
+} from '../pipeline/types'
 import { StorageConstraintError, StorageNotFoundError } from './errors'
 import { MemoryStorage } from './memory'
 import { SqliteStorage } from './sqlite'
@@ -16,7 +25,10 @@ import {
   type ComponentError,
   type Environment,
   type NewEnvironment,
+  type NewLocalProject,
   type OrgSourceMode,
+  type ProjectGitSettings,
+  type RetrieveSnapshot,
   type Storage,
   type TestFailure,
 } from './types'
@@ -573,6 +585,803 @@ describe.each(IMPLEMENTATIONS)('%s storage contract', (_name, make) => {
           selectionHash: 'x',
         }),
       ).toEqual({ ok: false, reason: 'not_found' })
+    })
+  })
+
+  // --- Local projects and Retrieve_Snapshots (Requirements 1.4, 1.8, 3.4) ----
+
+  describe('projects', () => {
+    function projectInput(label: string, root: string, mode: OrgSourceMode = 'cli'): NewLocalProject {
+      return { mode, label, root, defaultPackageDir: 'force-app' }
+    }
+
+    function snapshot(projectId: string, sha256: string): RetrieveSnapshot {
+      return {
+        projectId,
+        sourceEnvId: null,
+        sourceLabel: 'Dev',
+        componentIds: ['ApexClass:Foo'],
+        files: [
+          { path: 'force-app/main/default/classes/Foo.cls', sha256 },
+          { path: 'force-app/main/default/classes/Foo.cls-meta.xml', sha256: 'meta' },
+        ],
+        finishedAt: '2025-01-02T00:00:00.000Z',
+      }
+    }
+
+    it('creates projects with version control off and lists them per mode, oldest first', async () => {
+      const alpha = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+      const beta = await storage.projects.create(projectInput('Beta', '/work/beta'))
+      const sample = await storage.projects.create(projectInput('Alpha', '/work/alpha', 'sample'))
+      expect(alpha).toMatchObject({
+        mode: 'cli',
+        label: 'Alpha',
+        root: '/work/alpha',
+        defaultPackageDir: 'force-app',
+        versionControl: false,
+      })
+      expect(await storage.projects.get(alpha.id)).toEqual(alpha)
+      expect(await storage.projects.get('missing')).toBeNull()
+      expect(await storage.projects.list({ mode: 'cli' })).toEqual([alpha, beta])
+      expect(await storage.projects.list({ mode: 'sample' })).toEqual([sample])
+    })
+
+    it('rejects a duplicate label (ignoring case) or root within a mode (Req 1.4)', async () => {
+      await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+      await expect(
+        storage.projects.create(projectInput('ALPHA', '/work/other')),
+      ).rejects.toMatchObject({ constraint: 'project_label_taken' })
+      await expect(
+        storage.projects.create(projectInput('Other', '/work/alpha')),
+      ).rejects.toMatchObject({ constraint: 'project_root_taken' })
+      await expect(
+        storage.projects.create(projectInput('Other', '/work/alpha')),
+      ).rejects.toBeInstanceOf(StorageConstraintError)
+      // A rejected create stores nothing.
+      expect(await storage.projects.list({ mode: 'cli' })).toHaveLength(1)
+    })
+
+    it('setVersionControl changes only the flag', async () => {
+      const project = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+      await storage.projects.setVersionControl(project.id, true)
+      expect(await storage.projects.get(project.id)).toEqual({ ...project, versionControl: true })
+      await storage.projects.setVersionControl(project.id, false)
+      expect(await storage.projects.get(project.id)).toEqual(project)
+      await expect(storage.projects.setVersionControl('missing', true)).rejects.toBeInstanceOf(
+        StorageNotFoundError,
+      )
+    })
+
+    it('upserts the Retrieve_Snapshot, replacing the baseline (Req 3.4)', async () => {
+      const project = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+      const other = await storage.projects.create(projectInput('Beta', '/work/beta'))
+      expect(await storage.retrieveSnapshots.get(project.id)).toBeNull()
+
+      await storage.retrieveSnapshots.save(snapshot(project.id, 'aaa'))
+      await storage.retrieveSnapshots.save(snapshot(other.id, 'zzz'))
+      expect(await storage.retrieveSnapshots.get(project.id)).toEqual(snapshot(project.id, 'aaa'))
+
+      const replacement = {
+        ...snapshot(project.id, 'bbb'),
+        sourceEnvId: 'env-1',
+        componentIds: ['ApexClass:Foo', 'ApexClass:Bar'],
+      }
+      await storage.retrieveSnapshots.save(replacement)
+      expect(await storage.retrieveSnapshots.get(project.id)).toEqual(replacement)
+      expect(await storage.retrieveSnapshots.get(other.id)).toEqual(snapshot(other.id, 'zzz'))
+
+      await expect(storage.retrieveSnapshots.save(snapshot('missing', 'x'))).rejects.toMatchObject({
+        constraint: 'project_unknown',
+      })
+    })
+
+    it('removes a project with its snapshot and frees its label and root (Req 1.8)', async () => {
+      const project = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+      const other = await storage.projects.create(projectInput('Beta', '/work/beta'))
+      await storage.retrieveSnapshots.save(snapshot(project.id, 'aaa'))
+      await storage.retrieveSnapshots.save(snapshot(other.id, 'bbb'))
+
+      await storage.projects.remove(project.id)
+      expect(await storage.projects.get(project.id)).toBeNull()
+      expect(await storage.retrieveSnapshots.get(project.id)).toBeNull()
+      expect(await storage.retrieveSnapshots.get(other.id)).toEqual(snapshot(other.id, 'bbb'))
+      expect(await storage.projects.list({ mode: 'cli' })).toEqual([other])
+
+      await expect(storage.projects.remove(project.id)).rejects.toBeInstanceOf(StorageNotFoundError)
+      await expect(
+        storage.projects.create(projectInput('alpha', '/work/alpha')),
+      ).resolves.toMatchObject({ label: 'alpha' })
+    })
+  })
+
+  // --- Project Git settings (Requirements 7.5, 7.7, 8.7, 24.3) ---------------
+
+  describe('projectGit', () => {
+    async function project(label = 'Alpha', root = '/work/alpha') {
+      return storage.projects.create({ mode: 'cli', label, root, defaultPackageDir: 'force-app' })
+    }
+
+    function gitSettings(projectId: string, patch: Partial<ProjectGitSettings> = {}): ProjectGitSettings {
+      return {
+        projectId,
+        remoteName: 'origin',
+        remoteUrl: 'https://github.com/acme/alpha.git',
+        mainBranch: 'main',
+        identitySet: false,
+        updatedAt: '2025-01-03T00:00:00.000Z',
+        ...patch,
+      }
+    }
+
+    it('reads back saved settings exactly and upserts them', async () => {
+      const alpha = await project()
+      expect(await storage.projectGit.get(alpha.id)).toBeNull()
+
+      await storage.projectGit.save(gitSettings(alpha.id))
+      expect(await storage.projectGit.get(alpha.id)).toEqual(gitSettings(alpha.id))
+
+      // No Remote (R11.6) and a written identity (R24.3).
+      const replaced = gitSettings(alpha.id, {
+        remoteName: null,
+        remoteUrl: null,
+        mainBranch: 'trunk',
+        identitySet: true,
+        updatedAt: '2025-01-04T00:00:00.000Z',
+      })
+      await storage.projectGit.save(replaced)
+      expect(await storage.projectGit.get(alpha.id)).toEqual(replaced)
+
+      await expect(storage.projectGit.save(gitSettings('missing'))).rejects.toMatchObject({
+        constraint: 'project_unknown',
+      })
+      expect(await storage.projectGit.get('missing')).toBeNull()
+    })
+
+    it('never stores credentials embedded in the Remote URL (R8.7)', async () => {
+      const alpha = await project()
+      await storage.projectGit.save(
+        gitSettings(alpha.id, { remoteUrl: 'https://ada:ghp_secret123@github.com/acme/alpha.git' }),
+      )
+      const stored = await storage.projectGit.get(alpha.id)
+      expect(stored?.remoteUrl).not.toContain('ghp_secret123')
+      expect(stored?.remoteUrl).not.toContain('ada:')
+      expect(stored?.remoteUrl).toContain('@github.com/acme/alpha.git')
+
+      // An already-redacted URL reads back unchanged.
+      await storage.projectGit.save(gitSettings(alpha.id, { remoteUrl: stored!.remoteUrl }))
+      expect((await storage.projectGit.get(alpha.id))?.remoteUrl).toBe(stored!.remoteUrl)
+    })
+
+    it('keeps settings when Version_Control is turned off (R7.5)', async () => {
+      const alpha = await project()
+      await storage.projects.setVersionControl(alpha.id, true)
+      await storage.projectGit.save(gitSettings(alpha.id))
+      await storage.projects.setVersionControl(alpha.id, false)
+      expect(await storage.projectGit.get(alpha.id)).toEqual(gitSettings(alpha.id))
+      expect((await storage.projects.get(alpha.id))?.versionControl).toBe(false)
+    })
+
+    it('remove clears only that project and leaves version_control alone', async () => {
+      const alpha = await project()
+      const beta = await project('Beta', '/work/beta')
+      await storage.projects.setVersionControl(alpha.id, true)
+      await storage.projectGit.save(gitSettings(alpha.id))
+      await storage.projectGit.save(gitSettings(beta.id))
+
+      await storage.projectGit.remove(alpha.id)
+      await storage.projectGit.remove('missing')
+      expect(await storage.projectGit.get(alpha.id)).toBeNull()
+      expect(await storage.projectGit.get(beta.id)).toEqual(gitSettings(beta.id))
+      expect((await storage.projects.get(alpha.id))?.versionControl).toBe(true)
+    })
+
+    it('cascades on project removal (R7.5)', async () => {
+      const alpha = await project()
+      const beta = await project('Beta', '/work/beta')
+      await storage.projectGit.save(gitSettings(alpha.id))
+      await storage.projectGit.save(gitSettings(beta.id))
+
+      await storage.projects.remove(alpha.id)
+      expect(await storage.projectGit.get(alpha.id)).toBeNull()
+      expect(await storage.projectGit.get(beta.id)).toEqual(gitSettings(beta.id))
+
+      // A new registration of the same folder starts without Git settings.
+      const again = await project()
+      expect(await storage.projectGit.get(again.id)).toBeNull()
+    })
+  })
+
+  // --- Deployment sources (Requirements 6.1, 12.5) ---------------------------
+
+  describe('deployment sources', () => {
+    async function withProject() {
+      const { dev, qa } = await pipeline()
+      const project = await storage.projects.create({
+        mode: 'cli',
+        label: 'Alpha',
+        root: '/work/alpha',
+        defaultPackageDir: 'force-app',
+      })
+      return { dev, qa, project }
+    }
+
+    it('defaults to an org source and round-trips an explicit one', async () => {
+      const { dev, qa } = await pipeline()
+      const implicit = await storage.deployments.create(deploymentInput(dev, qa, 'Implicit'))
+      const explicit = await storage.deployments.create({
+        ...deploymentInput(dev, qa, 'Explicit'),
+        source: { kind: 'org' },
+      })
+      expect(implicit.source).toEqual({ kind: 'org' })
+      expect((await storage.deployments.get(implicit.id))?.source).toEqual({ kind: 'org' })
+      expect((await storage.deployments.get(explicit.id))?.source).toEqual({ kind: 'org' })
+    })
+
+    it('round-trips a project source and rejects an unknown project (Req 6.1)', async () => {
+      const { dev, qa, project } = await withProject()
+      const source = { kind: 'project' as const, projectId: project.id, projectLabel: 'Alpha' }
+      const created = await storage.deployments.create({ ...deploymentInput(dev, qa), source })
+      expect(created.source).toEqual(source)
+      expect((await storage.deployments.get(created.id))?.source).toEqual(source)
+      expect((await storage.deployments.list({ mode: 'cli' }))[0].source).toEqual(source)
+
+      await expect(
+        storage.deployments.create({
+          ...deploymentInput(dev, qa, 'Unknown'),
+          source: { kind: 'project', projectId: 'missing', projectLabel: 'Gone' },
+        }),
+      ).rejects.toMatchObject({ constraint: 'project_unknown' })
+    })
+
+    it('stores the promotion id of a promotion source (Req 12.4)', async () => {
+      const { dev, qa, project } = await withProject()
+      const created = await storage.deployments.create({
+        ...deploymentInput(dev, qa),
+        source: {
+          kind: 'promotion',
+          projectId: project.id,
+          projectLabel: 'Alpha',
+          promotionId: 'P0001',
+          worktree: '/data/worktrees/alpha/P0001',
+        },
+      })
+      // The worktree path is derived, not stored, so only the stored fields are compared.
+      expect((await storage.deployments.get(created.id))?.source).toMatchObject({
+        kind: 'promotion',
+        projectId: project.id,
+        projectLabel: 'Alpha',
+        promotionId: 'P0001',
+      })
+    })
+
+    it('keeps project-source deployments with their label after the project is removed (Req 12.5)', async () => {
+      const { dev, qa, project } = await withProject()
+      const fromOrg = await storage.deployments.create(deploymentInput(dev, qa, 'From org'))
+      const fromProject = await storage.deployments.create({
+        ...deploymentInput(dev, qa, 'From project'),
+        source: { kind: 'project', projectId: project.id, projectLabel: 'Alpha' },
+      })
+
+      await storage.projects.remove(project.id)
+      expect((await storage.deployments.get(fromProject.id))?.source).toEqual({
+        kind: 'project',
+        projectId: '',
+        projectLabel: 'Alpha',
+      })
+      expect((await storage.deployments.get(fromOrg.id))?.source).toEqual({ kind: 'org' })
+      expect((await storage.deployments.list({ mode: 'cli' })).map((d) => d.id)).toEqual([
+        fromProject.id,
+        fromOrg.id,
+      ])
+    })
+  })
+
+  // --- Pipelines, stories, promotions, and runs (Part 2b) --------------------
+  // Requirements 15.1, 15.3, 15.6, 19.1, 23.1. Implementation-specific checks
+  // live in memory.pipeline.test.ts and sqlite/pipeline.test.ts.
+
+  describe('pipeline namespaces', () => {
+    function newProject(label: string, mode: OrgSourceMode = 'cli') {
+      return storage.projects.create({ mode, label, root: `/work/${label}`, defaultPackageDir: 'force-app' })
+    }
+
+    async function withPipeline() {
+      const project = await newProject('App')
+      const saved = await storage.pipelines.save({
+        projectId: project.id,
+        mainBranch: 'main',
+        stages: [
+          { environmentId: 'env-int', envBranch: 'int' },
+          { environmentId: 'env-uat', envBranch: 'uat' },
+          { environmentId: 'env-prod', envBranch: 'main' },
+        ],
+      })
+      const promotionInput = (projectId = project.id): NewPromotion => ({
+        projectId,
+        sourceStageId: saved.stages[0].id,
+        destStageId: saved.stages[1].id,
+        storyIds: ['US-0001'],
+        isBackPromotion: false,
+        destEnvBranch: 'uat',
+      })
+      const newRun = (promotion: Promotion) =>
+        storage.pipelineRuns.create({
+          promotionId: promotion.id,
+          projectId: promotion.projectId,
+          sourceStageId: promotion.sourceStageId,
+          destStageId: promotion.destStageId,
+          storyIds: promotion.storyIds,
+          branch: promotion.branch,
+        })
+      return { project, pipeline: saved, promotionInput, newRun }
+    }
+
+    describe('userStories', () => {
+      it('sequences US ids per project from US-0001 (Req 19.1)', async () => {
+        const { project, pipeline: p } = await withPipeline()
+        const other = await newProject('Other')
+        const start = p.stages[0].id
+        const a = await storage.userStories.create({ projectId: project.id, title: 'A', startStageId: start })
+        const b = await storage.userStories.create({ projectId: project.id, title: 'B', startStageId: start })
+        const c = await storage.userStories.create({ projectId: other.id, title: 'C', startStageId: start })
+        expect([a.id, b.id, c.id]).toEqual(['US-0001', 'US-0002', 'US-0001'])
+        expect(a).toEqual({
+          id: 'US-0001',
+          projectId: project.id,
+          title: 'A',
+          startStageId: start,
+          changeList: [],
+          createdAt: a.createdAt,
+        })
+        expect(await storage.userStories.get(project.id, 'US-0001')).toEqual(a)
+        expect(await storage.userStories.get(other.id, 'US-0001')).toEqual(c)
+        expect(await storage.userStories.get(project.id, 'US-0003')).toBeNull()
+        expect(await storage.userStories.list(project.id)).toEqual([a, b])
+      })
+
+      it('accepts titles of 1 to 80 characters only (Req 19.2)', async () => {
+        const { project } = await withPipeline()
+        for (const title of ['', 'x'.repeat(81)]) {
+          await expect(
+            storage.userStories.create({ projectId: project.id, title, startStageId: 's' }),
+          ).rejects.toMatchObject({ constraint: 'story_title_length' })
+        }
+        for (const title of ['x', 'x'.repeat(80)]) {
+          await expect(
+            storage.userStories.create({ projectId: project.id, title, startStageId: 's' }),
+          ).resolves.toMatchObject({ title })
+        }
+        await expect(
+          storage.userStories.create({ projectId: 'missing', title: 'A', startStageId: 's' }),
+        ).rejects.toMatchObject({ constraint: 'project_unknown' })
+        // Rejected creates do not consume ids.
+        expect((await storage.userStories.list(project.id)).map((s) => s.id)).toEqual(['US-0001', 'US-0002'])
+      })
+
+      it('unions change lists without shrinking or duplicating (Req 19.8)', async () => {
+        const { project } = await withPipeline()
+        const story = await storage.userStories.create({ projectId: project.id, title: 'A', startStageId: 's' })
+        await storage.userStories.addChanges(project.id, story.id, ['ApexClass:A', 'ApexClass:B'])
+        const updated = await storage.userStories.addChanges(project.id, story.id, ['ApexClass:B', 'ApexClass:C'])
+        expect(updated.changeList).toEqual(['ApexClass:A', 'ApexClass:B', 'ApexClass:C'])
+        const unchanged = await storage.userStories.addChanges(project.id, story.id, [])
+        expect(unchanged.changeList).toEqual(updated.changeList)
+        expect((await storage.userStories.get(project.id, story.id))?.changeList).toEqual(updated.changeList)
+        await expect(storage.userStories.addChanges(project.id, 'US-9999', [])).rejects.toBeInstanceOf(
+          StorageNotFoundError,
+        )
+      })
+    })
+
+    describe('pipelines', () => {
+      it('saves stages in order and keeps ids on re-save', async () => {
+        const { project, pipeline: p } = await withPipeline()
+        expect(p).toMatchObject({ projectId: project.id, mainBranch: 'main', autoValidate: false })
+        expect(p.stages.map((s) => [s.pipelineId, s.position, s.environmentId, s.envBranch, s.autoValidate])).toEqual([
+          [p.id, 0, 'env-int', 'int', false],
+          [p.id, 1, 'env-uat', 'uat', false],
+          [p.id, 2, 'env-prod', 'main', false],
+        ])
+        expect(await storage.pipelines.get(project.id)).toEqual(p)
+        expect(await storage.pipelines.get('missing')).toBeNull()
+
+        const resaved = await storage.pipelines.save({
+          projectId: project.id,
+          mainBranch: 'main',
+          stages: [
+            { environmentId: 'env-int', envBranch: 'int' },
+            { environmentId: 'env-prod', envBranch: 'main' },
+          ],
+        })
+        expect(resaved.id).toBe(p.id)
+        expect(resaved.stages.map((s) => [s.id, s.position])).toEqual([
+          [p.stages[0].id, 0],
+          [p.stages[2].id, 1],
+        ])
+        expect(await storage.pipelines.get(project.id)).toEqual(resaved)
+      })
+
+      it('reorders stages and rejects an incomplete order', async () => {
+        const { project, pipeline: p } = await withPipeline()
+        const ids = p.stages.map((s) => s.id).reverse()
+        const reordered = await storage.pipelines.reorder(p.id, ids)
+        expect(reordered.stages.map((s) => [s.id, s.position])).toEqual(ids.map((id, i) => [id, i]))
+        expect(await storage.pipelines.get(project.id)).toEqual(reordered)
+        await expect(storage.pipelines.reorder(p.id, [ids[0], ids[1]])).rejects.toMatchObject({
+          constraint: 'reorder_invalid',
+        })
+        await expect(storage.pipelines.reorder(p.id, [ids[0], ids[0], ids[1]])).rejects.toMatchObject({
+          constraint: 'reorder_invalid',
+        })
+        await expect(storage.pipelines.reorder('missing', [])).rejects.toBeInstanceOf(StorageNotFoundError)
+        // A rejected reorder changes nothing.
+        expect(await storage.pipelines.get(project.id)).toEqual(reordered)
+      })
+
+      it('sets the pipeline and per-stage auto-validate flags (Req 18.2)', async () => {
+        const { project, pipeline: p } = await withPipeline()
+        await storage.pipelines.setAutoValidate(p.id, true)
+        await storage.pipelines.setAutoValidate(p.id, true, p.stages[1].id)
+        let read = await storage.pipelines.get(project.id)
+        expect(read?.autoValidate).toBe(true)
+        expect(read?.stages.map((s) => s.autoValidate)).toEqual([false, true, false])
+        await storage.pipelines.setAutoValidate(p.id, false)
+        read = await storage.pipelines.get(project.id)
+        expect(read?.autoValidate).toBe(false)
+        expect(read?.stages.map((s) => s.autoValidate)).toEqual([false, true, false])
+      })
+
+      it('rejects duplicate environments, duplicate branches, and reserved prefixes (Req 13.3, 13.4)', async () => {
+        const { project, pipeline: p } = await withPipeline()
+        const save = (stages: NewStage[]) =>
+          storage.pipelines.save({ projectId: project.id, mainBranch: 'main', stages })
+        await expect(
+          save([{ environmentId: 'e1', envBranch: 'int' }, { environmentId: 'e1', envBranch: 'main' }]),
+        ).rejects.toMatchObject({ constraint: 'pipeline_environment_duplicate' })
+        await expect(
+          save([{ environmentId: 'e1', envBranch: 'main' }, { environmentId: 'e2', envBranch: 'main' }]),
+        ).rejects.toMatchObject({ constraint: 'pipeline_branch_duplicate' })
+        for (const envBranch of ['feature/x', 'promotion/x', 'Feature/x', 'PROMOTION/x']) {
+          await expect(
+            save([{ environmentId: 'e1', envBranch }, { environmentId: 'e2', envBranch: 'main' }]),
+          ).rejects.toMatchObject({ constraint: 'pipeline_branch_reserved' })
+        }
+        await expect(
+          storage.pipelines.save({ projectId: 'missing', mainBranch: 'main', stages: [] }),
+        ).rejects.toMatchObject({ constraint: 'project_unknown' })
+        // A rejected save leaves the stored pipeline as it was.
+        expect(await storage.pipelines.get(project.id)).toEqual(p)
+      })
+    })
+
+    describe('promotions', () => {
+      it('sequences P ids per project and derives the branch name (Req 14.1, 14.2)', async () => {
+        const { project, promotionInput } = await withPipeline()
+        const other = await newProject('Other')
+        const first = await storage.promotions.create(promotionInput())
+        expect(first).toEqual({
+          id: 'P0001',
+          projectId: project.id,
+          sourceStageId: promotionInput().sourceStageId,
+          destStageId: promotionInput().destStageId,
+          storyIds: ['US-0001'],
+          branch: 'promotion/P0001-uat',
+          state: 'created',
+          isBackPromotion: false,
+          deploymentId: null,
+          createdAt: first.createdAt,
+        })
+        expect((await storage.promotions.create(promotionInput(other.id))).id).toBe('P0001')
+        await storage.promotions.setState(project.id, 'P0001', 'completed')
+        const second = await storage.promotions.create({ ...promotionInput(), destEnvBranch: 'main' })
+        expect(second).toMatchObject({ id: 'P0002', branch: 'promotion/P0002-main' })
+        expect((await storage.promotions.list(project.id)).map((p) => p.id)).toEqual(['P0001', 'P0002'])
+        expect(await storage.promotions.get(project.id, 'P0002')).toEqual(second)
+        expect(await storage.promotions.get(project.id, 'P0003')).toBeNull()
+      })
+
+      it('allows one active promotion per project (Req 14.11)', async () => {
+        const { project, promotionInput } = await withPipeline()
+        const other = await newProject('Other')
+        const first = await storage.promotions.create(promotionInput())
+        await expect(storage.promotions.create(promotionInput())).rejects.toMatchObject({
+          constraint: 'promotion_active',
+        })
+        await expect(storage.promotions.create(promotionInput())).rejects.toBeInstanceOf(
+          StorageConstraintError,
+        )
+        // Another project is independent.
+        await storage.promotions.create(promotionInput(other.id))
+
+        await storage.promotions.setState(project.id, first.id, 'failed')
+        const second = await storage.promotions.create(promotionInput())
+        expect(second.id).toBe('P0002')
+        // Reactivating the first while the second is active breaks the rule.
+        await expect(storage.promotions.setState(project.id, first.id, 'merging')).rejects.toMatchObject({
+          constraint: 'promotion_active',
+        })
+        expect((await storage.promotions.get(project.id, first.id))?.state).toBe('failed')
+        // The active promotion itself can move between active states.
+        await storage.promotions.setState(project.id, second.id, 'merging')
+        await storage.promotions.setState(project.id, second.id, 'conflict')
+        expect((await storage.promotions.listActive()).map((p) => [p.projectId, p.id, p.state])).toEqual([
+          [other.id, 'P0001', 'created'],
+          [project.id, 'P0002', 'conflict'],
+        ])
+      })
+
+      it('allows any number of inactive promotions per project', async () => {
+        const { project, promotionInput } = await withPipeline()
+        for (const state of INACTIVE_PROMOTION_STATES) {
+          const promotion = await storage.promotions.create(promotionInput())
+          await storage.promotions.setState(project.id, promotion.id, state)
+        }
+        const listed = await storage.promotions.list(project.id)
+        expect(listed.map((p) => [p.id, p.state])).toEqual(
+          INACTIVE_PROMOTION_STATES.map((state, i) => [`P000${i + 1}`, state]),
+        )
+        expect(await storage.promotions.listActive()).toEqual([])
+        await expect(storage.promotions.create(promotionInput())).resolves.toMatchObject({
+          id: `P000${INACTIVE_PROMOTION_STATES.length + 1}`,
+        })
+      })
+
+      it('setState applies a patch but keeps id, project, and creation time', async () => {
+        const { project, promotionInput } = await withPipeline()
+        const other = await newProject('Other')
+        const promotion = await storage.promotions.create(promotionInput())
+        const merged = await storage.promotions.setState(project.id, promotion.id, 'merged', {
+          id: 'P9999',
+          projectId: other.id,
+          createdAt: '1999-01-01T00:00:00.000Z',
+          storyIds: ['US-0001', 'US-0002'],
+        })
+        expect(merged).toEqual({ ...promotion, state: 'merged', storyIds: ['US-0001', 'US-0002'] })
+        expect(await storage.promotions.get(project.id, promotion.id)).toEqual(merged)
+        expect(await storage.promotions.get(project.id, 'P9999')).toBeNull()
+        expect(await storage.promotions.list(other.id)).toEqual([])
+
+        await expect(
+          storage.promotions.setState(project.id, promotion.id, 'deploying', { deploymentId: 'missing' }),
+        ).rejects.toMatchObject({ constraint: 'deployment_unknown' })
+        await expect(storage.promotions.setState(project.id, 'P9999', 'merging')).rejects.toBeInstanceOf(
+          StorageNotFoundError,
+        )
+        await expect(storage.promotions.setState(other.id, promotion.id, 'merging')).rejects.toBeInstanceOf(
+          StorageNotFoundError,
+        )
+      })
+    })
+
+    describe('storyStageStatuses', () => {
+      it('upserts per story and stage with not_present as the default (Req 23.1)', async () => {
+        const { project } = await withPipeline()
+        const other = await newProject('Other')
+        expect(await storage.storyStageStatuses.forProject(project.id)).toEqual([])
+        const base = {
+          storyId: 'US-0001',
+          stageId: 's1',
+          promotionId: null,
+          updatedAt: null,
+          priorValue: null,
+          priorPromotionId: null,
+        }
+
+        // A status written without a value reads back as not_present.
+        await storage.storyStageStatuses.set(project.id, {
+          ...base,
+          value: undefined,
+        } as unknown as StoryStageStatus)
+        expect(await storage.storyStageStatuses.forProject(project.id)).toEqual([
+          { ...base, value: 'not_present' },
+        ])
+
+        await storage.storyStageStatuses.set(project.id, {
+          ...base,
+          value: 'deployed',
+          promotionId: 'P0001',
+          updatedAt: '2025-01-01T00:00:00.000Z',
+        })
+        await storage.storyStageStatuses.set(project.id, { ...base, stageId: 's0', value: 'in_promotion' })
+        await storage.storyStageStatuses.set(other.id, { ...base, value: 'in_promotion' })
+        expect(await storage.storyStageStatuses.forProject(project.id)).toEqual([
+          { ...base, stageId: 's0', value: 'in_promotion' },
+          { ...base, value: 'deployed', promotionId: 'P0001', updatedAt: '2025-01-01T00:00:00.000Z' },
+        ])
+        expect(await storage.storyStageStatuses.forProject(other.id)).toEqual([
+          { ...base, value: 'in_promotion' },
+        ])
+        await expect(
+          storage.storyStageStatuses.set('missing', { ...base, value: 'deployed' }),
+        ).rejects.toMatchObject({ constraint: 'project_unknown' })
+      })
+    })
+
+    describe('pipelineRuns', () => {
+      it('creates a running run and reads back updates (Req 15.1, 15.3)', async () => {
+        const { promotionInput, newRun } = await withPipeline()
+        const promotion = await storage.promotions.create(promotionInput())
+        const run = await newRun(promotion)
+        expect(run).toEqual({
+          id: run.id,
+          promotionId: promotion.id,
+          projectId: promotion.projectId,
+          sourceStageId: promotion.sourceStageId,
+          destStageId: promotion.destStageId,
+          storyIds: ['US-0001'],
+          branch: 'promotion/P0001-uat',
+          mergeResults: [],
+          deploymentId: null,
+          validationResult: null,
+          envMergeResult: null,
+          status: 'running',
+          startedAt: run.startedAt,
+          finishedAt: null,
+        })
+        expect(await storage.pipelineRuns.get(run.id)).toEqual(run)
+        expect(await storage.pipelineRuns.get('missing')).toBeNull()
+
+        const updated = await storage.pipelineRuns.update(run.id, {
+          status: 'blocked',
+          mergeResults: [
+            { storyId: 'US-0001', result: 'merged' },
+            { storyId: 'US-0002', result: 'conflict' },
+          ],
+          validationResult: 'failed',
+          envMergeResult: 'conflict',
+        })
+        expect(updated).toMatchObject({ id: run.id, status: 'blocked', validationResult: 'failed' })
+        expect(await storage.pipelineRuns.get(run.id)).toEqual(updated)
+
+        await expect(storage.pipelineRuns.update('missing', {})).rejects.toBeInstanceOf(StorageNotFoundError)
+        await expect(storage.pipelineRuns.update(run.id, { deploymentId: 'missing' })).rejects.toMatchObject({
+          constraint: 'deployment_unknown',
+        })
+      })
+
+      it('lists a promotion runs latest first, scoped to the project', async () => {
+        const { project, promotionInput, newRun } = await withPipeline()
+        const promotion = await storage.promotions.create(promotionInput())
+        const first = await newRun(promotion)
+        const second = await newRun(promotion)
+        const third = await newRun(promotion)
+        expect(
+          (await storage.pipelineRuns.listForPromotion(project.id, promotion.id)).map((r) => r.id),
+        ).toEqual([third.id, second.id, first.id])
+
+        // Another promotion in the same project has its own runs.
+        await storage.promotions.setState(project.id, promotion.id, 'completed')
+        const next = await storage.promotions.create(promotionInput())
+        const nextRun = await newRun(next)
+        expect(
+          (await storage.pipelineRuns.listForPromotion(project.id, next.id)).map((r) => r.id),
+        ).toEqual([nextRun.id])
+
+        // Promotion ids repeat across projects; lookups do not mix them.
+        const other = await newProject('Other')
+        const otherPromotion = await storage.promotions.create(promotionInput(other.id))
+        expect(otherPromotion.id).toBe(promotion.id)
+        expect(await storage.pipelineRuns.listForPromotion(other.id, otherPromotion.id)).toEqual([])
+        const otherRun = await newRun(otherPromotion)
+        expect(
+          (await storage.pipelineRuns.listForPromotion(other.id, otherPromotion.id)).map((r) => r.id),
+        ).toEqual([otherRun.id])
+        expect(await storage.pipelineRuns.listForPromotion(project.id, promotion.id)).toHaveLength(3)
+      })
+
+      it('redacts and caps log messages and drops the oldest lines (Req 15.6)', async () => {
+        const { promotionInput, newRun } = await withPipeline()
+        const promotion = await storage.promotions.create(promotionInput())
+        const run = await newRun(promotion)
+        const other = await newRun(promotion)
+        const at = '2025-01-01T00:00:00.000Z'
+        expect(await storage.pipelineRuns.logs(run.id)).toEqual([])
+
+        await storage.pipelineRuns.appendLog(run.id, {
+          step: 'push',
+          level: 'error',
+          message: 'fatal: https://ada:ghp_secret@example.com/repo.git ' + 'x'.repeat(LOG_MESSAGE_MAX),
+          at,
+        })
+        const [line] = await storage.pipelineRuns.logs(run.id)
+        expect(line).toMatchObject({ runId: run.id, seq: 1, step: 'push', level: 'error', at })
+        expect(line.message).not.toContain('ghp_secret')
+        expect(line.message).not.toContain('ada:')
+        expect(line.message.startsWith('fatal: https://[redacted]@example.com')).toBe(true)
+        expect(line.message).toHaveLength(LOG_MESSAGE_MAX)
+
+        await storage.pipelineRuns.appendLog(other.id, { step: 'merge', level: 'warn', message: 'short', at })
+        for (let i = 0; i < LOG_LINES_MAX + 5; i++) {
+          await storage.pipelineRuns.appendLog(run.id, { step: 'merge', level: 'info', message: `m${i}`, at })
+        }
+        const logs = await storage.pipelineRuns.logs(run.id)
+        expect(logs).toHaveLength(LOG_LINES_MAX)
+        expect(logs[0]).toMatchObject({ message: 'm5', seq: 7 })
+        expect(logs[logs.length - 1]).toMatchObject({ message: `m${LOG_LINES_MAX + 4}`, seq: LOG_LINES_MAX + 6 })
+        expect(logs.map((l) => l.seq)).toEqual([...logs.map((l) => l.seq)].sort((a, b) => a - b))
+        // The cap is per run.
+        expect((await storage.pipelineRuns.logs(other.id)).map((l) => [l.seq, l.message])).toEqual([[1, 'short']])
+
+        await expect(
+          storage.pipelineRuns.appendLog('missing', { step: 's', level: 'info', message: 'm', at }),
+        ).rejects.toMatchObject({ constraint: 'pipeline_run_unknown' })
+      })
+
+      it.each(['succeeded', 'failed', 'blocked', 'canceled'] as const)(
+        'keeps a run and its logs after it ends %s',
+        async (status) => {
+          const { project, promotionInput, newRun } = await withPipeline()
+          const promotion = await storage.promotions.create(promotionInput())
+          const run = await newRun(promotion)
+          await storage.pipelineRuns.appendLog(run.id, { step: 'merge', level: 'info', message: 'done', at: 'now' })
+          await storage.pipelineRuns.update(run.id, { status, finishedAt: '2025-01-02T00:00:00.000Z' })
+          await storage.promotions.setState(project.id, promotion.id, status === 'succeeded' ? 'completed' : 'failed')
+          expect(await storage.pipelineRuns.get(run.id)).toMatchObject({
+            status,
+            finishedAt: '2025-01-02T00:00:00.000Z',
+          })
+          expect((await storage.pipelineRuns.logs(run.id)).map((l) => l.message)).toEqual(['done'])
+          expect(await storage.pipelineRuns.listForPromotion(project.id, promotion.id)).toHaveLength(1)
+          // A new promotion and run do not remove the old ones.
+          const next = await storage.promotions.create(promotionInput())
+          await newRun(next)
+          expect(await storage.pipelineRuns.get(run.id)).not.toBeNull()
+          expect(await storage.promotions.get(project.id, promotion.id)).not.toBeNull()
+        },
+      )
+    })
+
+    it('removes all pipeline data with the project and leaves other projects alone', async () => {
+      const { project, promotionInput, newRun } = await withPipeline()
+      const other = await newProject('Other')
+      const otherPipeline = await storage.pipelines.save({
+        projectId: other.id,
+        mainBranch: 'main',
+        stages: [{ environmentId: 'env-prod', envBranch: 'main' }],
+      })
+
+      async function seed(projectId: string) {
+        await storage.userStories.create({ projectId, title: 'A', startStageId: 's' })
+        await storage.userStories.addChanges(projectId, 'US-0001', ['ApexClass:A'])
+        const promotion = await storage.promotions.create(promotionInput(projectId))
+        const run = await newRun(promotion)
+        await storage.pipelineRuns.appendLog(run.id, { step: 's', level: 'info', message: 'm', at: 'now' })
+        await storage.storyStageStatuses.set(projectId, {
+          storyId: 'US-0001',
+          stageId: 's',
+          value: 'deployed',
+          promotionId: promotion.id,
+          updatedAt: null,
+          priorValue: null,
+          priorPromotionId: null,
+        })
+        return run
+      }
+      const run = await seed(project.id)
+      const otherRun = await seed(other.id)
+
+      await storage.projects.remove(project.id)
+
+      expect(await storage.userStories.list(project.id)).toEqual([])
+      expect(await storage.pipelines.get(project.id)).toBeNull()
+      expect(await storage.promotions.list(project.id)).toEqual([])
+      expect(await storage.storyStageStatuses.forProject(project.id)).toEqual([])
+      expect(await storage.pipelineRuns.get(run.id)).toBeNull()
+      expect(await storage.pipelineRuns.logs(run.id)).toEqual([])
+      expect(await storage.pipelineRuns.listForPromotion(project.id, 'P0001')).toEqual([])
+
+      expect((await storage.userStories.get(other.id, 'US-0001'))?.changeList).toEqual(['ApexClass:A'])
+      expect(await storage.pipelines.get(other.id)).toEqual(otherPipeline)
+      expect((await storage.promotions.listActive()).map((p) => p.projectId)).toEqual([other.id])
+      expect(await storage.storyStageStatuses.forProject(other.id)).toHaveLength(1)
+      expect((await storage.pipelineRuns.logs(otherRun.id)).map((l) => l.message)).toEqual(['m'])
+
+      // A new registration of the same folder starts empty and numbers from 1 again.
+      const again = await newProject('App')
+      expect(await storage.pipelines.get(again.id)).toBeNull()
+      expect(
+        (await storage.userStories.create({ projectId: again.id, title: 'B', startStageId: 's' })).id,
+      ).toBe('US-0001')
     })
   })
 

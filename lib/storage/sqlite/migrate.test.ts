@@ -10,6 +10,7 @@ import {
   migrate,
   openDatabase,
 } from './migrate'
+import { SqliteStorage } from './index'
 import { MIGRATIONS, type Migration } from './migrations'
 
 let dir: string
@@ -68,19 +69,305 @@ describe('migrate', () => {
     const db = openTracked()
     const result = migrate(db, MIGRATIONS)
 
-    expect(result).toEqual({ applied: [1], version: 1 })
-    expect(appliedVersions(db)).toEqual([1])
+    expect(result).toEqual({ applied: [1, 2, 3], version: 3 })
+    expect(appliedVersions(db)).toEqual([1, 2, 3])
     expect(tableNames(db)).toEqual(
       expect.arrayContaining([
         'conversations',
         'deployments',
         'environments',
         'messages',
+        'project_git',
+        'projects',
+        'retrieve_snapshots',
         'schema_migrations',
         'settings',
       ]),
     )
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 1 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 3 })
+  })
+
+  it('migration 3 adds project_git with defaults and cascades it on project removal', () => {
+    const db = openTracked()
+    migrate(db, MIGRATIONS)
+    db.prepare(
+      `INSERT INTO projects (id, mode, label, root, default_package_dir, created_at)
+       VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', '2026-01-01T00:00:00Z')`,
+    ).run()
+    db.prepare(
+      "INSERT INTO project_git (project_id, updated_at) VALUES ('p1', '2026-01-01T00:00:00Z')",
+    ).run()
+    expect(db.prepare("SELECT * FROM project_git WHERE project_id = 'p1'").get()).toEqual({
+      project_id: 'p1',
+      remote_name: null,
+      remote_url: null,
+      main_branch: 'main',
+      identity_set: 0,
+      updated_at: '2026-01-01T00:00:00Z',
+    })
+    expect(() =>
+      db.prepare("UPDATE project_git SET identity_set = 2 WHERE project_id = 'p1'").run(),
+    ).toThrow(/CHECK constraint failed/)
+
+    db.prepare("DELETE FROM projects WHERE id = 'p1'").run()
+    expect(db.prepare('SELECT count(*) AS n FROM project_git').get()).toEqual({ n: 0 })
+  })
+
+  describe('migration 3 pipeline tables', () => {
+    const T = '2026-01-01T00:00:00Z'
+
+    function seedProject(db: DatabaseSync, id = 'p1'): void {
+      db.prepare(
+        `INSERT INTO projects (id, mode, label, root, default_package_dir, created_at)
+         VALUES (?, 'cli', ?, ?, 'force-app', ?)`,
+      ).run(id, `Label ${id}`, `/work/${id}`, T)
+    }
+
+    function insertPromotion(db: DatabaseSync, projectId: string, id: string, state: string): void {
+      db.prepare(
+        `INSERT INTO promotions (id, project_id, source_stage_id, dest_stage_id, story_ids, branch, state, created_at)
+         VALUES (?, ?, 's1', 's2', '["US-0001"]', ?, ?, ?)`,
+      ).run(id, projectId, `promotion/${id}-int`, state, T)
+    }
+
+    it('creates every pipeline table', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      expect(tableNames(db)).toEqual(
+        expect.arrayContaining([
+          'pipeline_run_logs',
+          'pipeline_runs',
+          'pipeline_stages',
+          'pipelines',
+          'promotion_stories',
+          'promotions',
+          'story_changes',
+          'story_stage_status',
+          'user_stories',
+        ]),
+      )
+    })
+
+    it('allows one active promotion per project; inactive states do not block a new one', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seedProject(db, 'p1')
+      seedProject(db, 'p2')
+
+      for (const [i, state] of ['completed', 'failed', 'canceled', 'blocked_merge'].entries()) {
+        insertPromotion(db, 'p1', `P000${i + 1}`, state)
+      }
+      insertPromotion(db, 'p1', 'P0005', 'merging')
+      expect(() => insertPromotion(db, 'p1', 'P0006', 'created')).toThrow(
+        /UNIQUE constraint failed/,
+      )
+      // Another project is independent.
+      insertPromotion(db, 'p2', 'P0001', 'created')
+
+      db.prepare("UPDATE promotions SET state = 'completed' WHERE project_id = 'p1' AND id = 'P0005'").run()
+      insertPromotion(db, 'p1', 'P0006', 'created')
+      expect(() => insertPromotion(db, 'p1', 'P0007', 'bogus')).toThrow(/CHECK constraint failed/)
+    })
+
+    it('keeps each environment, branch, and position unique per pipeline and rejects reserved prefixes', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seedProject(db, 'p1')
+      seedProject(db, 'p2')
+      const pipeline = db.prepare(
+        'INSERT INTO pipelines (id, project_id, created_at) VALUES (?, ?, ?)',
+      )
+      pipeline.run('pl1', 'p1', T)
+      pipeline.run('pl2', 'p2', T)
+      expect(() => pipeline.run('pl3', 'p1', T)).toThrow(/UNIQUE constraint failed/)
+      expect(db.prepare("SELECT main_branch, auto_validate FROM pipelines WHERE id = 'pl1'").get()).toEqual({
+        main_branch: 'main',
+        auto_validate: 0,
+      })
+
+      const stage = db.prepare(
+        `INSERT INTO pipeline_stages (id, pipeline_id, position, environment_id, env_branch)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      stage.run('s1', 'pl1', 0, 'dev', 'dev1')
+      stage.run('s2', 'pl1', 1, 'prod', 'main')
+      expect(() => stage.run('s3', 'pl1', 2, 'dev', 'int')).toThrow(/UNIQUE constraint failed/)
+      expect(() => stage.run('s3', 'pl1', 2, 'qa', 'dev1')).toThrow(/UNIQUE constraint failed/)
+      expect(() => stage.run('s3', 'pl1', 1, 'qa', 'int')).toThrow(/UNIQUE constraint failed/)
+      expect(() => stage.run('s3', 'pl1', 2, 'qa', 'feature/x')).toThrow(/CHECK constraint failed/)
+      expect(() => stage.run('s3', 'pl1', 2, 'qa', 'promotion/x')).toThrow(/CHECK constraint failed/)
+      // The same environment and branch are fine in another pipeline.
+      stage.run('s4', 'pl2', 0, 'dev', 'dev1')
+      expect(db.prepare("SELECT auto_validate FROM pipeline_stages WHERE id = 's1'").get()).toEqual({
+        auto_validate: 0,
+      })
+    })
+
+    it('cascades every pipeline record when the project is removed', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seedProject(db, 'p1')
+      seedProject(db, 'p2')
+      for (const p of ['p1', 'p2']) {
+        db.prepare('INSERT INTO pipelines (id, project_id, created_at) VALUES (?, ?, ?)').run(`pl-${p}`, p, T)
+        db.prepare(
+          `INSERT INTO pipeline_stages (id, pipeline_id, position, environment_id, env_branch)
+           VALUES (?, ?, 0, 'dev', 'dev1')`,
+        ).run(`s-${p}`, `pl-${p}`)
+        db.prepare(
+          `INSERT INTO user_stories (id, project_id, title, start_stage_id, created_at)
+           VALUES ('US-0001', ?, 'Story', ?, ?)`,
+        ).run(p, `s-${p}`, T)
+        db.prepare(
+          `INSERT INTO story_changes (project_id, story_id, component_id, added_at)
+           VALUES (?, 'US-0001', 'ApexClass:Foo', ?)`,
+        ).run(p, T)
+        insertPromotion(db, p, 'P0001', 'created')
+        db.prepare(
+          `INSERT INTO promotion_stories (project_id, promotion_id, story_id, position)
+           VALUES (?, 'P0001', 'US-0001', 0)`,
+        ).run(p)
+        db.prepare(
+          `INSERT INTO pipeline_runs (id, promotion_id, project_id, source_stage_id, dest_stage_id, branch, status, started_at)
+           VALUES (?, 'P0001', ?, 's1', 's2', 'promotion/P0001-int', 'running', ?)`,
+        ).run(`r-${p}`, p, T)
+        db.prepare(
+          `INSERT INTO pipeline_run_logs (run_id, seq, step, level, message, at)
+           VALUES (?, 0, 'merge', 'info', 'ok', ?)`,
+        ).run(`r-${p}`, T)
+        db.prepare(
+          `INSERT INTO story_stage_status (project_id, story_id, stage_id) VALUES (?, 'US-0001', ?)`,
+        ).run(p, `s-${p}`)
+      }
+      expect(
+        db
+          .prepare(
+            "SELECT value, promotion_id, updated_at, prior_value, prior_promotion_id FROM story_stage_status WHERE project_id = 'p1'",
+          )
+          .get(),
+      ).toEqual({
+        value: 'not_present',
+        promotion_id: null,
+        updated_at: null,
+        prior_value: null,
+        prior_promotion_id: null,
+      })
+
+      db.prepare("DELETE FROM projects WHERE id = 'p1'").run()
+      const tables = [
+        'pipelines',
+        'pipeline_stages',
+        'user_stories',
+        'story_changes',
+        'promotions',
+        'promotion_stories',
+        'pipeline_runs',
+        'pipeline_run_logs',
+        'story_stage_status',
+      ]
+      for (const table of tables) {
+        expect(db.prepare(`SELECT count(*) AS n FROM ${table}`).get(), table).toEqual({ n: 1 })
+      }
+    })
+
+    it('cascades story changes with the story and rejects bad titles and JSON', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seedProject(db, 'p1')
+      const story = db.prepare(
+        `INSERT INTO user_stories (id, project_id, title, start_stage_id, change_list, created_at)
+         VALUES (?, 'p1', ?, 's1', ?, ?)`,
+      )
+      story.run('US-0001', 'Story', '[]', T)
+      expect(() => story.run('US-0002', '', '[]', T)).toThrow(/CHECK constraint failed/)
+      expect(() => story.run('US-0002', 'x'.repeat(81), '[]', T)).toThrow(/CHECK constraint failed/)
+      expect(() => story.run('US-0002', 'Story', '{}', T)).toThrow(/CHECK constraint failed/)
+      expect(() =>
+        db
+          .prepare(
+            `INSERT INTO story_changes (project_id, story_id, component_id, added_at)
+             VALUES ('p1', 'US-0099', 'ApexClass:Foo', ?)`,
+          )
+          .run(T),
+      ).toThrow(/FOREIGN KEY constraint failed/)
+      db.prepare(
+        `INSERT INTO story_changes (project_id, story_id, component_id, added_at)
+         VALUES ('p1', 'US-0001', 'ApexClass:Foo', ?)`,
+      ).run(T)
+      db.prepare("DELETE FROM user_stories WHERE id = 'US-0001'").run()
+      expect(db.prepare('SELECT count(*) AS n FROM story_changes').get()).toEqual({ n: 0 })
+    })
+  })
+
+  it('upgrades a version-2 database to version 3 without touching existing rows', () => {
+    const db = openTracked()
+    migrate(db, MIGRATIONS.filter((m) => m.version <= 2))
+    db.prepare(
+      `INSERT INTO projects (id, mode, label, root, default_package_dir, version_control, created_at)
+       VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', 1, '2026-01-01T00:00:00Z')`,
+    ).run()
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3], version: 3 })
+    expect(db.prepare("SELECT version_control FROM projects WHERE id = 'p1'").get()).toEqual({
+      version_control: 1,
+    })
+    expect(db.prepare('SELECT count(*) AS n FROM project_git').get()).toEqual({ n: 0 })
+  })
+
+  it('migration 2 enforces per-mode unique project labels and roots and cascades snapshots', () => {
+    const db = openTracked()
+    migrate(db, MIGRATIONS)
+    const insert = db.prepare(
+      `INSERT INTO projects (id, mode, label, root, default_package_dir, created_at)
+       VALUES (?, ?, ?, ?, 'force-app', '2026-01-01T00:00:00Z')`,
+    )
+    insert.run('p1', 'cli', 'Sales', '/work/sales')
+    expect(() => insert.run('p2', 'cli', 'sales', '/work/other')).toThrow(/UNIQUE constraint failed/)
+    expect(() => insert.run('p3', 'cli', 'Other', '/work/sales')).toThrow(/UNIQUE constraint failed/)
+    insert.run('p4', 'sample', 'Sales', '/work/sales')
+    expect(db.prepare('SELECT version_control FROM projects WHERE id = ?').get('p1')).toEqual({
+      version_control: 0,
+    })
+
+    db.prepare(
+      `INSERT INTO retrieve_snapshots (project_id, source_env_id, source_label, component_ids, files, finished_at)
+       VALUES ('p1', NULL, 'Dev', '["ApexClass:Foo"]', '[]', '2026-01-01T00:00:00Z')`,
+    ).run()
+    db.prepare("DELETE FROM projects WHERE id = 'p1'").run()
+    expect(db.prepare('SELECT count(*) AS n FROM retrieve_snapshots').get()).toEqual({ n: 0 })
+  })
+
+  it('upgrades a version-1 database and reads existing deployments back as org sources', async () => {
+    const db = openTracked()
+    migrate(db, MIGRATIONS.filter((m) => m.version === 1))
+    expect(appliedVersions(db)).toEqual([1])
+    const env = db.prepare(
+      `INSERT INTO environments (id, username, label, org_type, position, mode, created_at)
+       VALUES (?, ?, ?, 'sandbox', ?, 'cli', '2026-01-01T00:00:00Z')`,
+    )
+    env.run('src', 'dev@example.com', 'Dev', 0)
+    env.run('tgt', 'qa@example.com', 'QA', 1)
+    db.prepare(
+      `INSERT INTO deployments (
+        id, mode, name, source_env_id, target_env_id, source_username, target_username,
+        source_label, target_label, target_org_type, status, selection_hash, created_at
+      ) VALUES ('old', 'cli', 'Old', 'src', 'tgt', 'dev@example.com', 'qa@example.com',
+        'Dev', 'QA', 'sandbox', 'succeeded', 'hash', '2026-01-01T00:00:00Z')`,
+    ).run()
+
+    const storage = new SqliteStorage({ db })
+    expect(appliedVersions(db)).toEqual([1, 2, 3])
+    expect(
+      db
+        .prepare(
+          "SELECT source_kind, source_project_id, source_project_label FROM deployments WHERE id = 'old'",
+        )
+        .get(),
+    ).toEqual({ source_kind: 'org', source_project_id: null, source_project_label: null })
+
+    const deployment = await storage.deployments.get('old')
+    expect(deployment?.source).toEqual({ kind: 'org' })
+    expect(deployment?.name).toBe('Old')
+    storage.close()
   })
 
   it('stores every Deployment field and allows one running deployment per target', () => {
@@ -172,6 +459,6 @@ describe('migrate', () => {
 
     expect(() => migrate(db, MIGRATIONS)).toThrow(DatabaseTooNewError)
     expect(() => migrate(db, MIGRATIONS)).toThrow(/newer version of OpenDeploy/)
-    expect(appliedVersions(db)).toEqual([1, 99])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 99])
   })
 })

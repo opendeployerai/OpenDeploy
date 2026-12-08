@@ -6,6 +6,41 @@
 
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
 import type { DeploymentStatus, SourceChange, StepView } from '../deployment-types'
+import type {
+  DeploymentSource,
+  LocalProject,
+  NewLocalProject,
+  RetrieveSnapshot,
+} from '../projects/types'
+
+import type {
+  NewPipelineRun,
+  NewPromotion,
+  NewStage,
+  NewUserStory,
+  Pipeline,
+  PipelineRun,
+  PipelineRunLog,
+  Promotion,
+  PromotionState,
+  StoryStageStatus,
+  UserStory,
+} from '../pipeline/types'
+
+export type { DeploymentSource, LocalProject, NewLocalProject, RetrieveSnapshot }
+export type {
+  NewPipelineRun,
+  NewPromotion,
+  NewStage,
+  NewUserStory,
+  Pipeline,
+  PipelineRun,
+  PipelineRunLog,
+  Promotion,
+  PromotionState,
+  StoryStageStatus,
+  UserStory,
+}
 
 /** Which org data source a record belongs to (`OPENDEPLOY_ORG_SOURCE`). */
 export type OrgSourceMode = 'cli' | 'sample'
@@ -88,6 +123,12 @@ export type Deployment = {
   id: string
   mode: OrgSourceMode
   name: string
+  /**
+   * Where the files come from (R6.1, R12.5). For `org`, the source fields below
+   * are authoritative; for `project`, `sourceEnvId` only records the project's
+   * last retrieve Environment for display.
+   */
+  source: DeploymentSource
   sourceEnvId: string
   targetEnvId: string
   // Snapshot taken when the deployment was created (Requirement 14.1).
@@ -125,7 +166,10 @@ export type NewDeploymentRecord = Pick<
   | 'targetLabel'
   | 'targetOrgType'
   | 'selectionHash'
->
+> & {
+  /** Defaults to `{ kind: 'org' }` when omitted, so org-to-org callers are unchanged. */
+  source?: DeploymentSource
+}
 
 /** Final result of a Deploy_Job, written by `finish`. */
 export type DeployOutcome = {
@@ -172,6 +216,20 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = {
   recentChangesWindowDays: 30,
 }
 
+/** Per-project Git settings, cached so the UI need not run Git on every render. */
+export type ProjectGitSettings = {
+  projectId: string
+  /** e.g. 'origin'; null when the project has no Remote (R11.6). */
+  remoteName: string | null
+  /** Stored redacted (R8.7); null when the project has no Remote. */
+  remoteUrl: string | null
+  /** Main_Branch name; 'main' by default (R13.2). */
+  mainBranch: string
+  /** A local Git identity has been written for the project (R24.3). */
+  identitySet: boolean
+  updatedAt: string
+}
+
 export interface Storage {
   environments: {
     /** Every Environment, including removed ones, ordered by position. */
@@ -182,6 +240,88 @@ export interface Storage {
     reorder(idsInOrder: string[]): Promise<void>
     /** Sets `removedAt` and keeps the row so deployments can still reference it. */
     remove(id: string): Promise<void>
+  }
+  projects: {
+    /** Projects of one mode, oldest first. */
+    list(filter: { mode: OrgSourceMode }): Promise<LocalProject[]>
+    get(id: string): Promise<LocalProject | null>
+    /** Throws StorageConstraintError on a duplicate label or root within the mode. */
+    create(input: NewLocalProject): Promise<LocalProject>
+    /** Stored in Part 1, driven by Part 2a (R7.1). */
+    setVersionControl(id: string, on: boolean): Promise<void>
+    /**
+     * Deletes the registration with its Retrieve_Snapshot and Git settings,
+     * never files on disk (R1.8, R7.5).
+     */
+    remove(id: string): Promise<void>
+  }
+  projectGit: {
+    get(projectId: string): Promise<ProjectGitSettings | null>
+    /**
+     * Upsert. `remoteUrl` is passed through `redactRemoteUrl` before it is
+     * stored, so a credential never reaches the database (R8.7). Throws
+     * StorageConstraintError `project_unknown` for an unknown project.
+     */
+    save(settings: ProjectGitSettings): Promise<void>
+    /** Clears cached Git settings without touching version_control or pipeline data. */
+    remove(projectId: string): Promise<void>
+  }
+  retrieveSnapshots: {
+    get(projectId: string): Promise<RetrieveSnapshot | null>
+    /** Upsert: replaces the project's baseline (R3.4). */
+    save(snapshot: RetrieveSnapshot): Promise<void>
+  }
+  // --- Part 2b: pipelines (R2.5) ------------------------------------------
+  userStories: {
+    /** A project's stories in id order. */
+    list(projectId: string): Promise<UserStory[]>
+    get(projectId: string, id: string): Promise<UserStory | null>
+    /** Allocates the next `US-NNNN` for the project atomically and inserts the row (R19.1). */
+    create(input: NewUserStory): Promise<UserStory>
+    /** Unions componentIds into the change list and records them in story_changes (R19.8). */
+    addChanges(projectId: string, id: string, componentIds: string[]): Promise<UserStory>
+  }
+  pipelines: {
+    get(projectId: string): Promise<Pipeline | null>
+    /** Replaces the project's pipeline stages. Throws StorageConstraintError on a duplicate env or branch. */
+    save(input: { projectId: string; mainBranch: string; stages: NewStage[] }): Promise<Pipeline>
+    /** Sets the pipeline-level flag, or one stage's flag when `stageId` is given (R18.2). */
+    setAutoValidate(pipelineId: string, on: boolean, stageId?: string): Promise<void>
+    reorder(pipelineId: string, orderedStageIds: string[]): Promise<Pipeline>
+  }
+  promotions: {
+    list(projectId: string): Promise<Promotion[]>
+    get(projectId: string, id: string): Promise<Promotion | null>
+    /** Allocates `P-NNNN`; throws StorageConstraintError when a promotion is already active (R14.11). */
+    create(input: NewPromotion): Promise<Promotion>
+    /** Advances the persisted state machine; only the Promotion_Runner calls this. */
+    setState(
+      projectId: string,
+      id: string,
+      state: PromotionState,
+      patch?: Partial<Promotion>,
+    ): Promise<Promotion>
+    /** Promotions not in a final state, for resume at startup. */
+    listActive(): Promise<Promotion[]>
+  }
+  storyStageStatuses: {
+    forProject(projectId: string): Promise<StoryStageStatus[]>
+    /** Upsert keyed by (project, story, stage) (R23.2–R23.4). */
+    set(projectId: string, status: StoryStageStatus): Promise<void>
+  }
+  pipelineRuns: {
+    create(input: NewPipelineRun): Promise<PipelineRun>
+    get(id: string): Promise<PipelineRun | null>
+    /**
+     * A promotion's runs, latest first (R15.4). Promotion ids are unique per
+     * project only, so the lookup takes the project id as well.
+     */
+    listForPromotion(projectId: string, promotionId: string): Promise<PipelineRun[]>
+    update(id: string, patch: Partial<PipelineRun>): Promise<PipelineRun>
+    /** Appends one redacted, length-capped log line; drops the oldest beyond the per-run cap (R15). */
+    appendLog(runId: string, line: Omit<PipelineRunLog, 'runId' | 'seq'>): Promise<void>
+    /** In append order. */
+    logs(runId: string): Promise<PipelineRunLog[]>
   }
   deployments: {
     list(filter: { mode: OrgSourceMode }): Promise<Deployment[]>

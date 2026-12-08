@@ -272,6 +272,167 @@ describe('MemoryStorage conversations and messages', () => {
   })
 })
 
+describe('MemoryStorage projects and retrieve snapshots', () => {
+  const projectInput = (label: string, root: string, mode: OrgSourceMode = 'cli') => ({
+    mode,
+    label,
+    root,
+    defaultPackageDir: 'force-app',
+  })
+
+  const snapshot = (projectId: string, sha: string) => ({
+    projectId,
+    sourceEnvId: null,
+    sourceLabel: 'Dev',
+    componentIds: ['ApexClass:AccountService'],
+    files: [{ path: 'force-app/main/default/classes/AccountService.cls', sha256: sha }],
+    finishedAt: '2025-01-01T00:00:00.000Z',
+  })
+
+  it('creates projects with version control off and lists them oldest first per mode', async () => {
+    const storage = new MemoryStorage()
+    const a = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+    const b = await storage.projects.create(projectInput('Beta', '/work/beta'))
+    await storage.projects.create(projectInput('Sample', '/work/sample', 'sample'))
+
+    expect(a).toMatchObject({ label: 'Alpha', versionControl: false, defaultPackageDir: 'force-app' })
+    expect((await storage.projects.list({ mode: 'cli' })).map((p) => p.id)).toEqual([a.id, b.id])
+    expect((await storage.projects.list({ mode: 'sample' })).map((p) => p.label)).toEqual(['Sample'])
+    await expect(storage.projects.get(b.id)).resolves.toEqual(b)
+    await expect(storage.projects.get('missing')).resolves.toBeNull()
+  })
+
+  it('rejects a duplicate label (ignoring case) or root in the same mode only', async () => {
+    const storage = new MemoryStorage()
+    await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+
+    await expect(
+      storage.projects.create(projectInput('ALPHA', '/work/other')),
+    ).rejects.toMatchObject({ constraint: 'project_label_taken' })
+    await expect(
+      storage.projects.create(projectInput('Other', '/work/alpha')),
+    ).rejects.toMatchObject({ constraint: 'project_root_taken' })
+    await expect(
+      storage.projects.create(projectInput('Alpha', '/work/alpha', 'sample')),
+    ).resolves.toMatchObject({ mode: 'sample' })
+  })
+
+  it('setVersionControl changes only the flag', async () => {
+    const storage = new MemoryStorage()
+    const project = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+    await storage.projects.setVersionControl(project.id, true)
+    await expect(storage.projects.get(project.id)).resolves.toEqual({
+      ...project,
+      versionControl: true,
+    })
+    await storage.projects.setVersionControl(project.id, false)
+    await expect(storage.projects.get(project.id)).resolves.toEqual(project)
+    await expect(storage.projects.setVersionControl('missing', true)).rejects.toMatchObject({
+      entity: 'project',
+    })
+  })
+
+  it('upserts the snapshot so a save replaces the baseline', async () => {
+    const storage = new MemoryStorage()
+    const project = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+    await expect(storage.retrieveSnapshots.get(project.id)).resolves.toBeNull()
+
+    await storage.retrieveSnapshots.save(snapshot(project.id, 'aaa'))
+    await storage.retrieveSnapshots.save(snapshot(project.id, 'bbb'))
+    await expect(storage.retrieveSnapshots.get(project.id)).resolves.toEqual(
+      snapshot(project.id, 'bbb'),
+    )
+    await expect(storage.retrieveSnapshots.save(snapshot('missing', 'x'))).rejects.toMatchObject({
+      constraint: 'project_unknown',
+    })
+  })
+
+  it('removes the snapshot with the project and keeps project-source deployments', async () => {
+    const { storage, dev, qa } = await setup()
+    const project = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+    await storage.retrieveSnapshots.save(snapshot(project.id, 'aaa'))
+    const base = {
+      mode: 'cli' as const,
+      name: 'From project',
+      sourceEnvId: dev.id,
+      targetEnvId: qa.id,
+      sourceUsername: dev.username,
+      targetUsername: qa.username,
+      sourceLabel: dev.label,
+      targetLabel: qa.label,
+      targetOrgType: qa.orgType,
+      selectionHash: 'empty',
+    }
+    const fromProject = await storage.deployments.create({
+      ...base,
+      source: { kind: 'project', projectId: project.id, projectLabel: project.label },
+    })
+
+    await storage.projects.remove(project.id)
+    await expect(storage.projects.get(project.id)).resolves.toBeNull()
+    await expect(storage.retrieveSnapshots.get(project.id)).resolves.toBeNull()
+    await expect(storage.deployments.get(fromProject.id)).resolves.toMatchObject({
+      source: { kind: 'project', projectId: '', projectLabel: 'Alpha' },
+    })
+    // The label and root are free again.
+    await expect(
+      storage.projects.create(projectInput('Alpha', '/work/alpha')),
+    ).resolves.toMatchObject({ label: 'Alpha' })
+    await expect(storage.projects.remove(project.id)).rejects.toMatchObject({ entity: 'project' })
+  })
+
+  it('round-trips every deployment source and keeps lists filtered by mode', async () => {
+    const { storage, dev, qa, newDeployment } = await setup()
+    const project = await storage.projects.create(projectInput('Alpha', '/work/alpha'))
+    const base = {
+      mode: 'cli' as const,
+      name: 'Release',
+      sourceEnvId: dev.id,
+      targetEnvId: qa.id,
+      sourceUsername: dev.username,
+      targetUsername: qa.username,
+      sourceLabel: dev.label,
+      targetLabel: qa.label,
+      targetOrgType: qa.orgType,
+      selectionHash: 'empty',
+    }
+    const sources = [
+      { kind: 'org' as const },
+      { kind: 'project' as const, projectId: project.id, projectLabel: 'Alpha' },
+      {
+        kind: 'promotion' as const,
+        projectId: project.id,
+        projectLabel: 'Alpha',
+        promotionId: 'P0001',
+        worktree: '/data/worktrees/p/P0001',
+      },
+    ]
+    for (const source of sources) {
+      const created = await storage.deployments.create({ ...base, source })
+      await expect(storage.deployments.get(created.id)).resolves.toMatchObject({ source })
+    }
+    expect((await newDeployment('Default')).source).toEqual({ kind: 'org' })
+
+    await expect(
+      storage.deployments.create({
+        ...base,
+        source: { kind: 'project', projectId: 'missing', projectLabel: 'Gone' },
+      }),
+    ).rejects.toMatchObject({ constraint: 'project_unknown' })
+
+    const sampleDev = await storage.environments.create(envInput('Dev', 'dev@example.com', 'sample'))
+    const sampleQa = await storage.environments.create(envInput('QA', 'qa@example.com', 'sample'))
+    await storage.deployments.create({
+      ...base,
+      mode: 'sample',
+      sourceEnvId: sampleDev.id,
+      targetEnvId: sampleQa.id,
+    })
+    expect(await storage.deployments.list({ mode: 'cli' })).toHaveLength(4)
+    expect(await storage.deployments.list({ mode: 'sample' })).toHaveLength(1)
+  })
+})
+
 describe('MemoryStorage settings', () => {
   it('returns the default window until one is set', async () => {
     const storage = new MemoryStorage()

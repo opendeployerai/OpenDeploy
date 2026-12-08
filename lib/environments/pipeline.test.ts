@@ -42,6 +42,7 @@ function deployment(
     id,
     mode: 'cli',
     name: id,
+    source: { kind: 'org' },
     sourceEnvId,
     targetEnvId,
     sourceUsername: `${sourceEnvId}@example.com`,
