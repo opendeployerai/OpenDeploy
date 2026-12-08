@@ -8,6 +8,8 @@
  * | `not_found`                                             | 404             |
  * | `wrong_status`, `environment_removed`, `no_job`         | 409             |
  * | `environment_unavailable`, `checks_failed`, `target_busy` | 409           |
+ * | `project_unavailable`, `missing_changes` (with `ids`)   | 409             |
+ * | `source_not_supported`                                  | 400             |
  * | `gate_failed`                                           | 409, or 400 when the only reason is a typed label mismatch (Req 11.5) |
  * | `cli_error`, `listing_failed`, `job_start_failed`       | 502 / 503 / 504 by CLI error kind |
  * | `retrieve_failed`                                       | 502             |
@@ -42,6 +44,7 @@ export function serviceFailureStatus(failure: ServiceFailure): number {
     case 'invalid_name':
     case 'same_environment':
     case 'environment_not_saved':
+    case 'source_not_supported':
     case 'no_changes':
     case 'unknown_changes':
     case 'deleted_changes':
@@ -54,6 +57,8 @@ export function serviceFailureStatus(failure: ServiceFailure): number {
     case 'environment_unavailable':
     case 'checks_failed':
     case 'target_busy':
+    case 'project_unavailable':
+    case 'missing_changes':
       return 409
     case 'gate_failed':
       return failure.reasons.every((reason) => reason === 'confirmation_mismatch') ? 400 : 409
@@ -102,7 +107,10 @@ export function serviceFailureResponse(
       return jsonError(status, failure.reason, message, { side: failure.side })
     case 'unknown_changes':
     case 'deleted_changes':
+    case 'missing_changes':
       return jsonError(status, failure.reason, message, { ids: failure.ids })
+    case 'project_unavailable':
+      return jsonError(status, failure.reason, message, { cause: failure.cause })
     case 'environment_unavailable':
       return jsonError(status, failure.reason, message, {
         reasons: gateReasons(failure.reasons, labels, null, failure.loginCommands),
@@ -130,6 +138,7 @@ export function serviceFailureResponse(
     case 'no_changes':
     case 'not_found':
     case 'no_job':
+    case 'source_not_supported':
       return jsonError(status, failure.reason, message)
   }
 }

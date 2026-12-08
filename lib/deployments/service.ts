@@ -11,6 +11,7 @@
  * service records and finishes deployments and validations.
  */
 
+import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 
@@ -24,6 +25,18 @@ import {
 import { DEPLOY_STEPS, formatChangeCount, type DeploymentStatus, type StepView } from '../deployment-types'
 import { availability, getOrgRegistry, type Availability } from '../environments/registry'
 import { getOrgGateway, OrgGatewayError, type AuthorizedOrg, type CliError, type OrgGateway, type RetrieveResult } from '../salesforce'
+import {
+  copySelectionIntoStaging,
+  hashSelectionFiles,
+  NOT_IN_PROJECT_MESSAGE,
+  readProjectChangeFiles,
+} from '../projects/project-source'
+import type { CompareSourceProvider } from '../salesforce/compare'
+import { createProjectRegistry, type ProjectRegistry } from '../projects/registry'
+import { readSfdxProject, type PackageDirectory } from '../projects/sfdx-project'
+import type { LocalProject } from '../projects/types'
+import { promotionWorktreeDir } from '../pipeline/worktree-paths'
+import { parseChangeId } from '../salesforce/args'
 import { createStagingProject, removeStagingProject, stagingRoot } from '../salesforce/staging'
 import {
   getStorage,
@@ -32,12 +45,14 @@ import {
   type Deployment,
   type Environment,
   type OrgSourceMode,
+  type SelectedChange,
   type Storage,
   type TestLevel,
 } from '../storage'
 import {
   checkRunGate,
   checkValidationGate,
+  fileSelectionHash,
   selectionHash,
   selectTestLevel,
   type GateAvailability,
@@ -101,6 +116,12 @@ export type ServiceFailure =
   | { ok: false; reason: 'job_start_failed'; error: CliError; deployment: Deployment; message: string }
   /** The deployment is running but has no job id yet, so there is nothing to cancel. */
   | { ok: false; reason: 'no_job'; message: string }
+  /** The source Local_Project was removed, its folder is missing, or it is no longer a DX project (R1.7, R6.5). */
+  | { ok: false; reason: 'project_unavailable'; cause: 'removed' | 'missing_root' | 'not_a_project'; message: string }
+  /** Selected Changes have no files left in the Local_Project; the deployment is not validated or started (R6.5). */
+  | { ok: false; reason: 'missing_changes'; ids: string[]; message: string }
+  /** A Deployment_Source kind the service cannot create. Every current kind is supported; kept for the API error map. */
+  | { ok: false; reason: 'source_not_supported'; message: string }
 
 export type FailureReason = ServiceFailure['reason']
 
@@ -113,9 +134,25 @@ export type ValidationCheck = {
   detail: string
 }
 
+/**
+ * Where a new deployment's files come from (R6.1). `promotion` is created by the
+ * Promotion_Runner; its files are read from the Promotion_Worktree, whose path
+ * the service derives from the Data_Directory (the `worktree` field is informational).
+ */
+export type DeploymentSourceInput =
+  | { kind: 'org'; sourceEnvId: string }
+  | { kind: 'project'; projectId: string }
+  /** Files come from a worktree at the promotion branch tip, not the live checkout. */
+  | { kind: 'promotion'; projectId: string; promotionId: string; worktree: string }
+
+/** `sourceEnvId` alone is the org-to-org shape existing callers use; `source` accepts every kind. */
+export type CreateDeploymentInput =
+  | { name: string; targetEnvId: string; sourceEnvId: string; source?: undefined }
+  | { name: string; targetEnvId: string; source: DeploymentSourceInput; sourceEnvId?: undefined }
+
 export type CreateResult =
   | { ok: true; deployment: Deployment }
-  | Fail<'invalid_name' | 'same_environment' | 'environment_not_saved'>
+  | Fail<'invalid_name' | 'same_environment' | 'environment_not_saved' | 'project_unavailable' | 'source_not_supported'>
 
 export type SaveSelectionResult =
   | { ok: true; deployment: Deployment }
@@ -126,11 +163,18 @@ export type SaveSelectionResult =
       | 'unknown_changes'
       | 'deleted_changes'
       | 'listing_failed'
+      | 'project_unavailable'
     >
+
+export type CompareSourceResult =
+  | { ok: true; deployment: Deployment; provider: CompareSourceProvider | null }
+  | Fail<'not_found' | 'project_unavailable'>
+
+export type CurrentHashResult = { ok: true; hash: string } | Fail<'not_found' | 'project_unavailable'>
 
 export type QueueResult =
   | { ok: true; deployment: Deployment }
-  | Fail<'not_found' | 'wrong_status' | 'environment_removed' | 'no_changes'>
+  | Fail<'not_found' | 'wrong_status' | 'environment_removed' | 'no_changes' | 'project_unavailable'>
 
 export type ValidateResult =
   | { ok: true; deployment: Deployment; checks: ValidationCheck[] }
@@ -142,6 +186,8 @@ export type ValidateResult =
       | 'checks_failed'
       | 'retrieve_failed'
       | 'job_start_failed'
+      | 'project_unavailable'
+      | 'missing_changes'
     >
 
 export type StartResult =
@@ -154,6 +200,8 @@ export type StartResult =
       | 'target_busy'
       | 'retrieve_failed'
       | 'job_start_failed'
+      | 'project_unavailable'
+      | 'missing_changes'
     >
 
 export type CancelResult =
@@ -178,9 +226,18 @@ export type DeploymentServiceDeps = {
   now?: () => Date
   /** Data_Directory holding the `staging` folder. Defaults to `config.dataDir`. */
   dataDir?: () => string
+  /** Looks up Local_Projects for a project source. Defaults to a Project_Registry on the same storage and mode. */
+  projects?: () => Pick<ProjectRegistry, 'get' | 'availability'>
 }
 
 export type DeploymentService = ReturnType<typeof createDeploymentService>
+
+/**
+ * An available Local_Project with its parsed Package_Directories. `root` is the
+ * folder the files are read from: the Project_Root for a project source, the
+ * Promotion_Worktree for a promotion source.
+ */
+type ProjectSource = { ok: true; project: LocalProject; packageDirs: PackageDirectory[]; root: string }
 
 // --- Helpers ---------------------------------------------------------------
 
@@ -295,8 +352,10 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
   async function availabilities(
     deployment: Deployment,
   ): Promise<{ ok: true; source: Availability; target: Availability; sourceEnv: Environment | null; targetEnv: Environment | null } | Fail<'cli_error'>> {
+    // A project source reads files from disk, so its display-only source Environment is not checked.
+    const fromProject = deployment.source.kind !== 'org'
     const [sourceEnv, targetEnv] = await Promise.all([
-      environmentOf(deployment.sourceEnvId),
+      fromProject ? Promise.resolve(null) : environmentOf(deployment.sourceEnvId),
       environmentOf(deployment.targetEnvId),
     ])
     const removed: Availability = { available: false, reason: 'removed', loginCommand: null }
@@ -312,7 +371,7 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
     }
     return {
       ok: true,
-      source: sourceEnv ? availability(sourceEnv, orgs) : removed,
+      source: fromProject ? { available: true } : sourceEnv ? availability(sourceEnv, orgs) : removed,
       target: targetEnv ? availability(targetEnv, orgs) : removed,
       sourceEnv,
       targetEnv,
@@ -376,22 +435,240 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
     }
   }
 
+  // --- Project source (R6) --------------------------------------------------
+
+  let projectRegistry: Pick<ProjectRegistry, 'get' | 'availability'> | null = null
+  const projects = deps.projects ?? (() => (projectRegistry ??= createProjectRegistry({ storage, mode, dataDir })))
+
+  /** Resolves an available Local_Project and its Package_Directories; anything else blocks the action (R1.7, R6.5). */
+  async function resolveProject(projectId: string, label: string): Promise<ProjectSource | Fail<'project_unavailable'>> {
+    const project = projectId === '' ? null : await projects().get(projectId)
+    if (!project) {
+      return { ok: false, reason: 'project_unavailable', cause: 'removed', message: `The project ${label} was removed.` }
+    }
+    const state = await projects().availability(project)
+    const parsed = state.available ? await readSfdxProject(project.root) : null
+    if (!state.available || !parsed?.ok) {
+      const cause = state.available ? 'not_a_project' : state.reason
+      return {
+        ok: false,
+        reason: 'project_unavailable',
+        cause,
+        message:
+          cause === 'missing_root'
+            ? `The folder of the project ${project.label} cannot be found: ${project.root}.`
+            : `The folder of the project ${project.label} is no longer a Salesforce DX project.`,
+      }
+    }
+    return { ok: true, project, packageDirs: parsed.project.packageDirectories, root: project.root }
+  }
+
+  /**
+   * The Promotion_Worktree path of a promotion source, derived from the
+   * Data_Directory (storage keeps only the promotion id), or null when the ids
+   * are not valid folder names.
+   */
+  function worktreeOf(projectId: string, promotionId: string): string | null {
+    try {
+      return promotionWorktreeDir(dataDir(), projectId, promotionId)
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * A promotion source: the project must be available and the promotion's
+   * worktree must hold a DX project. Files are read from the worktree at the
+   * Promotion_Branch tip, never from the live checkout (R14.4).
+   */
+  async function resolvePromotion(projectId: string, promotionId: string, label: string): Promise<ProjectSource | Fail<'project_unavailable'>> {
+    const resolved = await resolveProject(projectId, label)
+    if (!resolved.ok) return resolved
+    const worktree = worktreeOf(projectId, promotionId)
+    const parsed = worktree !== null && existsSync(worktree) ? await readSfdxProject(worktree) : null
+    if (worktree === null || !parsed?.ok) {
+      return {
+        ok: false,
+        reason: 'project_unavailable',
+        cause: 'missing_root',
+        message: `The worktree of promotion ${promotionId || '(unknown)'} cannot be found or is no longer a Salesforce DX project.`,
+      }
+    }
+    return { ok: true, project: resolved.project, packageDirs: parsed.project.packageDirectories, root: worktree }
+  }
+
+  /** The files behind a project or promotion deployment, or null for an org source. */
+  async function projectSourceOf(deployment: Deployment): Promise<ProjectSource | Fail<'project_unavailable'> | null> {
+    const { source } = deployment
+    if (source.kind === 'project') return resolveProject(source.projectId, source.projectLabel)
+    if (source.kind === 'promotion') return resolvePromotion(source.projectId, source.promotionId, source.projectLabel)
+    return null
+  }
+
+  function missingMessage(ids: string[], label: string): string {
+    return `${formatChangeCount(ids.length)} no longer exist in the files of ${label}: ${ids.join(', ')}.`
+  }
+
+  /** Selection hash over the selected files as they are on disk now (decision 7), plus the ids with no files. */
+  async function projectHash(source: ProjectSource, changeIds: string[]): Promise<{ hash: string; missing: string[] }> {
+    const { files, missing } = await hashSelectionFiles(source.root, source.packageDirs, changeIds)
+    return { hash: fileSelectionHash(files), missing }
+  }
+
+  /**
+   * The project-source counterpart of `retrieveInto`: copies the selected
+   * files into `staging/<id>/<folder>` so the live working tree is never
+   * deployed (decision 7, R6.2).
+   */
+  async function copyInto(
+    deployment: Deployment,
+    folder: string,
+    source: ProjectSource,
+  ): Promise<{ ok: true; dir: string } | { ok: false; message: string; problems: RetrieveResult['problems'] }> {
+    try {
+      const project = await createStagingProject(root(), deployment.id)
+      const dir = path.join(project, folder)
+      await rm(dir, { recursive: true, force: true })
+      const ids = deployment.changes.map((change) => change.id)
+      const { missing } = await copySelectionIntoStaging(source.root, source.packageDirs, ids, dir)
+      if (missing.length > 0) {
+        return {
+          ok: false,
+          message: missingMessage(missing, source.project.label),
+          problems: missing.map((changeId) => ({ changeId, problem: NOT_IN_PROJECT_MESSAGE })),
+        }
+      }
+      return { ok: true, dir }
+    } catch (error) {
+      return { ok: false, message: toCliError(error).message, problems: [] }
+    }
+  }
+
+  /** Builds the run's Staging_Project from the project files or the source org. */
+  function stageSelection(deployment: Deployment, folder: string, source: ProjectSource | null) {
+    return source ? copyInto(deployment, folder, source) : retrieveInto(deployment, folder)
+  }
+
+  /**
+   * The Environment stored as `sourceEnvId` of a project-source deployment, for
+   * display only (the row requires one): the project's last retrieve
+   * Environment when saved and not the target, else another Environment of the
+   * mode, preferring active ones. Null when the mode has no other Environment.
+   */
+  async function displayEnvironmentFor(project: LocalProject, targetEnvId: string): Promise<Environment | null> {
+    const [snapshot, all] = await Promise.all([storage().retrieveSnapshots.get(project.id), storage().environments.list()])
+    const candidates = all.filter((env) => env.mode === mode() && env.id !== targetEnvId)
+    const retrieved = candidates.find((env) => env.id === snapshot?.sourceEnvId)
+    return retrieved ?? candidates.find((env) => env.removedAt === null) ?? candidates[0] ?? null
+  }
+
+  /** Stores a resolved selection with its hash, which clears the stored validation (Req 9.8). */
+  async function saveResolved(
+    deployment: Deployment,
+    changes: SelectedChange[],
+    hash: string,
+  ): Promise<SaveSelectionResult> {
+    const saved = await storage().deployments.saveSelection(deployment.id, changes, hash)
+    if (saved.ok) return saved
+    if (saved.reason === 'not_found') return notFound()
+    const latest = await load(deployment.id)
+    return { ok: false, reason: 'wrong_status', status: latest?.status ?? deployment.status, message: 'Only draft deployments can change their selection.' }
+  }
+
+  async function createRecord(
+    record: Parameters<Storage['deployments']['create']>[0],
+  ): Promise<CreateResult> {
+    try {
+      return { ok: true, deployment: await storage().deployments.create(record) }
+    } catch (error) {
+      if (error instanceof StorageConstraintError) {
+        if (error.constraint === 'project_unknown') {
+          return { ok: false, reason: 'project_unavailable', cause: 'removed', message: 'The project was removed.' }
+        }
+        return { ok: false, reason: 'invalid_name', message: error.message }
+      }
+      throw error
+    }
+  }
+
   return {
     /**
      * Creates a draft between two saved, active Environments of the current
      * mode (Req 6.5), with the usernames and labels snapshotted (Req 14.1).
      */
-    async create(input: { name: string; sourceEnvId: string; targetEnvId: string }): Promise<CreateResult> {
+    async create(input: CreateDeploymentInput): Promise<CreateResult> {
       const name = typeof input.name === 'string' ? input.name.trim() : ''
       if (name.length === 0 || name.length > NAME_MAX_LENGTH) {
         return { ok: false, reason: 'invalid_name', message: `Name must be 1–${NAME_MAX_LENGTH} characters.` }
       }
-      if (input.sourceEnvId === input.targetEnvId) {
+      const sourceInput: DeploymentSourceInput = input.source ?? { kind: 'org', sourceEnvId: input.sourceEnvId }
+      const current = mode()
+
+      if (sourceInput.kind === 'project' || sourceInput.kind === 'promotion') {
+        // R6.1: the project label is snapshotted as the source username and label.
+        const target = await environmentOf(input.targetEnvId)
+        if (!target || target.mode !== current || target.removedAt !== null) {
+          return { ok: false, reason: 'environment_not_saved', side: 'target', message: 'Choose a saved target environment.' }
+        }
+        let promotionId: string | null = null
+        let resolved: ProjectSource | Fail<'project_unavailable'>
+        if (sourceInput.kind === 'promotion') {
+          // R14.4, R12.4: the files come from the promotion's worktree (its path is derived, `worktree` is not trusted).
+          const promotion = await storage().promotions.get(sourceInput.projectId, sourceInput.promotionId)
+          if (!promotion) {
+            return {
+              ok: false,
+              reason: 'project_unavailable',
+              cause: 'removed',
+              message: `Promotion ${sourceInput.promotionId} does not exist in this project.`,
+            }
+          }
+          promotionId = promotion.id
+          resolved = await resolvePromotion(promotion.projectId, promotion.id, 'you chose')
+        } else {
+          resolved = await resolveProject(sourceInput.projectId, 'you chose')
+        }
+        if (!resolved.ok) return resolved
+        const { project } = resolved
+        const label = promotionId === null ? project.label : `${project.label} (${promotionId})`
+        const display = await displayEnvironmentFor(project, target.id)
+        if (!display) {
+          return {
+            ok: false,
+            reason: 'environment_not_saved',
+            side: 'source',
+            message: 'Save at least one environment besides the target before deploying from a project.',
+          }
+        }
+        return createRecord({
+          mode: current,
+          name,
+          source:
+            promotionId === null
+              ? { kind: 'project', projectId: project.id, projectLabel: project.label }
+              : {
+                  kind: 'promotion',
+                  projectId: project.id,
+                  projectLabel: project.label,
+                  promotionId,
+                  worktree: resolved.root,
+                },
+          sourceEnvId: display.id,
+          targetEnvId: target.id,
+          sourceUsername: label,
+          targetUsername: target.username,
+          sourceLabel: label,
+          targetLabel: target.label,
+          targetOrgType: target.orgType,
+          selectionHash: fileSelectionHash([]),
+        })
+      }
+
+      if (sourceInput.sourceEnvId === input.targetEnvId) {
         return { ok: false, reason: 'same_environment', message: 'Source and target environments must be different.' }
       }
-      const current = mode()
       const [source, target] = await Promise.all([
-        environmentOf(input.sourceEnvId),
+        environmentOf(sourceInput.sourceEnvId),
         environmentOf(input.targetEnvId),
       ])
       for (const [side, env] of [['source', source], ['target', target]] as const) {
@@ -404,26 +681,18 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
           }
         }
       }
-      try {
-        const deployment = await storage().deployments.create({
-          mode: current,
-          name,
-          sourceEnvId: source!.id,
-          targetEnvId: target!.id,
-          sourceUsername: source!.username,
-          targetUsername: target!.username,
-          sourceLabel: source!.label,
-          targetLabel: target!.label,
-          targetOrgType: target!.orgType,
-          selectionHash: selectionHash([]),
-        })
-        return { ok: true, deployment }
-      } catch (error) {
-        if (error instanceof StorageConstraintError) {
-          return { ok: false, reason: 'invalid_name', message: error.message }
-        }
-        throw error
-      }
+      return createRecord({
+        mode: current,
+        name,
+        sourceEnvId: source!.id,
+        targetEnvId: target!.id,
+        sourceUsername: source!.username,
+        targetUsername: target!.username,
+        sourceLabel: source!.label,
+        targetLabel: target!.label,
+        targetOrgType: target!.orgType,
+        selectionHash: selectionHash([]),
+      })
     },
 
     /**
@@ -436,6 +705,29 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
       if (!deployment) return notFound()
       if (deployment.status !== 'draft') {
         return { ok: false, reason: 'wrong_status', status: deployment.status, message: 'Only draft deployments can change their selection.' }
+      }
+      const project = await projectSourceOf(deployment)
+      if (project && !project.ok) return project
+      if (project) {
+        // R6.5, R6.7: every selected Change must have files in some Package_Directory.
+        const ids = [...new Set(changeIds)]
+        const invalid = ids.filter((changeId) => parseChangeId(changeId) === null)
+        const { hash, missing } = await projectHash(project, ids.filter((changeId) => !invalid.includes(changeId)))
+        const unknown = [...invalid, ...missing]
+        if (unknown.length > 0) {
+          return {
+            ok: false,
+            reason: 'unknown_changes',
+            ids: unknown,
+            message: `${formatChangeCount(unknown.length)} not found in the files of ${project.project.label}: ${unknown.join(', ')}.`,
+          }
+        }
+        const selectedAt = now().toISOString()
+        const changes = ids.map((changeId) => {
+          const parsed = parseChangeId(changeId)!
+          return { id: changeId, type: parsed.type, name: parsed.fullName, modifiedBy: '', lastModified: selectedAt, kind: 'changed' as const }
+        })
+        return saveResolved(deployment, changes, hash)
       }
       const resolved = await finder.resolveSelection(deployment.sourceEnvId, changeIds, { now })
       if (!resolved.ok) {
@@ -462,11 +754,7 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
         }
       }
       const hash = selectionHash(resolved.changes.map((change) => change.id))
-      const saved = await storage().deployments.saveSelection(id, resolved.changes, hash)
-      if (saved.ok) return saved
-      if (saved.reason === 'not_found') return notFound()
-      const latest = await load(id)
-      return { ok: false, reason: 'wrong_status', status: latest?.status ?? deployment.status, message: 'Only draft deployments can change their selection.' }
+      return saveResolved(deployment, resolved.changes, hash)
     },
 
     /** Moves a draft with at least one change to queued, unless an Environment was removed (Req 6.11). */
@@ -476,10 +764,19 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
       if (deployment.status !== 'draft') {
         return { ok: false, reason: 'wrong_status', status: deployment.status, message: 'Only draft deployments can be queued.' }
       }
-      for (const [side, envId, label] of [
+      // A project source has no source Environment to check, but its project must still be registered.
+      const fromProject = deployment.source.kind !== 'org'
+      if (deployment.source.kind !== 'org') {
+        const { projectId, projectLabel } = deployment.source
+        if (projectId === '' || !(await projects().get(projectId))) {
+          return { ok: false, reason: 'project_unavailable', cause: 'removed', message: `The project ${projectLabel} was removed.` }
+        }
+      }
+      const sides = [
         ['source', deployment.sourceEnvId, deployment.sourceLabel],
         ['target', deployment.targetEnvId, deployment.targetLabel],
-      ] as const) {
+      ] as const
+      for (const [side, envId, label] of sides.filter(([side]) => !(fromProject && side === 'source'))) {
         const env = await environmentOf(envId)
         if (!env || env.removedAt !== null) {
           return { ok: false, reason: 'environment_removed', side, message: `The ${side} environment (${label}) was removed.` }
@@ -503,6 +800,9 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
     async validate(id: string, options: { testLevel?: TestLevel } = {}): Promise<ValidateResult> {
       const deployment = await load(id)
       if (!deployment) return notFound()
+      // R6.5: an unavailable project blocks the validation.
+      const project = await projectSourceOf(deployment)
+      if (project && !project.ok) return project
 
       const envs = await availabilities(deployment)
       if (!envs.ok) return envs
@@ -537,8 +837,22 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
             : 'Select at least one change.',
       })
 
+      /** For a project source: the hash of the files validated now (decision 7) and the ids with no files (R6.5). */
+      let projectFiles: { hash: string; missing: string[] } | null = null
       if (selected.length === 0) {
         checks.push({ id: 'source', label: `Changes exist in ${deployment.sourceLabel}`, passed: false, detail: 'Nothing to check yet.' })
+      } else if (project) {
+        projectFiles = await projectHash(project, selected.map((change) => change.id))
+        const { missing } = projectFiles
+        checks.push({
+          id: 'source',
+          label: `Changes exist in ${deployment.sourceLabel}`,
+          passed: missing.length === 0,
+          detail:
+            missing.length === 0
+              ? `All selected changes are in the files of ${deployment.sourceLabel}.`
+              : missingMessage(missing, deployment.sourceLabel),
+        })
       } else {
         try {
           const listing = await finder.listChanges(deployment.sourceEnvId, { refresh: true, now })
@@ -587,17 +901,23 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
 
       const failing = checks.filter((check) => !check.passed)
       if (failing.length > 0) {
-        return { ok: false, reason: 'checks_failed', checks, message: failing.map((check) => check.detail).join(' ') }
+        const message = failing.map((check) => check.detail).join(' ')
+        if (projectFiles && projectFiles.missing.length > 0) {
+          return { ok: false, reason: 'missing_changes', ids: projectFiles.missing, message }
+        }
+        return { ok: false, reason: 'checks_failed', checks, message }
       }
 
       const testLevel = selectTestLevel(deployment.targetOrgType, options.testLevel)
-      const started = await storage().deployments.startValidation(id, { testLevel, selectionHash: deployment.selectionHash })
+      // A project validation records the file-content hash, so a later edit makes it stale (R6.4).
+      const validatedHash = projectFiles?.hash ?? deployment.selectionHash
+      const started = await storage().deployments.startValidation(id, { testLevel, selectionHash: validatedHash })
       if (!started.ok) {
         if (started.reason === 'not_found') return notFound()
         return { ok: false, reason: 'wrong_status', status: deployment.status, message: statusMessage('validated', deployment.status) }
       }
 
-      const retrieved = await retrieveInto(deployment, VALIDATION_FOLDER)
+      const retrieved = await stageSelection(deployment, VALIDATION_FOLDER, project)
       if (!retrieved.ok) {
         const errors: ComponentError[] =
           retrieved.problems.length > 0
@@ -643,6 +963,19 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
       const deployment = await load(id)
       if (!deployment) return notFound()
 
+      // R6.4, R6.5: a project source must be available with every selected Change on disk,
+      // and the gate compares the validation against the files as they are now.
+      const project = await projectSourceOf(deployment)
+      if (project && !project.ok) return project
+      let currentHash = deployment.selectionHash
+      if (project) {
+        const files = await projectHash(project, deployment.changes.map((change) => change.id))
+        if (files.missing.length > 0) {
+          return { ok: false, reason: 'missing_changes', ids: files.missing, message: missingMessage(files.missing, project.project.label) }
+        }
+        currentHash = files.hash
+      }
+
       const envs = await availabilities(deployment)
       if (!envs.ok) return envs
       const busy = await runningOnTarget(deployment)
@@ -654,7 +987,7 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
         targetOrgType: deployment.targetOrgType,
         targetLabel: deployment.targetLabel,
         validation: deployment.validation,
-        currentSelectionHash: deployment.selectionHash,
+        currentSelectionHash: currentHash,
         typedLabel: options.typedLabel,
       })
       if (!gate.ok) {
@@ -700,7 +1033,7 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
           return { ok: false, reason: 'job_start_failed', error: cliError, deployment: await failRun(id, cliError.message), message: cliError.message }
         }
       } else {
-        const retrieved = await retrieveInto(deployment, SOURCE_FOLDER)
+        const retrieved = await stageSelection(deployment, SOURCE_FOLDER, project)
         if (!retrieved.ok) {
           return { ok: false, reason: 'retrieve_failed', deployment: await failRun(id, retrieved.message), message: retrieved.message }
         }
@@ -740,6 +1073,37 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
         return { ok: false, reason: 'cli_error', error: cliError, message: cliError.message }
       }
       return { ok: true, deployment: (await storage().deployments.get(id))! }
+    },
+
+    /**
+     * The source side of a comparison (R5.1): a provider reading the selected
+     * files off disk for a project or promotion source, or `null` for an org
+     * source, whose side the compare retrieves itself.
+     */
+    async compareSource(id: string): Promise<CompareSourceResult> {
+      const deployment = await load(id)
+      if (!deployment) return notFound()
+      const project = await projectSourceOf(deployment)
+      if (project === null) return { ok: true, deployment, provider: null }
+      if (!project.ok) return project
+      const provider: CompareSourceProvider = (changeIds) =>
+        readProjectChangeFiles(project.root, project.packageDirs, changeIds)
+      return { ok: true, deployment, provider }
+    },
+
+    /**
+     * The selection hash the run gate compares a validation against right now.
+     * Project and promotion sources hash the selected files as they are on
+     * disk (R6.4); an org source uses the hash stored at selection time.
+     */
+    async currentSelectionHash(id: string): Promise<CurrentHashResult> {
+      const deployment = await load(id)
+      if (!deployment) return notFound()
+      const project = await projectSourceOf(deployment)
+      if (project === null) return { ok: true, hash: deployment.selectionHash }
+      if (!project.ok) return project
+      const files = await projectHash(project, deployment.changes.map((change) => change.id))
+      return { ok: true, hash: files.hash }
     },
   }
 }

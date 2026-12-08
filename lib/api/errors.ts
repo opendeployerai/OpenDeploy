@@ -26,7 +26,9 @@ import { ChangeFinderError } from '../changes/finder'
 import type { RegistryError, RegistryErrorCode } from '../environments/registry'
 import { UnknownOrgError } from '../salesforce/args'
 import { OrgGatewayError, type CliError } from '../salesforce/gateway'
+import { ProjectPathError } from '../projects/path'
 import { redactText } from '../salesforce/redact'
+import { StorageConstraintError, StorageNotFoundError } from '../storage'
 
 /** Where the dashboard sends the Local_User when the CLI is missing (Req 4.8). */
 export const SF_CLI_INSTALL_URL = 'https://developer.salesforce.com/tools/salesforcecli'
@@ -110,6 +112,9 @@ export function errorToResponse(error: unknown): NextResponse<ApiErrorBody> | nu
       'The org is not authorized in the Salesforce CLI. Authorize it again with `sf org login web`.',
     )
   }
+  if (error instanceof ProjectPathError) return jsonError(400, 'invalid_path', error.message)
+  if (error instanceof StorageNotFoundError) return jsonError(404, 'not_found', error.message)
+  if (error instanceof StorageConstraintError) return jsonError(409, error.constraint, error.message)
   if (error instanceof ChangeFinderError) {
     return error.reason === 'environment_not_found'
       ? jsonError(404, error.reason, error.message)

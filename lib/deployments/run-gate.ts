@@ -70,6 +70,20 @@ export function selectionHash(changeIds: string[]): string {
   return createHash('sha256').update(sorted.join('\n')).digest('hex')
 }
 
+/** One selected file of a project-source deployment: its Change, root-relative path, and sha256 of its content. */
+export type SelectionFile = { changeId: string; path: string; sha256: string }
+
+/**
+ * Selection hash for a Local_Project source (design decision 7): sha256 (hex)
+ * over every selected file's Change id, path, and content hash, sorted so the
+ * order does not matter. Editing a selected file after a validation changes the
+ * hash, so the run gate reports `validation_stale` (R6.4).
+ */
+export function fileSelectionHash(files: readonly SelectionFile[]): string {
+  const lines = files.map((file) => `${file.changeId}\t${file.path}\t${file.sha256}`).sort()
+  return createHash('sha256').update(`files\n${lines.join('\n')}`).digest('hex')
+}
+
 function availabilityReasons(
   side: 'source' | 'target',
   availability: GateAvailability,

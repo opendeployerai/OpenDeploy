@@ -8,6 +8,12 @@ import { DEPLOY_STEPS, type StepState, type StepView } from '../deployment-types
 import type { Deployment } from '../storage/types'
 
 export type DeploymentResource = Deployment & {
+  /**
+   * The hash the run gate compares a validation against right now. Set by the
+   * single-deployment route for project and promotion sources, whose hash covers
+   * file content on disk; absent means `selectionHash` is current.
+   */
+  currentSelectionHash?: string
   /** Stored progress when the Job_Monitor has written some, otherwise derived from the status. */
   steps: StepView[]
 }

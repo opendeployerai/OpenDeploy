@@ -12,6 +12,7 @@ import type {
   TestLevel,
 } from '../storage/types'
 import type { DeploymentStatus } from '../deployment-types'
+import type { DeploymentSource } from '../projects/types'
 
 /** How often the review screen reloads a deployment while a job runs. */
 export const POLL_INTERVAL_MS = 3000
@@ -62,6 +63,8 @@ type ProductionInput = {
   targetOrgType: OrgType
   targetLabel: string
   selectionHash: string
+  /** The hash the run gate uses now; set for project and promotion sources (R6.4). Defaults to `selectionHash`. */
+  currentSelectionHash?: string
   validation: Pick<DeploymentValidation, 'status' | 'selectionHash'>
 }
 
@@ -78,13 +81,27 @@ export function productionBlocker(deployment: ProductionInput): { code: RunGateR
       message: `Deployments to ${deployment.targetLabel} need a successful validation first.`,
     }
   }
-  if (deployment.validation.selectionHash !== deployment.selectionHash) {
+  if (deployment.validation.selectionHash !== (deployment.currentSelectionHash ?? deployment.selectionHash)) {
     return {
       code: 'validation_stale',
       message: 'The selected changes changed after the last validation. Validate again.',
     }
   }
   return null
+}
+
+/**
+ * How a deployment's Deployment_Source reads in the list and on the review
+ * screen (R12.5). Org-to-org deployments return null so those screens stay
+ * unchanged (R12.1). A removed project has an empty `projectId` and keeps its
+ * stored label (R12.5).
+ */
+export function describeDeploymentSource(source: DeploymentSource | undefined): string | null {
+  if (!source || source.kind === 'org') return null
+  const removed = source.projectId === '' ? ' (removed)' : ''
+  return source.kind === 'project'
+    ? `Project ${source.projectLabel}${removed}`
+    : `Promotion in ${source.projectLabel}${removed}`
 }
 
 export const VALIDATION_STATUS_LABEL: Record<DeploymentValidation['status'], string> = {

@@ -4,6 +4,7 @@ import fc from 'fast-check'
 import {
   canConfirm,
   describeActionFailure,
+  describeDeploymentSource,
   describeOutcome,
   formatErrorLocation,
   productionBlocker,
@@ -136,5 +137,36 @@ describe('describeOutcome', () => {
     expect(describeOutcome('failed')).toBe('Deployment failed')
     expect(describeOutcome('canceled')).toBe('Deployment canceled')
     expect(describeOutcome('succeeded')).toBeNull()
+  })
+})
+
+describe('productionBlocker with a project source', () => {
+  it('blocks a validation made before the files on disk changed', () => {
+    const input = {
+      targetOrgType: 'production' as const,
+      targetLabel: 'Prod',
+      selectionHash: 'h1',
+      currentSelectionHash: 'h2',
+      validation: { status: 'succeeded' as const, selectionHash: 'h1' },
+    }
+    expect(productionBlocker(input)?.code).toBe('validation_stale')
+    expect(productionBlocker({ ...input, currentSelectionHash: 'h1' })).toBeNull()
+  })
+})
+
+describe('describeDeploymentSource', () => {
+  it('returns null for org sources so org screens stay unchanged', () => {
+    expect(describeDeploymentSource({ kind: 'org' })).toBeNull()
+    expect(describeDeploymentSource(undefined)).toBeNull()
+  })
+
+  it('labels project and promotion sources and marks a removed project', () => {
+    expect(describeDeploymentSource({ kind: 'project', projectId: 'p1', projectLabel: 'Core' })).toBe('Project Core')
+    expect(describeDeploymentSource({ kind: 'project', projectId: '', projectLabel: 'Core' })).toBe(
+      'Project Core (removed)',
+    )
+    expect(
+      describeDeploymentSource({ kind: 'promotion', projectId: 'p1', projectLabel: 'Core', promotionId: 'x', worktree: 'w' }),
+    ).toBe('Promotion in Core')
   })
 })
