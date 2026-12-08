@@ -7,6 +7,7 @@ OpenDeploy is a local web app for moving Salesforce metadata between orgs. It ru
 - **Node.js 24.15 or later.** OpenDeploy uses the built-in `node:sqlite` module, so no native build step is needed.
 - **pnpm.** The version is pinned in `package.json` (`packageManager`). Running `corepack enable` installs it.
 - **The Salesforce CLI** (`sf`), installed from <https://developer.salesforce.com/tools/salesforcecli>.
+- **Git** (optional). Needed only for version control, user stories, and pipelines. Org-to-org deployments and local projects without version control work without it. See [Version control](#version-control).
 - **At least one authorized org.** OpenDeploy does not sign in to orgs. Authorize them in a terminal:
 
   ```sh
@@ -48,6 +49,8 @@ All local data lives in one folder, `~/.opendeploy` by default (for example `C:\
 | `opendeploy.db` | The SQLite database: environments, deployments, assistant conversations, and settings |
 | `opendeploy.db-wal`, `opendeploy.db-shm` | Write-ahead-log files. The database runs in WAL mode, so these exist while the server is running |
 | `staging/` | Temporary Salesforce DX projects used to compare and deploy components. Each is deleted when its comparison or deployment finishes; folders older than 24 hours that belong to no running deployment are deleted at startup |
+| `worktrees/<projectId>/<promotionId>/` | Internal Git worktrees where promotions are merged and validated. See [Pipelines and promotions](#pipelines-and-promotions). Removed when the promotion finishes; leftovers with no live promotion are pruned |
+| `sample-git/` | The sample-mode Git repository and its bare remote. See [Sample mode and Git](#sample-mode-and-git) |
 
 **Backups.** Stop the server, then copy `opendeploy.db` together with any `-wal` and `-shm` files next to it. Copying only `opendeploy.db` while the server runs can miss recent writes. The `staging/` folder does not need a backup.
 
@@ -63,6 +66,7 @@ OpenDeploy reads these variables from the environment. Next.js also loads them f
 | `OPENDEPLOY_DATABASE` | `sqlite` | `sqlite` | Storage implementation. Only `sqlite` is supported in this version |
 | `OPENDEPLOY_ORG_SOURCE` | `cli` | `cli`, `sample` | Use the Salesforce CLI, or the built-in sample data |
 | `OPENDEPLOY_SF_PATH` | unset (search `PATH`) | Path to an `sf` executable, an `sf.cmd`/`sf.ps1` shim, or the CLI's `run.js` | Use a specific Salesforce CLI instead of the one found on `PATH` |
+| `OPENDEPLOY_GIT_PATH` | unset (search `PATH`) | Path to a `git` executable | Use a specific Git instead of the one found on `PATH` |
 | `OPENDEPLOY_AI_PROVIDER` | unset (assistant off) | `openai`, `anthropic`, `openai-compatible` | Model provider for the assistant |
 | `OPENDEPLOY_AI_MODEL` | none | Any model id the provider accepts | Model to use. Required when `OPENDEPLOY_AI_PROVIDER` is set |
 | `OPENDEPLOY_AI_API_KEY` | unset | Any string | Provider API key. Optional for local servers such as Ollama |
@@ -79,6 +83,51 @@ Other settings, such as the number of days to look back for changes in orgs with
 Set `OPENDEPLOY_ORG_SOURCE=sample` to try OpenDeploy without the Salesforce CLI or an org. The app then uses four built-in orgs (`sample-dev`, `sample-qa`, `sample-uat`, `sample-prod`) and simulated validation and deployment jobs, and never starts an `sf` process. The dashboard shows the banner "Sample data is in use".
 
 Deployments are tied to the mode they were created in: `cli` mode lists only `cli` deployments, and `sample` mode lists only `sample` deployments. Both share the same database file.
+
+## Local projects
+
+A local project is a Salesforce DX project folder on your disk. Use it as a deployment source instead of an org. Open **Projects** in the header (`/projects`).
+
+- **Create or register.** Create runs `sf project generate` in a parent folder you choose. Register points at an existing folder and reads its `sfdx-project.json` (which needs valid JSON and at least one package directory). A leading `~` in a path means your home directory. OpenDeploy stores the real path (symlinks and junctions resolved) and refuses to read or write anything outside it. It rejects roots inside the `staging/` folder, and roots equal to or inside another registered project. Removing a project only deletes the registration, never your files.
+- **Retrieve.** Pick changes from an org and retrieve them into the project. OpenDeploy runs `sf project retrieve start` inside the project, so the CLI writes new components into the default package directory and leaves other files alone. After a successful retrieve, OpenDeploy saves a snapshot of file hashes for every package directory.
+- **Local changes.** The project page lists components added, modified, or deleted since the last retrieve, by comparing current file hashes to the snapshot. This needs no org and no CLI. Files that do not belong to a supported component appear as one "unknown component" entry.
+- **Deploy from a project.** Create a deployment with the project as the source, pick a target org, and select components. The review screen compares the project's files with the target. Starting a run copies the selected files into a staging project and deploys that copy, so edits made during the run are not deployed. Every existing gate applies, including the production safeguards. Editing a selected file after a validation makes the validation stale, and you validate again. Project and org deployments share one list.
+
+## Version control
+
+Version control is a per-project switch, off by default. It requires Git. OpenDeploy looks for `git` on `PATH`; set `OPENDEPLOY_GIT_PATH` to use a specific executable. If Git is missing, the switch and every Git feature report that Git is not installed, and nothing else is affected.
+
+- **Turn it on.** On the project page, enable version control. If the folder is not a Git repository, OpenDeploy runs `git init`. If it is one already, OpenDeploy adopts it. To start from a remote, clone into a new folder and register the result.
+- **Identity.** A commit needs a name and email. OpenDeploy reads the effective Git identity, including your global one. If either is missing, it asks for them before the first commit or merge and saves them to the repository's local config only.
+- **Git panel.** With version control on, the project page shows the current branch and its upstream, the branch list, and working-tree status. You can switch or create branches, view diffs, stage and unstage files, commit, and fetch, pull, and push. Fetch, pull, and push are disabled when the repository has no remote. Pull is fast-forward only. Push uses the configured upstream, and sets one only when you confirm.
+- **Credentials.** OpenDeploy never stores, sets, or prompts for Git credentials. Remotes authenticate through your own Git configuration (credential helper, SSH keys). If authentication fails, the error says so, and OpenDeploy does not retry. Credentials embedded in remote URLs are removed from all output.
+- **Safety rules.** Every Git command passes an allow-list before it runs. These never run: `reset`, `rebase`, `stash`, `clean`, `gc`, `reflog`, `filter-branch`, force or force-with-lease push, `--hard`, `--squash`, and branch deletion. Switching branches never discards uncommitted changes. If Git would overwrite them, the switch fails and nothing is lost. Git runs without a shell and with a timeout.
+
+## User stories
+
+With version control on, a project can hold user stories. Each story gets a sequential id (`US-0001`, `US-0002`, and so on) and a feature branch (`feature/US-0001`) created from the main branch. Open **Stories** on the project page to create a story and commit selected components, such as changes you retrieved, to its branch.
+
+## Pipelines and promotions
+
+A pipeline is an ordered list of stages. Each stage pairs an environment with an environment branch. Set it up at `/projects/<id>/pipeline/setup` and use the board at `/projects/<id>/pipeline`, which shows each story's status per stage.
+
+- **Promotion.** Choose stories to move to the next stage. OpenDeploy creates a promotion branch (`promotion/P0001-<env>`) in an internal worktree under `<Data_Directory>/worktrees/` and merges each story's feature branch with `git merge --no-ff`, in story id order. Your own working folder is not touched. It then validates and deploys with the same gates as any deployment, and merges the promotion into the stage's environment branch when the deployment succeeds. When a remote is set, the promotion branch is pushed.
+- **Merge conflicts.** On a conflict OpenDeploy aborts that merge, keeps the merges that succeeded, marks the run blocked, and lists the conflicting files and stories. Retry merges only the feature branches not yet contained in the promotion branch.
+- **Back-promotion.** Move stories to an earlier stage with the same mechanism. OpenDeploy flags stories missing from a stage, using Git ancestry checks.
+- **Run records.** Each run keeps a state and a log, which persist across restarts.
+- **Auto-validate.** An opt-in setting per pipeline, off by default. OpenDeploy watches the environment branch of each enabled stage. When it finds a commit that has not been validated and you refresh the pipeline view, it offers a check-only validation for that stage. It never deploys. A deployment always needs a separate action from you.
+
+The assistant can read projects, stories, and pipelines, and can create a story. It cannot run any other Git or pipeline action.
+
+## Sample mode and Git
+
+With `OPENDEPLOY_ORG_SOURCE=sample`, OpenDeploy creates a real sample project and a local bare repository as its remote, both in `<Data_Directory>/sample-git/`. They are seeded with the branches `dev1`, `int`, `uat`, and `main`, sample stories, and a pipeline mapped to the four sample orgs. You can run the full flow with real Git: create a story, commit, promote, and back-promote. Retrieve, validation, and deployment steps are simulated and never start `sf`. Only sample-mode projects, stories, promotions, and runs are listed in sample mode. Without Git, the sample says Git is required for the version control sample, and the other sample flows keep working.
+
+## Known limitations
+
+- **Auto-validate needs the stage branch checked out.** The check-only validation reads the project's working folder, so it works only while that stage's environment branch is the branch checked out in the project.
+- **Retrieve isolation with the real CLI.** Because the CLI writes into the default package directory, OpenDeploy guarantees that a retrieve leaves other files untouched only for new components in non-default package directories. Components that already exist are updated where they are, and the CLI decides the placement of the others.
+- **Windows file symlink test skipped.** The test for file symlinks escaping a project root is skipped on Windows, where creating file symlinks needs elevated rights. Junction and directory handling are still tested.
 
 ## AI assistant (optional)
 
