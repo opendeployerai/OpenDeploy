@@ -10,6 +10,7 @@ describe('parseConfig', () => {
       database: 'sqlite',
       orgSource: 'cli',
       sfPath: null,
+      gitPath: null,
       ai: null,
     })
   })
@@ -19,10 +20,16 @@ describe('parseConfig', () => {
       OPENDEPLOY_DATA_DIR: '~/od-data',
       OPENDEPLOY_ORG_SOURCE: 'sample',
       OPENDEPLOY_SF_PATH: '/usr/local/bin/sf',
+      OPENDEPLOY_GIT_PATH: ' /usr/bin/git ',
     })
     expect(config.dataDir).toBe(path.join(homedir(), 'od-data'))
     expect(config.orgSource).toBe('sample')
     expect(config.sfPath).toBe('/usr/local/bin/sf')
+    expect(config.gitPath).toBe('/usr/bin/git')
+  })
+
+  it('treats a blank Git path as unset', () => {
+    expect(parseConfig({ OPENDEPLOY_GIT_PATH: '   ' }).gitPath).toBeNull()
   })
 
   it('rejects an unsupported database and names the variable', () => {

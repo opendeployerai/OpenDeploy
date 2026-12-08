@@ -18,6 +18,8 @@ export type AppConfig = {
   database: 'sqlite'
   orgSource: OrgSource
   sfPath: string | null
+  /** OPENDEPLOY_GIT_PATH override; null to search PATH. */
+  gitPath: string | null
   /** null when OPENDEPLOY_AI_PROVIDER is unset. */
   ai: AiSettings | null
 }
@@ -111,6 +113,7 @@ export function parseConfig(env: Env): AppConfig {
     database,
     orgSource: orgSource as OrgSource,
     sfPath: read(env, 'OPENDEPLOY_SF_PATH'),
+    gitPath: read(env, 'OPENDEPLOY_GIT_PATH'),
     ai: parseAi(env),
   }
 }
