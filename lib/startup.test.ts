@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { ConfigError, parseConfig, resetConfigForTests } from './config'
 import { stopJobMonitor } from './deployments/job-monitor'
+import { stopAutoValidateLoop } from './pipeline/auto-validate'
 import { STALE_AFTER_MS, stagingRoot } from './salesforce/staging'
 import { startServer, formatStartupError, registerNodeServer } from './startup'
 import { DATABASE_FILE_NAME, resetStorageForTests } from './storage'
@@ -32,6 +33,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   stopJobMonitor()
+  stopAutoValidateLoop()
   resetStorageForTests()
   resetConfigForTests()
   for (const key of ENV_KEYS) {
@@ -41,7 +43,8 @@ afterEach(async () => {
   await rm(tmp, { recursive: true, force: true })
 })
 
-const quiet = { warn: () => undefined }
+// Sample seeding is covered by lib/pipeline/sample.test.ts; these tests skip it.
+const quiet = { warn: () => undefined, seedSample: async () => null }
 
 describe('startServer', () => {
   it('creates the Data_Directory and the database, and starts the Job_Monitor (Req 1.7, 2.2, 10.10)', async () => {
@@ -104,6 +107,48 @@ describe('startServer', () => {
     expect(existsSync(path.join(root, running.id))).toBe(true)
     expect(existsSync(path.join(root, notStaging))).toBe(true)
     expect(monitorStarted).toBe(1)
+  })
+
+  it('starts the auto-validate loop, and a failure to start it only warns', async () => {
+    const result = await startServer(quiet)
+    expect(result.autoValidate?.running).toBe(true)
+
+    const warnings: string[] = []
+    const failed = await startServer({
+      warn: (message) => void warnings.push(message),
+      startAutoValidate: () => {
+        throw new Error('no timer')
+      },
+    })
+    expect(failed.autoValidate).toBeNull()
+    expect(warnings).toEqual(['Could not start auto-validate.'])
+  })
+
+  it('prunes worktrees, then resumes promotions, before the Job_Monitor starts; a failure in either only warns', async () => {
+    const order: string[] = []
+    const warnings: string[] = []
+    await startServer({
+      warn: (message) => void warnings.push(message),
+      pruneWorktrees: async () => void order.push('prune'),
+      resumePromotions: async () => void order.push('resume'),
+      startMonitor: () => {
+        order.push('monitor')
+        return { start() {}, stop() {}, tick: async () => {}, running: true }
+      },
+    })
+    expect(order).toEqual(['prune', 'resume', 'monitor'])
+
+    const result = await startServer({
+      warn: (message) => void warnings.push(message),
+      pruneWorktrees: async () => {
+        throw new Error('prune broke')
+      },
+      resumePromotions: async () => {
+        throw new Error('resume broke')
+      },
+    })
+    expect(result.monitor.running).toBe(true)
+    expect(warnings).toEqual(['Could not prune promotion worktrees.', 'Could not resume promotions.'])
   })
 
   it('throws a ConfigError naming the variable and does not create anything (Req 3.5)', async () => {

@@ -8,9 +8,19 @@
  *    migrations (Req 2.2–2.5).
  * 4. Remove staging folders older than 24 hours that belong to no running
  *    deployment (Req 15.5).
- * 5. Start the Job_Monitor, which resumes tracking stored job ids (Req 10.10).
+ * 5. Prune stale promotion worktrees, then resume every promotion left in the
+ *    middle of a step (`pruneAtStartup` and `resumeAll`, R14, R15). A failure
+ *    here is logged and does not stop the server.
+ * 6. Start the Job_Monitor, which resumes tracking stored job ids (Req 10.10).
  *
- * Any failure in steps 1–3 or 5 stops the server. `registerNodeServer` logs a
+ * 7. Start the auto-validate loop (R18). It fetches and records offers only for
+ *    stages that have auto-validate on, never validates or deploys by itself,
+ *    and a failure to start it is logged and does not stop the server.
+ *
+ * In `sample` mode, seed the sample Git repository (R16); it never runs in `cli`
+ * mode, and a failure is logged and does not stop the server.
+ *
+ * Any failure in steps 1–3 or 6 stops the server. `registerNodeServer` logs a
  * message naming the cause (the invalid variable, the failed migration, or the
  * too-new database) and exits the process with code 1. Exiting is used rather
  * than rethrowing because a rejected `register()` is not guaranteed to stop
@@ -25,6 +35,10 @@ import path from 'node:path'
 
 import { ConfigError, getConfig, type AppConfig } from './config'
 import { startJobMonitor, type JobMonitor } from './deployments/job-monitor'
+import { createAutoValidatePoller, startAutoValidateLoop, type AutoValidateLoop, type AutoValidatePoller } from './pipeline/auto-validate'
+import { createPromotionRunner } from './pipeline/promotion-runner'
+import { seedSampleGit, type SampleSeedResult } from './pipeline/sample'
+import { createWorktreeManager } from './pipeline/worktree'
 import { isStagingName, removeStagingProject, selectStaleFolders, stagingRoot } from './salesforce/staging'
 import { DatabaseTooNewError, getStorage, MigrationFailedError, type Storage } from './storage'
 
@@ -32,6 +46,17 @@ export type StartupDeps = {
   loadConfig?: () => AppConfig
   openStorage?: () => Storage
   startMonitor?: () => JobMonitor
+  /**
+   * Starts the auto-validate loop (R18). It only fetches and records offers, and
+   * does nothing unless a stage has auto-validate on. Defaults to the shared loop.
+   */
+  startAutoValidate?: (storage: Storage) => AutoValidateLoop
+  /** Prunes stale promotion worktrees. Defaults to the worktree manager's `pruneAtStartup`. */
+  pruneWorktrees?: (storage: Storage, config: AppConfig) => Promise<void>
+  /** Resumes interrupted promotions. Defaults to the Promotion_Runner's `resumeAll`. */
+  resumePromotions?: (storage: Storage, config: AppConfig) => Promise<void>
+  /** Seeds the sample-mode Git repository (R16). Defaults to `seedSampleGit`, which only acts in `sample` mode. */
+  seedSample?: (storage: Storage, config: AppConfig) => Promise<SampleSeedResult | null>
   /** Milliseconds since the epoch. Defaults to `Date.now`. */
   now?: () => number
   /** Warnings that do not stop the server. */
@@ -42,6 +67,10 @@ export type StartupResult = {
   config: AppConfig
   storage: Storage
   monitor: JobMonitor
+  /** The auto-validate loop, or null when it could not start. */
+  autoValidate: AutoValidateLoop | null
+  /** The sample-mode Git seeding outcome, or null when it was not attempted or threw. */
+  sampleGit: SampleSeedResult | null
   /** Names of the staging folders deleted at startup. */
   removedStagingFolders: string[]
 }
@@ -103,6 +132,18 @@ export async function startServer(deps: StartupDeps = {}): Promise<StartupResult
   const now = deps.now ?? Date.now
   const warn = deps.warn ?? ((message, error) => console.warn(`[opendeploy] ${message}`, error ?? ''))
 
+  const prune =
+    deps.pruneWorktrees ??
+    ((s: Storage, c: AppConfig) => createWorktreeManager({ storage: () => s, dataDir: () => c.dataDir, warn }).pruneAtStartup())
+  const resume =
+    deps.resumePromotions ??
+    ((s: Storage, c: AppConfig) =>
+      createPromotionRunner({
+        storage: () => s,
+        worktrees: () => createWorktreeManager({ storage: () => s, dataDir: () => c.dataDir, warn }),
+        warn,
+      }).resumeAll())
+
   const config = loadConfig()
   await mkdir(config.dataDir, { recursive: true })
   const storage = openStorage()
@@ -110,8 +151,30 @@ export async function startServer(deps: StartupDeps = {}): Promise<StartupResult
     warn('Could not clean the staging folder.', error)
     return [] as string[]
   })
+  // Prune first so only worktrees of live promotions remain, then resume those promotions.
+  await prune(storage, config).catch((error) => warn('Could not prune promotion worktrees.', error))
+  await resume(storage, config).catch((error) => warn('Could not resume promotions.', error))
+  // Sample mode only: seed the sample repository, its Remote, Pipeline, and stories (R16.1-R16.3).
+  const seed =
+    deps.seedSample ??
+    ((s: Storage, c: AppConfig) =>
+      seedSampleGit({ storage: () => s, mode: () => c.orgSource, dataDir: () => c.dataDir }))
+  const sampleGit = await seed(storage, config).catch((error) => {
+    warn('Could not seed the sample version control repository.', error)
+    return null
+  })
+  if (sampleGit?.status === 'failed') warn(`Could not seed the sample version control repository. ${sampleGit.message}`)
   const monitor = startMonitor()
-  return { config, storage, monitor, removedStagingFolders }
+  let autoValidate: AutoValidateLoop | null = null
+  let shared: AutoValidatePoller | undefined
+  try {
+    autoValidate = deps.startAutoValidate
+      ? deps.startAutoValidate(storage)
+      : startAutoValidateLoop({ poller: () => (shared ??= createAutoValidatePoller({ storage: () => storage, warn })) })
+  } catch (error) {
+    warn('Could not start auto-validate.', error)
+  }
+  return { config, storage, monitor, autoValidate, sampleGit, removedStagingFolders }
 }
 
 /** A one-line message naming why the server could not start. */
