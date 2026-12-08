@@ -6,6 +6,7 @@ import {
   type DeploymentStatus,
   type StepState,
 } from '@/lib/deployment-types'
+import { describeDeploymentSource } from '@/lib/deployments/review-view'
 import type { DeploymentResource } from '@/lib/deployments/view'
 import { environmentLabel, type EnvironmentLabel } from '@/lib/environments/pipeline'
 import type { EnvironmentWithStatus } from '@/lib/environments/registry'
@@ -77,6 +78,7 @@ export function DeploymentList({
       {deployments.map((deployment) => {
         const isDraft = deployment.status === 'draft'
         const hasSelection = deployment.changes.length > 0
+        const sourceDescription = describeDeploymentSource(deployment.source)
         const nameHref =
           isDraft && !hasSelection ? selectionPath(deployment.id) : reviewPath(deployment.id)
 
@@ -93,9 +95,13 @@ export function DeploymentList({
                   </Link>
                 </p>
                 <p className="truncate font-mono text-xs text-muted-foreground">
-                  <EnvironmentName
-                    {...environmentLabel(deployment.sourceEnvId, deployment.sourceLabel, environments)}
-                  />{' '}
+                  {sourceDescription ? (
+                    <span data-testid="deployment-source">{sourceDescription}</span>
+                  ) : (
+                    <EnvironmentName
+                      {...environmentLabel(deployment.sourceEnvId, deployment.sourceLabel, environments)}
+                    />
+                  )}{' '}
                   →{' '}
                   <EnvironmentName
                     {...environmentLabel(deployment.targetEnvId, deployment.targetLabel, environments)}

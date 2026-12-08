@@ -19,6 +19,18 @@ describe('selectDashboardBanners', () => {
     ])
   })
 
+  it('adds the Git-required banner only in sample mode when Git is missing (R16.5)', () => {
+    expect(
+      selectDashboardBanners({ orgSource: 'sample', cliInstalled: true, environmentCount: 1, gitInstalled: false }),
+    ).toEqual(['sample_data', 'sample_git_required'])
+    expect(
+      selectDashboardBanners({ orgSource: 'sample', cliInstalled: true, environmentCount: 1, gitInstalled: true }),
+    ).toEqual(['sample_data'])
+    expect(
+      selectDashboardBanners({ orgSource: 'cli', cliInstalled: true, environmentCount: 1, gitInstalled: false }),
+    ).toEqual([])
+  })
+
   it('links to environment settings when no Environments are saved', () => {
     expect(selectDashboardBanners({ orgSource: 'cli', cliInstalled: false, environmentCount: 0 })).toEqual([
       'cli_not_installed',

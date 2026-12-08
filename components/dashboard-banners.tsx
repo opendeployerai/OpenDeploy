@@ -43,8 +43,20 @@ export function DashboardBanners({ banners, installUrl }: Props) {
               >
                 <FlaskConical className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <p>
-                  Sample data is in use. Environments and changes are built-in examples, and no org is contacted.
+                  Sample data is in use. Environments and changes are built-in examples, and no org is contacted. Git operations
+                  run against a local sample repository and a <code>file://</code> remote.
                 </p>
+              </div>
+            )
+          case 'sample_git_required':
+            return (
+              <div
+                key={banner}
+                role="alert"
+                className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+              >
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <p>Git is required for the version control sample. Install Git and restart OpenDeploy to use it.</p>
               </div>
             )
           case 'no_environments':

@@ -18,6 +18,7 @@ import { formatChangeCount, formatTimestamp } from '@/lib/deployment-types'
 import {
   canConfirm,
   describeActionFailure,
+  describeDeploymentSource,
   describeOutcome,
   formatErrorLocation,
   POLL_INTERVAL_MS,
@@ -196,6 +197,7 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
   const isRunnable = isDraft || status === 'queued'
   const isRunning = status === 'running'
   const sourceLabel = deployment?.sourceLabel ?? ''
+  const sourceDescription = describeDeploymentSource(deployment?.source)
   const targetLabel = deployment?.targetLabel ?? ''
   const isProduction = deployment?.targetOrgType === 'production'
   const levelChoice = testLevelChoice(deployment?.targetOrgType ?? 'sandbox')
@@ -357,7 +359,7 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
               </h1>
               {deployment ? (
                 <p className="font-mono text-xs text-muted-foreground">
-                  {sourceLabel} → {targetLabel}
+                  {sourceDescription ?? sourceLabel} → {targetLabel}
                 </p>
               ) : null}
             </div>
@@ -392,7 +394,7 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
                 Metadata
               </h2>
               <dl className="grid grid-cols-1 gap-x-8 gap-y-4 rounded-lg border p-4 sm:grid-cols-2 lg:grid-cols-3">
-                <MetadataItem label="Source">{sourceLabel}</MetadataItem>
+                <MetadataItem label="Source">{sourceDescription ?? sourceLabel}</MetadataItem>
                 <MetadataItem label="Target">
                   {targetLabel}
                   {isProduction ? <span className="text-muted-foreground"> (production)</span> : null}
@@ -410,7 +412,11 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
               <h2 id="changes-heading" className="text-sm font-medium text-muted-foreground">
                 {formatChangeCount(deployment.changes.length)} selected
               </h2>
-              {orgSource === 'cli' ? (
+              {sourceDescription ? (
+                <p className="text-xs text-muted-foreground">
+                  Comparing the files of {sourceDescription} on disk with the current versions in {targetLabel}.
+                </p>
+              ) : orgSource === 'cli' ? (
                 <p className="text-xs text-muted-foreground">
                   Comparing the current versions in {sourceLabel} and {targetLabel}.{' '}
                   {NO_VERSION_HISTORY_NOTICE}
