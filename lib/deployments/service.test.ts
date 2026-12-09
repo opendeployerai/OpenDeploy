@@ -5,6 +5,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { clearChangeCacheForTests, listChanges } from '../changes/finder'
+import { VALIDATION_CANCELED_MESSAGE } from '../deployment-types'
 import { createOrgRegistry } from '../environments/registry'
 import { OrgGatewayError, setOrgGatewayForTests, type ChangeListing, type JobInput, type RetrieveResult } from '../salesforce'
 import { parseSampleJobId, SAMPLE_RUN_DURATION_MS, SampleOrgGateway } from '../salesforce/sample-gateway'
@@ -397,5 +398,47 @@ describe('cancel', () => {
     const deployment = await queuedDeployment(qa)
     expect(await service.cancel(deployment.id)).toMatchObject({ ok: false, reason: 'wrong_status', status: 'queued' })
     expect(gateway.cancels).toHaveLength(0)
+  })
+})
+
+describe('cancelValidation', () => {
+  it('cancels the running validation job and stores the validation canceled', async () => {
+    const deployment = await queuedDeployment(qa)
+    const validated = await service.validate(deployment.id)
+    if (!validated.ok) throw new Error(validated.message)
+    const jobId = validated.deployment.validation.jobId!
+
+    const result = await service.cancelValidation(deployment.id)
+    expect(result).toMatchObject({ ok: true, deployment: { status: 'queued', validation: { status: 'failed', jobId } } })
+    if (!result.ok) return
+    expect(result.deployment.validation.errors.map((error) => error.problem)).toEqual([VALIDATION_CANCELED_MESSAGE])
+    expect(gateway.cancels).toEqual([jobId])
+    const report = await gateway.report({ targetOrg: qa.username, jobId })
+    expect(report.status).toBe('Canceled')
+    expect(existsSync(path.join(stagingRoot(dataDir), deployment.id))).toBe(false)
+
+    // Nothing is running any more.
+    expect(await service.cancelValidation(deployment.id)).toMatchObject({ ok: false, reason: 'wrong_status', status: 'queued' })
+    expect(gateway.cancels).toEqual([jobId])
+  })
+
+  it('refuses when no validation is running, and when the job id is not recorded yet', async () => {
+    const deployment = await queuedDeployment(qa)
+    expect(await service.cancelValidation(deployment.id)).toMatchObject({ ok: false, reason: 'wrong_status' })
+    await storage.deployments.startValidation(deployment.id, { testLevel: 'NoTestRun', selectionHash: deployment.selectionHash })
+    expect(await service.cancelValidation(deployment.id)).toMatchObject({ ok: false, reason: 'no_job' })
+    expect(await service.cancelValidation('missing')).toMatchObject({ ok: false, reason: 'not_found' })
+    expect(gateway.cancels).toHaveLength(0)
+  })
+
+  it('leaves the validation running when the org refuses the cancel', async () => {
+    const deployment = await queuedDeployment(qa)
+    const validated = await service.validate(deployment.id)
+    if (!validated.ok) throw new Error(validated.message)
+    gateway.cancel = async () => {
+      throw new OrgGatewayError({ kind: 'command_failed', name: 'CancelFailed', message: 'org unreachable' })
+    }
+    expect(await service.cancelValidation(deployment.id)).toMatchObject({ ok: false, reason: 'cli_error', message: 'org unreachable' })
+    expect((await storage.deployments.get(deployment.id))?.validation.status).toBe('running')
   })
 })

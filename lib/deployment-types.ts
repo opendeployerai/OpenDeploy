@@ -35,6 +35,14 @@ export const DEPLOY_STEPS = [
 
 export const STEP_DURATION_MS = 1500
 
+/**
+ * A validation has no `canceled` status: a canceled one is stored `failed`
+ * with this message as its only component error. Written by the Job_Monitor
+ * when the org reports the cancel and by the deployment service's
+ * `cancelValidation`; read by the agent job fold to show `canceled`.
+ */
+export const VALIDATION_CANCELED_MESSAGE = 'The validation was canceled.'
+
 export type SourceChangeKind = 'changed' | 'deleted'
 
 export type SourceChange = {

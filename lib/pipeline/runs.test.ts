@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MemoryStorage } from '../storage/memory'
-import { createRunRecorder, PIPELINE_RUN_STATUSES, RunRecorderError } from './runs'
+import { createRunRecorder, deriveRunStatus, PIPELINE_RUN_STATUSES, RunRecorderError } from './runs'
+import type { PipelineRunStatus } from './types'
 
 const START = Date.parse('2025-01-01T00:00:00.000Z')
 
@@ -177,6 +178,56 @@ describe('run recorder', () => {
     await expect(recorder.recordValidation(run.id, 'failed')).rejects.toMatchObject({ reason: 'run_finished' })
     await expect(recorder.finish(run.id, 'succeeded')).rejects.toMatchObject({ reason: 'run_finished' })
     await expect(recorder.recordEnvMerge('missing', 'merged')).rejects.toBeInstanceOf(RunRecorderError)
+  })
+
+  it('derives awaiting_approval while a pending request is bound to the promotion (Req 7.5)', async () => {
+    const { storage, recorder, project, promotion } = await setup()
+    const deployment = await createDeployment(storage)
+    const run = await recorder.start(promotion)
+    await recorder.recordDeployment(run.id, deployment.id)
+    await storage.promotions.setState(project.id, promotion.id, 'awaiting_confirmation')
+
+    // No request yet: the stored status.
+    expect((await recorder.detail(project.id, run.id))?.run.status).toBe('running')
+
+    const request = await storage.approvals.create({
+      kind: 'promotion',
+      binding: {
+        deploymentId: deployment.id,
+        selectionHash: 'hash-empty',
+        validationId: 'V1',
+        targetEnvironmentId: deployment.targetEnvId,
+        targetLabel: deployment.targetLabel,
+        testLevel: 'RunLocalTests',
+        promotion: { projectId: project.id, promotionId: promotion.id, branchCommit: 'abc123' },
+      },
+      bindingHash: 'a'.repeat(64),
+      clientIdentity: { name: 'agent', version: '1' },
+      agentJobId: null,
+      requestedAt: '2025-01-01T00:00:00.000Z',
+      expiresAt: '2025-01-02T00:00:00.000Z',
+    })
+    expect((await recorder.detail(project.id, run.id))?.run.status).toBe('awaiting_approval')
+    const [listed] = await recorder.listPromotions(project.id)
+    expect(listed.latestRunStatus).toBe('awaiting_approval')
+    // The stored status is unchanged.
+    expect((await storage.pipelineRuns.get(run.id))?.status).toBe('running')
+
+    await storage.approvals.transition(request.id, ['pending'], 'rejected')
+    expect((await recorder.detail(project.id, run.id))?.run.status).toBe('running')
+  })
+
+  it('derives the run status only for running or blocked runs awaiting confirmation (Req 7.5)', () => {
+    const pending = [{ status: 'pending' as const, binding: { promotion: { projectId: 'p', promotionId: 'P1' } } }]
+    const run = (status: PipelineRunStatus) => ({ status, projectId: 'p', promotionId: 'P1' })
+    const waiting = { state: 'awaiting_confirmation' as const }
+    expect(deriveRunStatus(run('running'), waiting, pending)).toBe('awaiting_approval')
+    expect(deriveRunStatus(run('blocked'), waiting, pending)).toBe('awaiting_approval')
+    expect(deriveRunStatus(run('failed'), waiting, pending)).toBe('failed')
+    expect(deriveRunStatus(run('running'), { state: 'deploying' }, pending)).toBe('running')
+    expect(deriveRunStatus(run('running'), waiting, [])).toBe('running')
+    expect(deriveRunStatus({ ...run('running'), promotionId: 'P2' }, waiting, pending)).toBe('running')
+    expect(deriveRunStatus(run('running'), waiting, [{ ...pending[0], status: 'expired' }])).toBe('running')
   })
 
   it('returns no detail for a run of another project', async () => {

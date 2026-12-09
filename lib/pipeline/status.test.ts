@@ -9,6 +9,7 @@ import {
   isPresent,
   markDeployed,
   restorePrior,
+  stageDisplayValue,
 } from './status'
 import type { Promotion, StoryStageStatus } from './types'
 
@@ -84,9 +85,9 @@ describe('buildBoard (Req 23.6, 22.2)', () => {
     expect(board.map((c) => c.cards.map((card) => card.story.id))).toEqual([[b.id], [], [a.id]])
     expect(board[2].cards[0].statusHere).toBe('deployed')
     expect(board[2].cards[0].byStage).toEqual([
-      { stageId: dev.id, value: 'not_present', present: true },
-      { stageId: uat.id, value: 'not_present', present: false },
-      { stageId: prod.id, value: 'deployed', present: true },
+      { stageId: dev.id, value: 'not_present', display: 'not_present', present: true },
+      { stageId: uat.id, value: 'not_present', display: 'not_present', present: false },
+      { stageId: prod.id, value: 'deployed', display: 'deployed', present: true },
     ])
     // A is in prod and dev but not uat; B is only in its start stage.
     expect(board.map((c) => c.missing.map((s) => s.id))).toEqual([[], [a.id], []])
@@ -154,6 +155,53 @@ describe('createStageStatusService', () => {
       [a.id, 'not_present', null, null],
       [b.id, 'deployed', 'P0000', null],
     ])
+  })
+
+  it('shows the destination stage as awaiting approval while the promotion waits (Req 7.5)', async () => {
+    const { storage, service, project, uat, a, promote } = await setup()
+    const promotion = await promote(uat.id, [a.id])
+    await service.enterPromotion(promotion)
+    await storage.pipelineRuns.create({
+      promotionId: promotion.id,
+      projectId: project.id,
+      sourceStageId: promotion.sourceStageId,
+      destStageId: promotion.destStageId,
+      storyIds: [a.id],
+      branch: promotion.branch,
+    })
+    await storage.promotions.setState(project.id, promotion.id, 'awaiting_confirmation')
+    const cell = async () => (await service.board(project.id))?.[0].cards[0].byStage[1]
+
+    expect(await cell()).toMatchObject({ value: 'in_promotion', display: 'in_promotion' })
+
+    const request = await storage.approvals.create({
+      kind: 'promotion',
+      binding: {
+        deploymentId: 'D1',
+        selectionHash: 'h',
+        validationId: 'V1',
+        targetEnvironmentId: 'env-uat',
+        targetLabel: 'UAT',
+        testLevel: 'RunLocalTests',
+        promotion: { projectId: project.id, promotionId: promotion.id, branchCommit: 'abc123' },
+      },
+      bindingHash: 'b'.repeat(64),
+      clientIdentity: null,
+      agentJobId: null,
+      requestedAt: '2025-01-01T00:00:00.000Z',
+      expiresAt: '2025-01-02T00:00:00.000Z',
+    })
+    expect(await cell()).toMatchObject({ value: 'in_promotion', display: 'awaiting_approval' })
+
+    await storage.approvals.transition(request.id, ['pending'], 'expired')
+    expect(await cell()).toMatchObject({ value: 'in_promotion', display: 'in_promotion' })
+  })
+
+  it('stageDisplayValue marks only in_promotion statuses of waiting promotions', () => {
+    const entered = enterPromotion(defaultStatus('US-0001', 's'), 'P0001', 't1')
+    expect(stageDisplayValue(entered, new Set(['P0001']))).toBe('awaiting_approval')
+    expect(stageDisplayValue(entered, new Set(['P0002']))).toBe('in_promotion')
+    expect(stageDisplayValue(deployedIn('US-0001', 's', 'P0001'), new Set(['P0001']))).toBe('deployed')
   })
 
   it('returns no board for a project without a pipeline', async () => {

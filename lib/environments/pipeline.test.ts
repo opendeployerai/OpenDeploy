@@ -73,6 +73,8 @@ function deployment(
     finishedAt,
     lastPolledAt: null,
     steps: defaultSteps(status),
+    approval: null,
+    displayStatus: status,
   }
 }
 

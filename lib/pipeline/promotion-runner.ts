@@ -31,6 +31,7 @@
  * Expected failures are typed results, never throws.
  */
 
+import { notifyDeploymentChanged } from '@/lib/approvals/hooks'
 import { getDeploymentService, type DeploymentService } from '@/lib/deployments/service'
 import { featureBranchName } from '@/lib/git/refs'
 import { fetch as gitFetch, listRemotes, push as gitPush, readStatus } from '@/lib/git/repo'
@@ -95,6 +96,20 @@ export const PROMOTION_TRANSITIONS: Readonly<Record<PromotionState, readonly Pro
   blocked_merge: [],
   canceled: [],
 }
+
+/**
+ * States after which a pending Approval_Request of the promotion's deployment
+ * is re-checked (design "Detecting invalidation on every state change"):
+ * `merging`, `conflict`, `canceled`, and `failed`, and `merged`, which follows
+ * the Feature_Branch merges that move the Promotion_Branch head.
+ */
+const APPROVAL_RECHECK_STATES: ReadonlySet<PromotionState> = new Set<PromotionState>([
+  'merging',
+  'conflict',
+  'merged',
+  'canceled',
+  'failed',
+])
 
 export function isLegalTransition(from: PromotionState, to: PromotionState): boolean {
   return PROMOTION_TRANSITIONS[from].includes(to)
@@ -229,6 +244,14 @@ export interface PromotionRunner {
    * canceled. The Environment_Branch is never changed (R14.7).
    */
   cancel(projectId: string, promotionId: string): Promise<PromotionStepResult>
+  /**
+   * Ends a promotion waiting at `awaiting_confirmation` as `failed`, with
+   * `message` as its Pipeline_Run's reason (for example "rejected by the
+   * Local_User", mcp-server R7.11). Like `cancel`, the stories return to their
+   * prior status and the worktree goes; the deployment is not touched, so it
+   * stays `queued`.
+   */
+  failRun(projectId: string, promotionId: string, message: string): Promise<PromotionStepResult>
   /**
    * Resumes a promotion paused in `conflict` after the user resolved it on the
    * Promotion_Branch (R21.3-R21.7). Opens a new run, then runs the steps in the
@@ -396,7 +419,11 @@ export function createPromotionRunner(deps: PromotionRunnerDeps = {}): Promotion
     if (!isLegalTransition(promotion.state, to)) {
       throw new Error(`Illegal promotion transition ${promotion.state} -> ${to}.`)
     }
-    return storage().promotions.setState(promotion.projectId, promotion.id, to, patch)
+    const next = await storage().promotions.setState(promotion.projectId, promotion.id, to, patch)
+    // R7.12: these states end or rework the Promotion_Branch (`merged` and `conflict` follow new merges into it),
+    // so a pending approval for the promotion's deployment is re-checked.
+    if (APPROVAL_RECHECK_STATES.has(to)) await notifyDeploymentChanged(next?.deploymentId ?? promotion.deploymentId)
+    return next
   }
 
   /**
@@ -1107,6 +1134,16 @@ export function createPromotionRunner(deps: PromotionRunnerDeps = {}): Promotion
     },
 
     resumeAll,
+
+    failRun(projectId, promotionId, message) {
+      return locked(projectId, 'promotion.fail', async () => {
+        const loaded = await loadContext(projectId, promotionId)
+        if (!loaded.ok) return loaded
+        const { ctx } = loaded
+        if (ctx.promotion.state !== 'awaiting_confirmation') return wrongState(ctx.promotion, 'failed')
+        return settled({ ...ctx, ...(await terminate(ctx.promotion, ctx.run, 'failed', message)) })
+      })
+    },
 
     cancel(projectId, promotionId) {
       return locked(projectId, 'promotion.cancel', async () => {

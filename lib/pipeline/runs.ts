@@ -7,6 +7,8 @@
 // goes through the Storage_Interface (R2.5), and `pipelineRuns.appendLog`
 // redacts and caps each log line before it is stored.
 
+import type { ApprovalRequest } from '../../mcp/approvals/service'
+import type { StartedByView } from '@/lib/agent/origins'
 import { getStorage, type Storage } from '@/lib/storage'
 import type {
   MergeResult,
@@ -15,6 +17,79 @@ import type {
   PipelineRunStatus,
   Promotion,
 } from './types'
+
+/**
+ * The status a Pipeline_Run is shown with. `awaiting_approval` is derived and
+ * never stored; `pipeline_runs.status` keeps its `CHECK` constraint (R7.5,
+ * amendment to LPVC R15.2).
+ */
+export type PipelineRunViewStatus = PipelineRunStatus | 'awaiting_approval'
+
+/** A Pipeline_Run as the screens and tools see it, with the derived status. */
+export type PipelineRunView = Omit<PipelineRun, 'status'> & {
+  status: PipelineRunViewStatus
+}
+
+/** The fields of an Approval_Request the derivation reads. */
+export type ApprovalForRun = Pick<ApprovalRequest, 'status'> & {
+  binding: { promotion?: { projectId: string; promotionId: string } }
+}
+
+/** True when a pending Approval_Request is bound to this promotion. */
+export function hasPendingPromotionApproval(
+  projectId: string,
+  promotionId: string,
+  approvals: readonly ApprovalForRun[],
+): boolean {
+  return approvals.some(
+    (a) =>
+      a.status === 'pending' &&
+      a.binding.promotion?.projectId === projectId &&
+      a.binding.promotion.promotionId === promotionId,
+  )
+}
+
+/**
+ * `awaiting_approval` when the stored run status is `running` or `blocked`,
+ * the promotion is in `awaiting_confirmation`, and a pending Approval_Request
+ * is bound to the promotion (R7.5). Otherwise the stored status.
+ */
+export function deriveRunStatus(
+  run: Pick<PipelineRun, 'status' | 'projectId' | 'promotionId'>,
+  promotion: Pick<Promotion, 'state'> | null,
+  approvals: readonly ApprovalForRun[],
+): PipelineRunViewStatus {
+  if (run.status !== 'running' && run.status !== 'blocked') return run.status
+  if (promotion?.state !== 'awaiting_confirmation') return run.status
+  return hasPendingPromotionApproval(run.projectId, run.promotionId, approvals) ? 'awaiting_approval' : run.status
+}
+
+export function toPipelineRunView(
+  run: PipelineRun,
+  promotion: Pick<Promotion, 'state'> | null,
+  approvals: readonly ApprovalForRun[],
+): PipelineRunView {
+  return { ...run, status: deriveRunStatus(run, promotion, approvals) }
+}
+
+/** Ids of the project's promotions whose latest run's derived status is `awaiting_approval` (R7.5). */
+export async function promotionsAwaitingApproval(storage: Storage, projectId: string): Promise<Set<string>> {
+  const approvals = await pendingPromotionApprovals(storage, projectId)
+  const ids = new Set<string>()
+  if (approvals.length === 0) return ids
+  for (const promotion of await storage.promotions.list(projectId)) {
+    if (promotion.state !== 'awaiting_confirmation') continue
+    const [latest] = await storage.pipelineRuns.listForPromotion(projectId, promotion.id)
+    if (latest && deriveRunStatus(latest, promotion, approvals) === 'awaiting_approval') ids.add(promotion.id)
+  }
+  return ids
+}
+
+/** Pending Approval_Requests bound to some promotion of the project. */
+export async function pendingPromotionApprovals(storage: Storage, projectId: string): Promise<ApprovalRequest[]> {
+  const pending = await storage.approvals.list({ status: ['pending'] })
+  return pending.filter((a) => a.binding.promotion?.projectId === projectId)
+}
 
 /** Every Pipeline_Run status (R15.2). */
 export const PIPELINE_RUN_STATUSES: readonly PipelineRunStatus[] = [
@@ -50,13 +125,17 @@ export type LogLevel = PipelineRunLog['level']
 export type PromotionWithRun = Promotion & {
   /** `null` when the promotion has no run yet. */
   latestRunId: string | null
-  latestRunStatus: PipelineRunStatus | null
+  /** The derived status: `awaiting_approval` while a bound Approval_Request is pending (R7.5). */
+  latestRunStatus: PipelineRunViewStatus | null
   runCount: number
 }
 
+/** A promotion as `GET /api/projects/:id/promotions` returns it: with the creating Agent, or `null` for the Local_User (R25.5). */
+export type PromotionListItem = PromotionWithRun & { startedBy?: StartedByView }
+
 /** Everything the run screen shows (R15.5). */
 export type PipelineRunDetail = {
-  run: PipelineRun
+  run: PipelineRunView
   /** The created deployment's current status, or `null` before one exists. */
   deployment: { id: string; status: string } | null
   logs: PipelineRunLog[]
@@ -196,7 +275,10 @@ export function createRunRecorder(deps: RunRecorderDeps = {}): RunRecorder {
     },
 
     async listPromotions(projectId) {
-      const promotions = await storage().promotions.list(projectId)
+      const [promotions, approvals] = await Promise.all([
+        storage().promotions.list(projectId),
+        pendingPromotionApprovals(storage(), projectId),
+      ])
       return Promise.all(
         promotions.map(async (promotion) => {
           const runs = await storage().pipelineRuns.listForPromotion(projectId, promotion.id)
@@ -204,7 +286,7 @@ export function createRunRecorder(deps: RunRecorderDeps = {}): RunRecorder {
           return {
             ...promotion,
             latestRunId: latest?.id ?? null,
-            latestRunStatus: latest?.status ?? null,
+            latestRunStatus: latest ? deriveRunStatus(latest, promotion, approvals) : null,
             runCount: runs.length,
           }
         }),
@@ -214,12 +296,14 @@ export function createRunRecorder(deps: RunRecorderDeps = {}): RunRecorder {
     async detail(projectId, runId) {
       const run = await storage().pipelineRuns.get(runId)
       if (!run || run.projectId !== projectId) return null
-      const [logs, deployment] = await Promise.all([
+      const [logs, deployment, promotion, approvals] = await Promise.all([
         storage().pipelineRuns.logs(runId),
         run.deploymentId ? storage().deployments.get(run.deploymentId) : Promise.resolve(null),
+        storage().promotions.get(projectId, run.promotionId),
+        pendingPromotionApprovals(storage(), projectId),
       ])
       return {
-        run,
+        run: toPipelineRunView(run, promotion, approvals),
         deployment: deployment ? { id: deployment.id, status: deployment.status } : null,
         logs,
       }

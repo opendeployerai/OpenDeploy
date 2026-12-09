@@ -12,6 +12,7 @@
 // - restorePrior: a failed or canceled run puts back the remembered value.
 
 import { getStorage, type Storage } from '@/lib/storage'
+import { promotionsAwaitingApproval } from './runs'
 import type {
   Pipeline,
   PipelineStage,
@@ -65,10 +66,31 @@ export function currentStage(pipeline: Pipeline, statuses: StoryStageStatus[], s
   return stages[0]
 }
 
+/**
+ * The status a stage is shown with. `awaiting_approval` is derived from the
+ * promotion's derived run status and never stored (R7.5).
+ */
+export type StageDisplayValue = StageStatusValue | 'awaiting_approval'
+
+/**
+ * `awaiting_approval` for an `in_promotion` status whose promotion's run is
+ * awaiting approval; otherwise the stored value.
+ */
+export function stageDisplayValue(
+  status: Pick<StoryStageStatus, 'value' | 'promotionId'>,
+  awaitingApproval: ReadonlySet<string>,
+): StageDisplayValue {
+  return status.value === 'in_promotion' && status.promotionId !== null && awaitingApproval.has(status.promotionId)
+    ? 'awaiting_approval'
+    : status.value
+}
+
 /** One story's status in one stage, as the board shows it (R23.6). */
 export type StageCell = {
   stageId: string
   value: StageStatusValue
+  /** `value`, or `awaiting_approval` while the stage's promotion waits for approval (R7.5). */
+  display: StageDisplayValue
   present: boolean
 }
 
@@ -76,6 +98,8 @@ export type BoardCard = {
   story: UserStory
   /** The story's status in this column's stage. */
   statusHere: StageStatusValue
+  /** `statusHere`, or `awaiting_approval` while the promotion waits for approval (R7.5). */
+  displayHere: StageDisplayValue
   /** The story's status in every stage, in pipeline order (R23.6). */
   byStage: StageCell[]
 }
@@ -91,8 +115,16 @@ export type BoardColumn = {
   missing: UserStory[]
 }
 
-/** One column per stage in order; each story appears as a card under its current stage (R23.6). */
-export function buildBoard(pipeline: Pipeline, stories: UserStory[], statuses: StoryStageStatus[]): BoardColumn[] {
+/**
+ * One column per stage in order; each story appears as a card under its current stage (R23.6).
+ * `awaitingApproval` holds the ids of promotions whose derived run status is `awaiting_approval`.
+ */
+export function buildBoard(
+  pipeline: Pipeline,
+  stories: UserStory[],
+  statuses: StoryStageStatus[],
+  awaitingApproval: ReadonlySet<string> = new Set(),
+): BoardColumn[] {
   const stages = orderedStages(pipeline)
   if (stages.length === 0) return []
   const sorted = [...stories].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
@@ -100,16 +132,22 @@ export function buildBoard(pipeline: Pipeline, stories: UserStory[], statuses: S
   const indexOf = new Map(stages.map((s, i) => [s.id, i]))
 
   for (const story of sorted) {
-    const byStage = stages.map((stage) => ({
-      stageId: stage.id,
-      value: statusFor(statuses, story.id, stage.id).value,
-      present: isPresent(story, stage.id, statuses),
-    }))
+    const byStage = stages.map((stage) => {
+      const status = statusFor(statuses, story.id, stage.id)
+      return {
+        stageId: stage.id,
+        value: status.value,
+        display: stageDisplayValue(status, awaitingApproval),
+        present: isPresent(story, stage.id, statuses),
+      }
+    })
     const current = currentStage(pipeline, statuses, story)
     const column = columns[indexOf.get(current.id)!]
+    const here = statusFor(statuses, story.id, current.id)
     column.cards.push({
       story,
-      statusHere: statusFor(statuses, story.id, current.id).value,
+      statusHere: here.value,
+      displayHere: stageDisplayValue(here, awaitingApproval),
       byStage,
     })
     // Missing in stage i: not present there, present in some stage above it.
@@ -233,11 +271,12 @@ export function createStageStatusService(deps: StageStatusServiceDeps = {}): Sta
     async board(projectId) {
       const pipeline = await storage().pipelines.get(projectId)
       if (!pipeline) return null
-      const [stories, statuses] = await Promise.all([
+      const [stories, statuses, awaiting] = await Promise.all([
         storage().userStories.list(projectId),
         storage().storyStageStatuses.forProject(projectId),
+        promotionsAwaitingApproval(storage(), projectId),
       ])
-      return buildBoard(pipeline, stories, statuses)
+      return buildBoard(pipeline, stories, statuses, awaiting)
     },
   }
 }

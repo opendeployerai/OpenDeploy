@@ -367,6 +367,28 @@ describe('validate, deploy and the Environment_Branch merge', { timeout: 90_000 
     expect(await g(s.project.root, ['log', '--merges', '--format=%s', '-1', 'main'])).toBe('P0001 into main')
   })
 
+  it('failRun ends a promotion awaiting confirmation with a failed run and leaves the deployment queued', async () => {
+    const s = await newSetup()
+    const story = await newStory(s, 1, 'public class A { /* rejected */ }\n')
+    const mainBefore = await g(s.project.root, ['rev-parse', 'main'])
+    const promotion = await startMerged(s, 1, 2, story)
+    const validating = await runner.validate(s.project.id, promotion.id)
+    await finishJobs()
+    expect(await runner.sync(s.project.id, promotion.id)).toMatchObject({ promotion: { state: 'awaiting_confirmation' } })
+    const deploymentId = validating.ok ? validating.promotion.deploymentId! : ''
+
+    const failed = await runner.failRun(s.project.id, promotion.id, 'rejected by the Local_User')
+    expect(failed).toMatchObject({ ok: true, promotion: { state: 'failed' }, run: { status: 'failed' } })
+    const logs = await storage.pipelineRuns.logs(failed.ok ? failed.run.id : '')
+    expect(logs.some((line) => line.level === 'error' && line.message === 'rejected by the Local_User')).toBe(true)
+    expect((await storage.deployments.get(deploymentId))?.status).toBe('queued')
+    expect(await g(s.project.root, ['rev-parse', 'main'])).toBe(mainBefore)
+    expect(await storage.promotions.listActive()).toEqual([])
+
+    // Only a promotion waiting for confirmation can be failed this way.
+    expect(await runner.failRun(s.project.id, promotion.id, 'again')).toMatchObject({ ok: false, reason: 'wrong_state' })
+  })
+
   it('cancels mid-run: the Environment_Branch is unchanged, statuses are restored, the worktree is removed', async () => {
     const s = await newSetup()
     const story = await newStory(s, 0, 'public class A { /* canceled */ }\n')

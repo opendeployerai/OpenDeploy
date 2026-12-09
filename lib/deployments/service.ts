@@ -15,6 +15,7 @@ import { existsSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import path from 'node:path'
 
+import { notifyDeploymentChanged } from '../approvals/hooks'
 import { getConfig } from '../config'
 import {
   listChanges as defaultListChanges,
@@ -22,7 +23,13 @@ import {
   type FinderListing,
   type ResolveSelectionResult,
 } from '../changes/finder'
-import { DEPLOY_STEPS, formatChangeCount, type DeploymentStatus, type StepView } from '../deployment-types'
+import {
+  DEPLOY_STEPS,
+  formatChangeCount,
+  VALIDATION_CANCELED_MESSAGE,
+  type DeploymentStatus,
+  type StepView,
+} from '../deployment-types'
 import { availability, getOrgRegistry, type Availability } from '../environments/registry'
 import { getOrgGateway, OrgGatewayError, type AuthorizedOrg, type CliError, type OrgGateway, type RetrieveResult } from '../salesforce'
 import {
@@ -207,6 +214,9 @@ export type StartResult =
 export type CancelResult =
   | { ok: true; deployment: Deployment }
   | Fail<'not_found' | 'wrong_status' | 'no_job' | 'cli_error'>
+
+/** `wrong_status` here means no validation is running; `status` is the deployment's. */
+export type CancelValidationResult = CancelResult
 
 // --- Dependencies ----------------------------------------------------------
 
@@ -569,7 +579,10 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
     hash: string,
   ): Promise<SaveSelectionResult> {
     const saved = await storage().deployments.saveSelection(deployment.id, changes, hash)
-    if (saved.ok) return saved
+    if (saved.ok) {
+      await notifyDeploymentChanged(deployment.id)
+      return saved
+    }
     if (saved.reason === 'not_found') return notFound()
     const latest = await load(deployment.id)
     return { ok: false, reason: 'wrong_status', status: latest?.status ?? deployment.status, message: 'Only draft deployments can change their selection.' }
@@ -786,7 +799,10 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
         return { ok: false, reason: 'no_changes', message: 'Select at least one change before queueing.' }
       }
       const result = await storage().deployments.queue(id)
-      if (result.ok) return result
+      if (result.ok) {
+        await notifyDeploymentChanged(id)
+        return result
+      }
       if (result.reason === 'not_found') return notFound()
       return { ok: false, reason: 'wrong_status', status: (await load(id))?.status ?? deployment.status, message: 'Only draft deployments can be queued.' }
     },
@@ -916,6 +932,8 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
         if (started.reason === 'not_found') return notFound()
         return { ok: false, reason: 'wrong_status', status: deployment.status, message: statusMessage('validated', deployment.status) }
       }
+      // The earlier validation is replaced, so a request bound to it no longer matches (R7.12).
+      await notifyDeploymentChanged(id)
 
       const retrieved = await stageSelection(deployment, VALIDATION_FOLDER, project)
       if (!retrieved.ok) {
@@ -1020,6 +1038,8 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
         const latest = await load(id)
         return { ok: false, reason: 'wrong_status', status: latest?.status ?? deployment.status, message: 'Only queued deployments can be started.' }
       }
+      // R7.16: a start from the screens ends any pending agent request for this deployment.
+      await notifyDeploymentChanged(id)
 
       let jobId: string
       if (gate.plan === 'quick') {
@@ -1072,7 +1092,42 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
         const cliError = toCliError(error)
         return { ok: false, reason: 'cli_error', error: cliError, message: cliError.message }
       }
+      await notifyDeploymentChanged(id)
       return { ok: true, deployment: (await storage().deployments.get(id))! }
+    },
+
+    /**
+     * Cancels a running Check_Only_Validation. The deployment is `draft` or
+     * `queued` while it validates, so `cancel` does not apply. The org job is
+     * canceled the way `PromotionRunner.cancel` does it, then the validation is
+     * stored `failed` with VALIDATION_CANCELED_MESSAGE, the record the
+     * Job_Monitor writes when the org reports a cancel (a validation has no
+     * `canceled` status). A later report finds the validation finished and
+     * changes nothing.
+     */
+    async cancelValidation(id: string): Promise<CancelValidationResult> {
+      const deployment = await load(id)
+      if (!deployment) return notFound()
+      if (deployment.validation.status !== 'running') {
+        return { ok: false, reason: 'wrong_status', status: deployment.status, message: 'No validation is running for this deployment.' }
+      }
+      if (!deployment.validation.jobId) {
+        return { ok: false, reason: 'no_job', message: 'The validation job has not started yet. Try again in a moment.' }
+      }
+      try {
+        await (await gateway()).cancel({ targetOrg: deployment.targetUsername, jobId: deployment.validation.jobId })
+      } catch (error) {
+        const cliError = toCliError(error)
+        return { ok: false, reason: 'cli_error', error: cliError, message: cliError.message }
+      }
+      await failValidation(id, [
+        { component: '', type: '', fileName: '', line: null, column: null, problem: VALIDATION_CANCELED_MESSAGE },
+      ])
+      // A request bound to this validation no longer matches (R7.12).
+      await notifyDeploymentChanged(id)
+      const after = (await storage().deployments.get(id))!
+      if (after.status !== 'running') await removeStagingProject(root(), id).catch(() => undefined)
+      return { ok: true, deployment: after }
     },
 
     /**
