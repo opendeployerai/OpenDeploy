@@ -42,6 +42,16 @@ describe('selectDashboardBanners', () => {
     ])
   })
 
+  it('shows the pending approvals banner only while a request is pending (R25.1)', () => {
+    expect(
+      selectDashboardBanners({ orgSource: 'cli', cliInstalled: false, environmentCount: 1, pendingApprovals: 2 }),
+    ).toEqual(['cli_not_installed', 'pending_approvals'])
+    expect(
+      selectDashboardBanners({ orgSource: 'cli', cliInstalled: true, environmentCount: 1, pendingApprovals: 0 }),
+    ).toEqual([])
+    expect(selectDashboardBanners({ orgSource: 'cli', cliInstalled: true, environmentCount: 1 })).toEqual([])
+  })
+
   it('follows the rules for every input', () => {
     fc.assert(
       fc.property(

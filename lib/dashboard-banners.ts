@@ -1,13 +1,20 @@
 /**
- * Which notices the dashboard shows above the pipeline (Req 4.8, 5.6).
+ * Which notices the dashboard shows above the pipeline (Req 4.8, 5.6, R25.1).
  * Pure, so the rules can be tested without the CLI or storage.
  */
 
 import type { OrgSourceMode } from './storage'
 
-export type DashboardBanner = 'cli_not_installed' | 'sample_data' | 'sample_git_required' | 'no_environments'
+export type DashboardBanner =
+  | 'cli_not_installed'
+  | 'pending_approvals'
+  | 'sample_data'
+  | 'sample_git_required'
+  | 'no_environments'
 
 export type DashboardBannerInput = {
+  /** Pending Approval_Requests of the current mode (R25.1). Defaults to 0. */
+  pendingApprovals?: number
   /** Whether Git was found. Only consulted in `sample` mode (R16.5). Defaults to true. */
   gitInstalled?: boolean
   orgSource: OrgSourceMode
@@ -21,6 +28,7 @@ export type DashboardBannerInput = {
 export function selectDashboardBanners(input: DashboardBannerInput): DashboardBanner[] {
   const banners: DashboardBanner[] = []
   if (input.orgSource === 'cli' && !input.cliInstalled) banners.push('cli_not_installed')
+  if ((input.pendingApprovals ?? 0) > 0) banners.push('pending_approvals')
   if (input.orgSource === 'sample') banners.push('sample_data')
   if (input.orgSource === 'sample' && input.gitInstalled === false) banners.push('sample_git_required')
   if (input.environmentCount === 0) banners.push('no_environments')

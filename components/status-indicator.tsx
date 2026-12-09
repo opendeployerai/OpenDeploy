@@ -1,18 +1,14 @@
 import { cn } from '@/lib/utils'
-import type { DeploymentStatus } from '@/lib/deployment-types'
+import {
+  DEPLOYMENT_DISPLAY_STATUS_LABELS,
+  type DeploymentDisplayStatus,
+} from '@/lib/deployments/view'
 
-const STATUS_LABEL: Record<DeploymentStatus, string> = {
-  draft: 'Draft',
-  queued: 'Queued',
-  running: 'Running',
-  succeeded: 'Succeeded',
-  failed: 'Failed',
-  canceled: 'Canceled',
-}
-
-const STATUS_DOT_CLASS: Record<DeploymentStatus, string> = {
+export const STATUS_DOT_CLASS: Record<DeploymentDisplayStatus, string> = {
   draft: 'border border-muted-foreground/60 bg-transparent',
   queued: 'bg-muted-foreground/40',
+  // Derived, never stored: a queued deployment waiting on an Approval_Request (R7.4).
+  awaiting_approval: 'bg-amber-500 ring-2 ring-amber-500/30',
   running: 'animate-pulse bg-foreground',
   succeeded: 'bg-emerald-600',
   failed: 'bg-red-600',
@@ -20,14 +16,21 @@ const STATUS_DOT_CLASS: Record<DeploymentStatus, string> = {
 }
 
 type StatusIndicatorProps = {
-  status: DeploymentStatus
+  /** The stored status or the derived display status (`displayStatus`). */
+  status: DeploymentDisplayStatus
 }
 
 export function StatusIndicator({ status }: StatusIndicatorProps) {
   return (
-    <span className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+    <span
+      data-status={status}
+      className={cn(
+        'inline-flex items-center gap-2 text-xs',
+        status === 'awaiting_approval' ? 'font-medium text-amber-700' : 'text-muted-foreground',
+      )}
+    >
       <span aria-hidden="true" className={cn('size-2 rounded-full', STATUS_DOT_CLASS[status])} />
-      {STATUS_LABEL[status]}
+      {DEPLOYMENT_DISPLAY_STATUS_LABELS[status]}
     </span>
   )
 }

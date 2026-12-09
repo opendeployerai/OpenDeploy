@@ -22,18 +22,20 @@ import {
   projectApi,
   promotionStateLabel,
   RUN_STATUS_LABELS,
+  STAGE_DISPLAY_LABELS,
+  stageDisplayClass,
   stageLabel,
-  STAGE_STATUS_LABELS,
   type StageSummary,
 } from '@/lib/pipeline/pipeline-view'
 import type { BoardColumn } from '@/lib/pipeline/status'
-import type { PromotionWithRun } from '@/lib/pipeline/runs'
+import type { PromotionListItem } from '@/lib/pipeline/runs'
 import type { Pipeline, UserStory } from '@/lib/pipeline/types'
 import { cn } from '@/lib/utils'
+import { AgentBadge } from './agent-badge'
 import { PromotionDetail } from './promotion-detail'
 
 type PipelineResponse = { pipeline: Pipeline | null; stages: StageSummary[]; board: BoardColumn[] | null }
-type PromotionsResponse = { promotions: PromotionWithRun[] }
+type PromotionsResponse = { promotions: PromotionListItem[] }
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
@@ -217,13 +219,11 @@ export function Board({
                 <li key={card.story.id} className="flex flex-col gap-1 rounded-md border p-2">
                   <span className="text-xs font-medium">{card.story.id}</span>
                   <span className="text-sm">{card.story.title}</span>
-                  <span
-                    className={cn('text-xs', card.statusHere === 'in_promotion' ? 'text-amber-700' : 'text-muted-foreground')}
-                  >
-                    {cardStatusText(card.statusHere)}
+                  <span data-stage-status={card.displayHere} className={cn('text-xs', stageDisplayClass(card.displayHere))}>
+                    {cardStatusText(card.displayHere)}
                   </span>
                   <span className="text-xs text-muted-foreground">
-                    {card.byStage.map((cell) => `${STAGE_STATUS_LABELS[cell.value]}`).join(' / ')}
+                    {card.byStage.map((cell) => `${STAGE_DISPLAY_LABELS[cell.display]}`).join(' / ')}
                   </span>
                 </li>
               ))}
@@ -253,7 +253,7 @@ export function PromotionList({
   selectedId,
   onSelect,
 }: {
-  promotions: readonly PromotionWithRun[]
+  promotions: readonly PromotionListItem[]
   stages: readonly StageSummary[]
   selectedId: string | null
   onSelect: (id: string) => void
@@ -264,13 +264,22 @@ export function PromotionList({
       {promotions.map((promotion) => (
         <li key={promotion.id} className={cn('flex flex-wrap items-center gap-3 px-4 py-2', promotion.id === selectedId && 'bg-muted/40')}>
           <span className="text-sm font-medium">{promotion.id}</span>
+          <AgentBadge startedBy={promotion.startedBy} />
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
             {label(promotion.sourceStageId)} → {label(promotion.destStageId)}: {promotion.storyIds.join(', ')}
             {promotion.isBackPromotion ? ' (back-promotion)' : ''}
           </span>
           <span className="rounded-md border px-2 py-0.5 text-xs">{promotionStateLabel(promotion.state)}</span>
           {promotion.latestRunStatus ? (
-            <span className="text-xs text-muted-foreground">Run: {RUN_STATUS_LABELS[promotion.latestRunStatus]}</span>
+            <span
+              data-run-status={promotion.latestRunStatus}
+              className={cn(
+                'text-xs',
+                promotion.latestRunStatus === 'awaiting_approval' ? 'font-medium text-amber-700' : 'text-muted-foreground',
+              )}
+            >
+              Run: {RUN_STATUS_LABELS[promotion.latestRunStatus]}
+            </span>
           ) : null}
           <span className="text-xs text-muted-foreground">{isActivePromotion(promotion.state) ? 'Active' : ''}</span>
           <Button variant="ghost" size="sm" onClick={() => onSelect(promotion.id)}>

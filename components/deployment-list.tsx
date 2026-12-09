@@ -10,6 +10,7 @@ import { describeDeploymentSource } from '@/lib/deployments/review-view'
 import type { DeploymentResource } from '@/lib/deployments/view'
 import { environmentLabel, type EnvironmentLabel } from '@/lib/environments/pipeline'
 import type { EnvironmentWithStatus } from '@/lib/environments/registry'
+import { AgentBadge } from './agent-badge'
 import { StatusIndicator } from './status-indicator'
 
 type DeploymentListProps = {
@@ -86,14 +87,17 @@ export function DeploymentList({
           <li key={deployment.id} className="flex flex-col gap-3 p-4">
             <div className="flex items-start justify-between gap-4">
               <div className="flex min-w-0 flex-col gap-1">
-                <p className="truncate text-sm font-medium">
-                  <Link
-                    href={nameHref}
-                    className="underline-offset-4 hover:underline"
-                  >
-                    {deployment.name}
-                  </Link>
-                </p>
+                <div className="flex min-w-0 items-center gap-2">
+                  <p className="truncate text-sm font-medium">
+                    <Link
+                      href={nameHref}
+                      className="underline-offset-4 hover:underline"
+                    >
+                      {deployment.name}
+                    </Link>
+                  </p>
+                  <AgentBadge startedBy={deployment.startedBy} />
+                </div>
                 <p className="truncate font-mono text-xs text-muted-foreground">
                   {sourceDescription ? (
                     <span data-testid="deployment-source">{sourceDescription}</span>
@@ -113,7 +117,15 @@ export function DeploymentList({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-3">
-                <StatusIndicator status={deployment.status} />
+                <StatusIndicator status={deployment.displayStatus} />
+                {deployment.displayStatus === 'awaiting_approval' && deployment.approval ? (
+                  <Link
+                    href={deployment.approval.address}
+                    className="text-xs font-medium text-amber-700 underline underline-offset-4"
+                  >
+                    Open approval
+                  </Link>
+                ) : null}
                 {isDraft ? (
                   <Button
                     size="sm"

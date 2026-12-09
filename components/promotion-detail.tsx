@@ -1,11 +1,13 @@
 'use client'
 
 import Link from 'next/link'
-import { useId, useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent, type ReactNode } from 'react'
 import useSWR from 'swr'
+import { AgentActivityPanel } from '@/components/agent-activity-feed'
+import { AgentBadge } from '@/components/agent-badge'
 import { Button } from '@/components/ui/button'
 import { requestJson } from '@/lib/environments/settings-view'
-import type { PipelineRunDetail, PromotionWithRun } from '@/lib/pipeline/runs'
+import type { PipelineRunDetail, PromotionListItem } from '@/lib/pipeline/runs'
 import {
   postPromotionAction,
   projectApi,
@@ -19,6 +21,8 @@ import {
 } from '@/lib/pipeline/pipeline-view'
 import { cn } from '@/lib/utils'
 
+const APPROVALS_PATH = '/approvals'
+
 const MERGE_RESULT_LABELS = { merged: 'Merged', conflict: 'Conflict', already_contained: 'Already contained' } as const
 
 /** Run view for one promotion: merge results, validation, deployment, environment branch merge, and step log (R15.5). */
@@ -31,7 +35,7 @@ export function PromotionDetail({
   onClose,
 }: {
   projectId: string
-  promotion: PromotionWithRun
+  promotion: PromotionListItem
   /** The destination Environment label the user types to confirm a production deploy. */
   destLabel: string | null
   production: boolean
@@ -77,6 +81,7 @@ export function PromotionDetail({
       conflicts={conflicts}
       onAct={act}
       onClose={onClose}
+      activity={<AgentActivityPanel relatedId={promotion.id} />}
     />
   )
 }
@@ -92,8 +97,9 @@ export function PromotionDetailView({
   conflicts,
   onAct,
   onClose,
+  activity,
 }: {
-  promotion: PromotionWithRun
+  promotion: PromotionListItem
   detail: PipelineRunDetail | null
   destLabel: string | null
   production: boolean
@@ -102,17 +108,24 @@ export function PromotionDetailView({
   conflicts: readonly PromotionConflictView[]
   onAct: (action: string, payload?: unknown) => Promise<unknown>
   onClose: () => void
+  /** The Agent activity panel for this Promotion (R25.7). */
+  activity?: ReactNode
 }) {
   const actions = promotionActions(promotion.state)
   const run = detail?.run ?? null
+  // Derived from a pending Approval_Request bound to the promotion (R7.5); actions stay keyed on the stored state.
+  const awaitingApproval = (run?.status ?? promotion.latestRunStatus) === 'awaiting_approval'
   return (
     <section aria-label={`Promotion ${promotion.id}`} className="flex flex-col gap-4 rounded-lg border p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex flex-col gap-0.5">
-          <h3 className="text-sm font-semibold">
-            {promotion.id}
-            {promotion.isBackPromotion ? ' (back-promotion)' : ''}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold">
+              {promotion.id}
+              {promotion.isBackPromotion ? ' (back-promotion)' : ''}
+            </h3>
+            <AgentBadge startedBy={promotion.startedBy} />
+          </div>
           <p className="font-mono text-xs text-muted-foreground">{promotion.branch}</p>
           <p className="text-xs text-muted-foreground">Stories: {promotion.storyIds.join(', ')}</p>
         </div>
@@ -127,6 +140,15 @@ export function PromotionDetailView({
       {error ? (
         <p role="alert" className="text-sm text-destructive">
           {error}
+        </p>
+      ) : null}
+
+      {awaitingApproval ? (
+        <p role="status" className="rounded-md border border-amber-500/50 bg-amber-500/5 p-3 text-sm text-amber-800">
+          An agent asked to deploy this promotion to production. It waits for your approval.{' '}
+          <Link href={APPROVALS_PATH} className="font-medium underline underline-offset-4">
+            Review the approval
+          </Link>
         </p>
       ) : null}
 
@@ -170,6 +192,8 @@ export function PromotionDetailView({
       ) : null}
 
       {run ? <RunSummary detail={detail!} /> : <p className="text-sm text-muted-foreground">No run recorded yet.</p>}
+
+      {activity}
     </section>
   )
 }
@@ -248,7 +272,13 @@ function RunSummary({ detail }: { detail: PipelineRunDetail }) {
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
         <dt className="text-muted-foreground">Run</dt>
         <dd>
-          {run.id}: {RUN_STATUS_LABELS[run.status]}
+          {run.id}:{' '}
+          <span
+            data-run-status={run.status}
+            className={cn(run.status === 'awaiting_approval' && 'font-medium text-amber-700')}
+          >
+            {RUN_STATUS_LABELS[run.status]}
+          </span>
         </dd>
         <dt className="text-muted-foreground">Validation</dt>
         <dd>{run.validationResult === null ? 'Not run' : run.validationResult === 'passed' ? 'Passed' : 'Failed'}</dd>

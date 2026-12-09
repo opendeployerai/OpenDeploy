@@ -15,8 +15,8 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { formatChangeCount, formatTimestamp } from '@/lib/deployment-types'
+import { canConfirm } from '@/lib/deployments/confirm'
 import {
-  canConfirm,
   describeActionFailure,
   describeDeploymentSource,
   describeOutcome,
@@ -37,6 +37,10 @@ import type { ChangeComparison, FileComparisonStatus } from '@/lib/salesforce/co
 import type { ComponentError, OrgSourceMode, TestFailure, TestLevel } from '@/lib/storage/types'
 import { fetchJson } from '@/lib/fetch-json'
 import { cn } from '@/lib/utils'
+import { pendingApprovalBanner } from '@/lib/agent/activity'
+import { formatTime } from '@/lib/agent/screen'
+import { AgentActivityPanel } from './agent-activity-feed'
+import { AgentBadge } from './agent-badge'
 import { ChangeDiffView } from './change-diff-view'
 import { NO_VERSION_HISTORY_NOTICE } from './metadata-source-dialog'
 import { StatusIndicator } from './status-indicator'
@@ -330,6 +334,7 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
   const outcome = deployment ? describeOutcome(deployment.status) : null
   const showProgress = status === 'running' || status === 'succeeded' || status === 'failed' || status === 'canceled'
   const confirmMismatch = typedLabel !== '' && !canConfirm(typedLabel, targetLabel)
+  const approvalBanner = pendingApprovalBanner(deployment?.approval)
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -354,9 +359,12 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-col gap-1">
-              <h1 className="text-xl font-semibold tracking-tight">
-                {deployment?.name ?? 'Review deployment'}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-semibold tracking-tight">
+                  {deployment?.name ?? 'Review deployment'}
+                </h1>
+                <AgentBadge startedBy={deployment?.startedBy} />
+              </div>
               {deployment ? (
                 <p className="font-mono text-xs text-muted-foreground">
                   {sourceDescription ?? sourceLabel} → {targetLabel}
@@ -383,6 +391,21 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
 
         {deployment ? (
           <>
+            {approvalBanner ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 text-sm"
+              >
+                <p>
+                  {approvalBanner.message}{' '}
+                  <span className="text-muted-foreground">Expires {formatTime(approvalBanner.expiresAt)}.</span>
+                </p>
+                <Link href={approvalBanner.href} className="font-medium underline underline-offset-4">
+                  Review the approval request
+                </Link>
+              </div>
+            ) : null}
+
             {!isRunnable ? (
               <p className="text-sm text-muted-foreground">
                 This deployment is {deployment.status}. Its details are read-only.
@@ -569,6 +592,8 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
                 ) : null}
               </section>
             ) : null}
+
+            <AgentActivityPanel relatedId={deploymentId} />
           </>
         ) : null}
       </main>

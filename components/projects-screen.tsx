@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useId, useState, type FormEvent } from 'react'
 import useSWR from 'swr'
 import { Plus } from 'lucide-react'
+import { ApprovalsLink } from '@/components/approvals-link'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -80,10 +81,13 @@ export function ProjectsScreen() {
                 Salesforce DX project folders on this computer. Removing a project never deletes its files.
               </p>
             </div>
-            <Button size="sm" onClick={() => setAdding(true)}>
-              <Plus aria-hidden />
-              Add project
-            </Button>
+            <div className="flex items-center gap-3">
+              <ApprovalsLink />
+              <Button size="sm" onClick={() => setAdding(true)}>
+                <Plus aria-hidden />
+                Add project
+              </Button>
+            </div>
           </div>
         </div>
       </header>

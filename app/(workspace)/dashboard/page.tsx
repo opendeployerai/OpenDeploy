@@ -1,16 +1,20 @@
 import { connection } from 'next/server'
 
+import { AgentAccessLink } from '@/components/agent-access-link'
+import { ApprovalsLink } from '@/components/approvals-link'
 import { AskAiButton } from '@/components/assistant-panel'
 import { DashboardBanners } from '@/components/dashboard-banners'
 import { DeploymentConsole } from '@/components/deployment-console'
 import { ProjectsLink } from '@/components/projects-link'
 import { SettingsLink } from '@/components/settings-link'
+import { listApprovals } from '@/lib/api/approvals'
 import { getConfig } from '@/lib/config'
 import { selectDashboardBanners } from '@/lib/dashboard-banners'
 import { getGitLocation } from '@/lib/git/locate'
 import { getSfLocation } from '@/lib/salesforce/cli-locate'
 import { CLI_INSTALL_URL } from '@/lib/salesforce/cli-runner'
 import { getStorage } from '@/lib/storage'
+import { getMcpServices } from '@/mcp/services'
 
 export default async function DashboardPage() {
   // Saved Environments change at runtime, so render on every request.
@@ -23,7 +27,10 @@ export default async function DashboardPage() {
     (env) => env.mode === orgSource && env.removedAt === null,
   ).length
   const gitInstalled = orgSource === 'sample' ? getGitLocation() !== null : true
-  const banners = selectDashboardBanners({ orgSource, cliInstalled, environmentCount, gitInstalled })
+  // Pending Approval_Requests of this mode (R25.1). A failure here never blocks the dashboard.
+  const pendingApprovals = await (async () =>
+    (await listApprovals(getStorage(), getMcpServices().approvals, orgSource, ['pending'])).length)().catch(() => 0)
+  const banners = selectDashboardBanners({ orgSource, cliInstalled, environmentCount, gitInstalled, pendingApprovals })
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-12 px-6 py-12 md:px-10">
@@ -37,10 +44,12 @@ export default async function DashboardPage() {
         <div className="flex items-center gap-3">
           <ProjectsLink />
           <SettingsLink />
+          <AgentAccessLink />
+          <ApprovalsLink />
           <AskAiButton />
         </div>
       </header>
-      <DashboardBanners banners={banners} installUrl={CLI_INSTALL_URL} />
+      <DashboardBanners banners={banners} installUrl={CLI_INSTALL_URL} pendingApprovals={pendingApprovals} />
       <DeploymentConsole />
     </main>
   )

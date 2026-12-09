@@ -3,8 +3,9 @@
  * Pure functions plus one fetch wrapper that takes `fetch` as a parameter, so they test without a DOM.
  */
 
-import type { BoardColumn } from './status'
-import { INACTIVE_PROMOTION_STATES, type PipelineRun, type PipelineRunStatus, type Promotion, type PromotionState, type StageStatusValue } from './types'
+import type { PipelineRunViewStatus } from './runs'
+import type { BoardColumn, StageDisplayValue } from './status'
+import { INACTIVE_PROMOTION_STATES, type PipelineRun, type Promotion, type PromotionState, type StageStatusValue } from './types'
 
 /** A stage as `GET /pipeline` returns it (see `StageView`), reduced to what the screens read. */
 export type StageSummary = {
@@ -36,8 +37,10 @@ export const PROMOTION_STATE_LABELS: Record<PromotionState, string> = {
   canceled: 'Canceled',
 }
 
-export const RUN_STATUS_LABELS: Record<PipelineRunStatus, string> = {
+/** Labels for the stored run statuses plus the derived `awaiting_approval` (R7.5). */
+export const RUN_STATUS_LABELS: Record<PipelineRunViewStatus, string> = {
   running: 'Running',
+  awaiting_approval: 'Awaiting approval',
   blocked: 'Blocked',
   failed: 'Failed',
   succeeded: 'Succeeded',
@@ -48,6 +51,12 @@ export const STAGE_STATUS_LABELS: Record<StageStatusValue, string> = {
   not_present: 'Not present',
   in_promotion: 'In promotion',
   deployed: 'Deployed',
+}
+
+/** Labels for a board cell's shown status, including the derived `awaiting_approval` (R7.5). */
+export const STAGE_DISPLAY_LABELS: Record<StageDisplayValue, string> = {
+  ...STAGE_STATUS_LABELS,
+  awaiting_approval: 'Awaiting approval',
 }
 
 export function promotionStateLabel(state: PromotionState): string {
@@ -82,10 +91,8 @@ export function promotionActions(state: PromotionState): PromotionActions {
   }
 }
 
-/** The typed confirmation matches only when it is exactly the destination label (R14.5). */
-export function typedLabelMatches(typed: string, expected: string | null): boolean {
-  return expected !== null && expected !== '' && typed === expected
-}
+/** The typed confirmation matches only when it is exactly the destination label (R14.5, R7.7). */
+export { canConfirm as typedLabelMatches } from '../deployments/confirm'
 
 export type NextPromotion =
   | { ok: true; sourceStage: StageSummary; destStage: StageSummary; storyIds: string[]; production: boolean }
@@ -106,8 +113,25 @@ export function nextPromotion(board: readonly BoardColumn[], stages: readonly St
 }
 
 /** A short status line for a story card: status here plus every stage's status (R23.6). */
-export function cardStatusText(statusHere: StageStatusValue): string {
-  return STAGE_STATUS_LABELS[statusHere]
+export function cardStatusText(displayHere: StageDisplayValue): string {
+  return STAGE_DISPLAY_LABELS[displayHere]
+}
+
+/** Text colour for a shown stage status: amber while in promotion or awaiting approval (R7.5). */
+export function stageDisplayClass(display: StageDisplayValue): string {
+  switch (display) {
+    case 'awaiting_approval':
+      return 'font-medium text-amber-700'
+    case 'in_promotion':
+      return 'text-amber-700'
+    case 'deployed':
+    case 'not_present':
+      return 'text-muted-foreground'
+    default: {
+      const unreachable: never = display
+      return unreachable
+    }
+  }
 }
 
 export function stageLabel(stage: StageSummary | undefined, fallback: string): string {

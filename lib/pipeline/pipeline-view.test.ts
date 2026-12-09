@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { BoardColumn } from './status'
 import {
+  cardStatusText,
   isActivePromotion,
   nextPromotion,
   postPromotionAction,
   promotionActions,
+  RUN_STATUS_LABELS,
+  stageDisplayClass,
   typedLabelMatches,
   type StageSummary,
 } from './pipeline-view'
@@ -22,6 +25,7 @@ const column = (id: string, position: number, storyIds: string[]): BoardColumn =
   cards: storyIds.map((sid) => ({
     story: { id: sid, projectId: 'p', title: sid, startStageId: 'dev', changeList: [], createdAt: '' },
     statusHere: 'deployed' as const,
+    displayHere: 'deployed' as const,
     byStage: [],
   })),
   missing: [],
@@ -107,5 +111,19 @@ describe('postPromotionAction', () => {
     expect(ok).toMatchObject({ ok: true, error: null })
     const failed = await postPromotionAction(async () => Promise.reject(new Error('down')), '/x', undefined, 'Could not start.')
     expect(failed).toMatchObject({ ok: false, error: 'Could not start.' })
+  })
+})
+
+describe('derived awaiting_approval display (R7.5)', () => {
+  it('labels the derived stage and run status', () => {
+    expect(cardStatusText('awaiting_approval')).toBe('Awaiting approval')
+    expect(cardStatusText('in_promotion')).toBe('In promotion')
+    expect(RUN_STATUS_LABELS.awaiting_approval).toBe('Awaiting approval')
+  })
+
+  it('gives awaiting_approval its own style', () => {
+    expect(stageDisplayClass('awaiting_approval')).toContain('font-medium')
+    expect(stageDisplayClass('awaiting_approval')).not.toBe(stageDisplayClass('in_promotion'))
+    expect(stageDisplayClass('deployed')).toBe('text-muted-foreground')
   })
 })

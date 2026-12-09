@@ -1,10 +1,10 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import type { PipelineRunDetail, PromotionWithRun } from '@/lib/pipeline/runs'
+import type { PipelineRunDetail, PromotionListItem } from '@/lib/pipeline/runs'
 import { PromotionDetailView } from './promotion-detail'
 
-const promotion = (over: Partial<PromotionWithRun>): PromotionWithRun => ({
+const promotion = (over: Partial<PromotionListItem>): PromotionListItem => ({
   id: 'P0001',
   projectId: 'p',
   sourceStageId: 's1',
@@ -73,6 +73,29 @@ describe('PromotionDetailView', () => {
     expect(html).toContain('Production')
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Confirm and deploy/)
     expect(html).not.toContain('>Retry<')
+  })
+
+  it('labels an agent-created promotion in the header and not a user-created one (R25.5)', () => {
+    const agent = render({ promotion: promotion({ startedBy: { kind: 'agent', client: 'Claude Code', version: '1.2.0' } }) })
+    expect(agent).toContain('Agent · Claude Code')
+    expect(render({ promotion: promotion({ startedBy: null }) })).not.toContain('agent-badge')
+  })
+
+  it('shows the derived awaiting_approval run status with an approval link and keeps confirm (R7.5)', () => {
+    const html = render({
+      promotion: promotion({ state: 'awaiting_confirmation', latestRunStatus: 'awaiting_approval' }),
+      detail: { ...detail, run: { ...detail.run, status: 'awaiting_approval', mergeResults: [] } },
+      conflicts: [],
+    })
+    expect(html).toContain('data-run-status="awaiting_approval"')
+    expect(html).toContain('R1: <span')
+    expect(html).toContain('Awaiting approval')
+    expect(html).toContain('href="/approvals"')
+    expect(html).toContain('Confirm and deploy')
+  })
+
+  it('shows no approval notice for a stored run status', () => {
+    expect(render({})).not.toContain('Review the approval')
   })
 
   it('explains a blocked environment-branch merge (R14.8)', () => {

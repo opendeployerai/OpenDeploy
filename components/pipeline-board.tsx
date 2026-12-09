@@ -9,10 +9,45 @@ import {
   environmentLabel,
   unavailableReason,
 } from '@/lib/environments/pipeline'
+import { StatusIndicator } from './status-indicator'
 import { ENVIRONMENT_SETTINGS_PATH, useEnvironments } from './use-environments'
 
 type PipelineBoardProps = {
   deployments: DeploymentResource[]
+}
+
+/** Deployments into `environmentId` shown as `awaiting_approval` (R7.4), in id order. */
+export function awaitingApprovalInto(
+  environmentId: string,
+  deployments: readonly DeploymentResource[],
+): DeploymentResource[] {
+  return deployments
+    .filter((d) => d.targetEnvId === environmentId && d.displayStatus === 'awaiting_approval')
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
+
+/** A column's waiting deployments: the derived status with a link to each approval. */
+export function AwaitingApprovalList({ deployments }: { deployments: readonly DeploymentResource[] }) {
+  if (deployments.length === 0) return null
+  return (
+    <ul className="flex flex-col gap-1">
+      {deployments.map((deployment) => (
+        <li key={deployment.id} className="flex min-w-0 items-center gap-2 text-xs">
+          <StatusIndicator status={deployment.displayStatus} />
+          {deployment.approval ? (
+            <Link
+              href={deployment.approval.address}
+              className="truncate text-amber-700 underline underline-offset-4"
+            >
+              {deployment.name}
+            </Link>
+          ) : (
+            <span className="truncate">{deployment.name}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 export function PipelineBoard({ deployments }: PipelineBoardProps) {
@@ -58,6 +93,7 @@ export function PipelineBoard({ deployments }: PipelineBoardProps) {
                 {reason ? (
                   <span className="text-xs text-destructive">Unavailable: {reason}</span>
                 ) : null}
+                <AwaitingApprovalList deployments={awaitingApprovalInto(environment.id, deployments)} />
                 {latest ? (
                   <>
                     <span className="truncate text-sm font-medium text-card-foreground">

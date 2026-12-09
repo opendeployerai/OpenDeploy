@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { useId, useState, type FormEvent } from 'react'
 import useSWR from 'swr'
+import { AgentBadge } from '@/components/agent-badge'
 import { Button } from '@/components/ui/button'
 import {
   buildCommitBody,
@@ -190,8 +191,11 @@ export function StoriesList({
             <li key={story.id} className="flex flex-col gap-3 px-4 py-3">
               <div className="flex flex-wrap items-start gap-3">
                 <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <span className="text-sm font-medium">
-                    <span className="font-mono">{story.id}</span> {story.title}
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium">
+                      <span className="font-mono">{story.id}</span> {story.title}
+                    </span>
+                    <AgentBadge startedBy={story.startedBy} />
                   </span>
                   <span className="text-xs text-muted-foreground">Stage: {stageLabel(story.id)}</span>
                   <span className="break-words font-mono text-xs text-muted-foreground">

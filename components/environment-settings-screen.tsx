@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useId, useState, type FormEvent } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import { ArrowDown, ArrowUp, Check, Copy, RefreshCw } from 'lucide-react'
+import { ApprovalsLink } from '@/components/approvals-link'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -143,6 +144,7 @@ export function EnvironmentSettingsScreen() {
               </p>
             </div>
             <div className="flex items-center gap-3">
+              <ApprovalsLink />
               {data ? (
                 <span className="text-xs text-muted-foreground">
                   Org list read <time dateTime={data.fetchedAt}>{formatTimestamp(data.fetchedAt)}</time>

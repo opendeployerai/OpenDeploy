@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { useState } from 'react'
 import useSWR from 'swr'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,14 @@ import { useEnvironments } from './use-environments'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
 const ACTIVE_POLL_INTERVAL_MS = 1000
+const APPROVALS_PATH = '/approvals'
+
+/** Deployments shown as `awaiting_approval` (queued with a pending Approval_Request, R7.4). */
+export function awaitingApprovalDeployments(
+  deployments: readonly DeploymentResource[],
+): DeploymentResource[] {
+  return deployments.filter((deployment) => deployment.displayStatus === 'awaiting_approval')
+}
 
 type DeploymentsResponse = {
   deployments: DeploymentResource[]
@@ -55,6 +64,7 @@ export function DeploymentConsole() {
       : deployments
   const activeOption =
     FILTER_OPTIONS.find((option) => option.value === filter) ?? FILTER_OPTIONS[0]
+  const awaitingApproval = awaitingApprovalDeployments(deployments)
 
   async function handleStart(id: string) {
     setIsStarting(true)
@@ -114,6 +124,23 @@ export function DeploymentConsole() {
         {error ? (
           <p role="alert" className="text-sm text-destructive">
             Could not load deployments.
+          </p>
+        ) : null}
+        {awaitingApproval.length > 0 ? (
+          <p className="text-sm text-amber-700" data-testid="awaiting-approval-notice">
+            {awaitingApproval.length === 1
+              ? `${awaitingApproval[0].name} is waiting for production approval. `
+              : `${awaitingApproval.length} deployments are waiting for production approval. `}
+            <Link
+              href={
+                awaitingApproval.length === 1 && awaitingApproval[0].approval
+                  ? awaitingApproval[0].approval.address
+                  : APPROVALS_PATH
+              }
+              className="font-medium underline underline-offset-4"
+            >
+              Review approval{awaitingApproval.length === 1 ? '' : 's'}
+            </Link>
           </p>
         ) : null}
         {actionError ? (
