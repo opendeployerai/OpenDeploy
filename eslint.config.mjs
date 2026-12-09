@@ -18,7 +18,7 @@ export default defineConfig([
   ...nextTs,
   {
     files: ['**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}'],
-    ignores: ['lib/storage/sqlite/**', 'lib/storage/index.ts', '**/*.test.ts'],
+    ignores: ['lib/storage/sqlite/**', 'lib/storage/index.ts', '**/*.test.ts', 'mcp/testing/**'],
     rules: {
       'no-restricted-imports': [
         'error',
@@ -27,12 +27,13 @@ export default defineConfig([
     },
   },
   {
-    // The composition root and tests may pick an implementation, but still not SQLite directly.
-    files: ['lib/storage/index.ts', '**/*.test.ts'],
+    // The composition root and tests (including test-only helpers under mcp/testing/)
+    // may pick an implementation, but still not SQLite directly.
+    files: ['lib/storage/index.ts', '**/*.test.ts', 'mcp/testing/**'],
     ignores: ['lib/storage/sqlite/**'],
     rules: {
       'no-restricted-imports': ['error', { paths: sqliteLibraryPaths }],
     },
   },
-  globalIgnores(['.next/**', 'out/**', 'build/**', 'next-env.d.ts']),
+  globalIgnores(['.next/**', 'out/**', 'build/**', 'dist/**', 'next-env.d.ts']),
 ])

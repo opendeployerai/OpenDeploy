@@ -6,14 +6,21 @@
   "engines": {
     "node": ">=24.15"
   },
+  "bin": {
+    "opendeploy": "bin/opendeploy.mjs"
+  },
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
-    "build": "next build",
+    "build": "next build && pnpm build:cli",
+    "build:cli": "node scripts/build-cli.mjs",
+    "docs:mcp": "node scripts/gen-mcp-docs.mjs",
+    "opendeploy": "pnpm build:cli && node bin/opendeploy.mjs",
     "start": "next start -H 127.0.0.1",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.115",
@@ -21,11 +28,13 @@
     "@ai-sdk/openai-compatible": "^3.0.100",
     "@ai-sdk/react": "^4.0.196",
     "@base-ui/react": "^1.5.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@vercel/analytics": "1.6.1",
     "ai": "^7.1.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
+    "jsonc-parser": "^3.3.1",
     "lucide-react": "^1.16.0",
     "next": "16.4.6",
     "react": "^19",
@@ -41,6 +50,7 @@
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "esbuild": "0.28.2",
     "eslint": "^10.16.0",
     "eslint-config-next": "16.4.6",
     "fast-check": "^4.11.0",
