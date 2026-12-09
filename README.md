@@ -162,6 +162,381 @@ The API key is read from the environment on the server only. It is not stored in
 
 The assistant uses the same environments, change list, validation, and deployment logic as the screens, and refers to environments by their saved labels. When asked to deploy to a production org, it only runs the validation and tells you to confirm the deployment on the review screen.
 
+## MCP server
+
+OpenDeploy includes an MCP server, so an AI coding agent (Claude Code, Claude Desktop, Cursor, Kiro, VS Code, or any MCP client) can list environments, build and validate deployments, work with local projects, stories, and pipelines, and deploy. The agent uses the same services, database, and safeguards as the screens. Nothing reaches production without your approval in OpenDeploy.
+
+The server runs on stdio, started by your MCP client. An optional HTTP endpoint is served by the web app. Both read the same `OPENDEPLOY_*` variables as the web app and work whether or not the web app is running. Approvals and the Agent access settings are screens in the web app, so start it (`pnpm dev` or `pnpm start`) to use them.
+
+Agent access is **off** after installation. Turn it on first in **Settings → Agent access** (`/settings/agent`). While it is off, every tool except `get_workflow_guide` and `get_agent_access` returns `agent_access_off`.
+
+### Commands
+
+Build the CLI once with `pnpm build:cli` (or run any command through `pnpm opendeploy`, which builds first). The entry script is `bin/opendeploy.mjs`.
+
+| Command | What it does |
+| --- | --- |
+| `opendeploy mcp` | Starts the MCP server on stdio. MCP clients run this; you do not run it by hand. Only MCP messages go to stdout; logs go to stderr. |
+| `opendeploy mcp config --client <name> [--http]` | Prints the configuration snippet for a client on stdout and the file paths and notes on stderr, so `> file` captures only the JSON. |
+| `opendeploy mcp install --client <name> [--scope user\|project] [--http] [--yes]` | Adds the `opendeploy` entry to the client's configuration file. The default scope is `user`. |
+| `opendeploy mcp token rotate` | Replaces the HTTP token and prints the new one on stdout, once. The previous token stops working. |
+
+Client names: `claude-code`, `claude-desktop`, `cursor`, `kiro`, `vscode`, and `generic` (plain JSON for any other client).
+
+The printed configuration runs Node by absolute path with the absolute path of `bin/opendeploy.mjs`, and sets `OPENDEPLOY_DATA_DIR` and `OPENDEPLOY_ORG_SOURCE` to the values in effect when you ran the command. Run `mcp config` or `mcp install` with the same variables you use for the web app, for example `OPENDEPLOY_ORG_SOURCE=sample` for sample mode. The snippet holds paths from your machine, so do not commit a project or workspace file that contains it.
+
+`mcp install` works like this:
+
+1. It shows the file it will change and the entry it will add (or the old and new entry when it replaces one), then asks `Write this change? [y/N]`. `--yes` skips the question. Without a terminal and without `--yes`, it writes nothing.
+2. Before writing, it copies the existing file to `<file>.opendeploy-backup-<YYYYMMDDHHmmss>` in the same folder.
+3. It changes only the `opendeploy` entry. Comments, formatting, and other servers stay as they were.
+4. Running it again with the same settings prints "already up to date" and writes nothing.
+5. If the file cannot be parsed, it leaves the file unchanged and prints the snippet for you to add by hand.
+
+For Claude Code with `--scope user`, it does not edit `~/.claude.json` (Claude Code rewrites that file itself). It prints a `claude mcp add-json --scope user opendeploy '<json>'` command for you to run instead. Use `--scope project` to write `.mcp.json`.
+
+### Client configuration
+
+The snippets below come from `opendeploy mcp config` with placeholder paths. Replace `/path/to/node` with the output of `node -p process.execPath`, `/path/to/opendeploy` with this repository's folder, and the data folder with your Data_Directory. On Windows, paths in JSON need doubled backslashes, which `mcp config` writes for you. Running `mcp config` yourself is the easiest way to get the exact values.
+
+| Client | Configuration file | Top-level key |
+| --- | --- | --- |
+| Claude Code | project: `.mcp.json` in the repository root; user: run the printed `claude mcp add-json --scope user` command | `mcpServers` |
+| Claude Desktop | macOS `~/Library/Application Support/Claude/claude_desktop_config.json`; Windows `%APPDATA%\Claude\claude_desktop_config.json`; Linux `~/.config/Claude/claude_desktop_config.json` | `mcpServers` |
+| Cursor | user `~/.cursor/mcp.json`; project `.cursor/mcp.json` | `mcpServers` |
+| Kiro | user `~/.kiro/settings/mcp.json`; workspace `.kiro/settings/mcp.json` (the workspace file wins) | `mcpServers` |
+| VS Code | workspace `.vscode/mcp.json`; user: run the command "MCP: Open User Configuration" | `servers` |
+| Generic | your client's own file | `mcpServers` |
+
+Claude Desktop installed from the Microsoft Store can read a virtualized copy of its file. If editing the path above has no effect, open the file with Settings → Developer → Edit Config.
+
+**Claude Code** (`.mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "/path/to/node",
+      "args": [
+        "/path/to/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/home/you/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+```
+
+**Claude Desktop** (`claude_desktop_config.json`). Claude Desktop supports stdio only, so `--http` is refused for it.
+
+```json
+{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "/path/to/node",
+      "args": [
+        "/path/to/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/home/you/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+```
+
+**Cursor** (`~/.cursor/mcp.json` or `.cursor/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "/path/to/node",
+      "args": [
+        "/path/to/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/home/you/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+```
+
+**Kiro** (`~/.kiro/settings/mcp.json` or `.kiro/settings/mcp.json`):
+
+```json
+{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "/path/to/node",
+      "args": [
+        "/path/to/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/home/you/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      },
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
+```
+
+**VS Code** (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "/path/to/node",
+      "args": [
+        "/path/to/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/home/you/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+```
+
+**Generic**: the Claude Desktop shape above (`command`, `args`, `env` under `mcpServers.opendeploy`), added to your client's own file.
+
+#### Kiro: auto-approve read-only tools
+
+Kiro asks before every tool call while `autoApprove` is empty, and OpenDeploy leaves it empty. If you want fewer prompts, add the tools that change nothing (those with `readOnlyHint` in the tool table below):
+
+```json
+"autoApprove": [
+  "list_environments", "list_changes", "list_deployments", "get_deployment",
+  "get_change_diff", "list_projects", "list_local_changes", "read_project_file",
+  "get_repository_status", "list_branches", "get_file_diff",
+  "list_user_stories", "get_user_story", "list_pipelines", "get_pipeline",
+  "list_missing_stories", "get_promotion", "get_approval_request",
+  "list_approval_requests", "get_settings", "get_agent_access",
+  "get_workflow_guide", "get_job", "wait_for_job"
+]
+```
+
+Keep tools that change things out of the list. For them, Kiro's prompt is the only check before a commit, a push, or a deployment to a non-production org.
+
+### HTTP endpoint
+
+Use HTTP for clients that connect to a URL instead of starting a command. It is off by default, and `/mcp` answers 404 while it is off.
+
+1. Start the web app and open **Settings → Agent access** (`/settings/agent`).
+2. Turn on **HTTP**. The first time, OpenDeploy creates a token and shows it once, next to the matching client snippet. Copy it then; OpenDeploy stores only a hash and cannot show it again.
+3. Print the HTTP snippet with `opendeploy mcp config --client <name> --http`, or copy it from **Connect a client** on the same screen. The address is `http://127.0.0.1:<port>/mcp`, on the web app's own port (3000 by default, or `PORT`).
+4. Give the token to the client as the snippet says.
+
+The snippets never contain the token. Each client uses its own secret mechanism:
+
+| Client | Where the token goes |
+| --- | --- |
+| Claude Code | the `OPENDEPLOY_MCP_TOKEN` environment variable, read as `${OPENDEPLOY_MCP_TOKEN}` |
+| Cursor | the `OPENDEPLOY_MCP_TOKEN` environment variable, read as `${env:OPENDEPLOY_MCP_TOKEN}` |
+| VS Code | a password prompt the first time the server starts; VS Code stores it |
+| Kiro, Generic | replace the `<OPENDEPLOY_MCP_TOKEN>` placeholder in the file; do not commit that file |
+| Claude Desktop | not supported; use stdio |
+
+Example for Claude Code (`opendeploy mcp config --client claude-code --http`):
+
+```json
+{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer ${OPENDEPLOY_MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+Tokens look like `odmcp_` followed by 43 characters (256 random bits). To replace a lost or leaked token, click **Rotate token** on the Agent access screen or run `opendeploy mcp token rotate`. The new token is shown once, and the old one is rejected on the next request, so update every HTTP client. The token and the `Authorization` header are kept out of logs, the activity log, error messages, and tool results.
+
+Request rules for `/mcp`:
+
+| Request | Answer |
+| --- | --- |
+| Host is not `127.0.0.1:<port>` or `localhost:<port>` | 403 |
+| HTTP is off | 404 |
+| `Origin` header present and not the web app's own origin | 403, even with a valid token |
+| Missing or wrong `Authorization: Bearer <token>` | 401 with no body |
+| Valid token and no `Origin` header | accepted |
+
+At most 8 HTTP sessions are open at once; a ninth gets `rate_limited` with a retry time. A session idle for 30 minutes is closed. Turning HTTP off closes open HTTP sessions within 5 seconds.
+
+### Agent access levels
+
+The Agent access screen sets one level for each environment and each local project. When you turn Agent access on, every environment and project without a level gets **Full, production needs approval**; so does a project an agent creates or registers. Lower the levels you want restricted. Changes apply on the agent's next call, with no restart.
+
+A call's level is the lowest level of every environment and project it reads or changes. For example, a deployment from a sandbox at `full-with-approval` to an org at `read-only` runs at `read-only`.
+
+| Level | What the agent can do |
+| --- | --- |
+| `off` (Off, hidden from agents) | Nothing. The environment or project is left out of results, and calls that name it get `not_found`. |
+| `read-only` (Read only) | Tools that change nothing (`readOnlyHint` in the tool table). |
+| `non-production` (Non-production changes) | Also local changes (projects, commits, branches, stories), pushes, and validations, deployments, and promotions to non-production targets. Canceling a job or deployment is allowed on any target, including production, because canceling only reduces risk. |
+| `full-with-approval` (Full, production needs approval) | Also check-only validations against production. Deployments to production and promotions into a production stage wait for your approval. |
+
+A call above its level gets `permission_denied`, naming the environment or project and its level. Only you can change levels or turn Agent access on, from the screen; no tool can. The same screen lists open sessions and sets how long the audit log is kept.
+
+### Approvals
+
+An agent cannot deploy to production or promote into a production stage on its own:
+
+1. The agent validates the deployment (check-only). Without a successful validation of the current selection, `deploy` returns `validation_required`.
+2. The agent calls `deploy` (or a promotion reaches a production stage). OpenDeploy creates an approval request and the call returns `awaiting_approval` with the request id, a job id, and the approval address. Asking again returns the same request.
+3. The **Approvals** link in the header shows a count of pending requests. Open it (`/approvals`), review the changes, validation, and test level, and type the target environment's label to approve, or reject.
+4. On approval, OpenDeploy checks that nothing changed and starts the deployment through the usual gate, with RunLocalTests and quick deploy when eligible. The agent sees the result through `wait_for_job` or `get_deployment`.
+
+A request expires 24 hours after it was made. It becomes invalid if the selection, validation, target, test level, or promotion branch changes before you approve. In both cases the agent validates and calls `deploy` again. Rejecting leaves the deployment queued and fails a promotion with "rejected by the Local_User". No tool approves, rejects, or answers a request; an agent can only cancel a pending request its own client made, with `cancel_approval_request`. Production deployments you start from the screens keep the typed-label confirmation and create no request.
+
+**Approve in the MCP client** (off by default) lets you approve by typing the label into a prompt your MCP client shows, when the client supports elicitation. Some clients let an agent answer prompts automatically, so a label typed there is weaker proof than one typed in OpenDeploy. Any other answer leaves the request pending for the Approvals screen.
+
+### Assistant and agent permissions
+
+The in-app assistant (Ask AI) and an MCP agent follow separate rules:
+
+| Area | In-app assistant | MCP agent |
+| --- | --- | --- |
+| Reads | Environments, changes, deployments, projects, local changes, Git status, stories, pipeline stages, and promotion status. | Everything in the `readOnlyHint` tools of the tool table, at `read-only` or higher. Environments and projects at `off` are hidden. |
+| Deployments (non-production) | Creates a deployment, selects changes, validates, and deploys from an org when you ask. A deployment from a local project only gets a validation; you start it on the review screen. | Creates, selects, validates, deploys, and cancels, at `non-production` or higher, from an org or a local project. |
+| Production deployments | Runs only the check-only validation. You confirm the deployment on the review screen by typing the label. | Validates at `full-with-approval`. `deploy` creates an approval request and waits for you. |
+| Approvals | None. | Reads requests and cancels its own pending ones. No tool approves or rejects. |
+| Git | Reads branches, remotes, and status. Creating a story creates its feature branch. No commit, push, pull, or switch. | Commits, creates and switches branches, fetches, pulls, and pushes, at `non-production` or higher. The safety rules in [Version control](#version-control) apply to both. |
+| Pipelines and promotions | Reads stages and promotion status, and creates a story. Cannot promote, back-promote, or retry. | Promotes, back-promotes, and retries at `non-production` or higher. Promotion into a production stage waits for approval. |
+| Settings (Agent access, tokens, `OPENDEPLOY_ORG_SOURCE`) | None. | Reads its own levels (`get_agent_access`) and the org source, change window, and MCP-client approval switch (`get_settings`). Cannot change Agent access, levels, tokens, the org source, or any safeguard. |
+
+Agent access, its levels, and approval requests apply only to calls through the MCP server. They never change what the screens or the in-app assistant may do. `mcp/safety.test.ts` checks this.
+
+### Sample mode with MCP
+
+With `OPENDEPLOY_ORG_SOURCE=sample` in the client configuration, the MCP server uses the sample orgs, project, and pipeline described in [Sample mode](#sample-mode) and [Sample mode and Git](#sample-mode-and-git), and never starts `sf`. The environments are Dev, QA, UAT, and Production; Production (`sample-prod`) counts as production, so approvals work as above. The server's instructions to the agent start with "Sample data is in use: no Salesforce org is contacted." Only sample-mode records are visible, as in the screens.
+
+### Manual checklist for real clients
+
+Run this before relying on a build with a given client. Use sample mode for steps 1 to 6, so no org changes.
+
+1. **Connect.** For each client you use (Claude Code, Claude Desktop, Cursor, Kiro, VS Code), add the server with `opendeploy mcp install --client <name>` or the snippet above, restart or reload the client, and check that it shows `opendeploy` as connected.
+2. **List tools.** The client lists the tools in the table below. With Agent access off, a call such as `list_environments` returns `agent_access_off`; turn Agent access on and it lists Dev, QA, UAT, and Production.
+3. **Guide.** Ask the agent to call `get_workflow_guide` and check that it describes the flow for sample mode.
+4. **Deploy to QA.** Ask the agent to create a deployment from Dev to QA, select changes, validate, and deploy. It finishes without an approval, and the deployment shows on the dashboard.
+5. **Deploy to Production.** Ask for the same from Dev to Production. The agent validates, then `deploy` returns `awaiting_approval` with an `/approvals/<id>` address, and the Approvals badge shows 1.
+6. **Approve.** Open the request, type `Production`, and approve. The agent's `wait_for_job` reports the deployment finished.
+7. **HTTP.** Turn on HTTP, copy the token, configure one client with `--http`, and repeat step 2. Then rotate the token and check that the client gets 401 until you give it the new one.
+
+The table below is generated from the tool catalog. Run `pnpm docs:mcp` after changing a tool.
+
+<!-- mcp-tools:start -->
+
+| Tool | Group | What it changes | Annotations set to true |
+| --- | --- | --- | --- |
+| `list_environments` | environment | Changes nothing (reads the local list of authorized orgs and does not contact Salesforce). | `readOnlyHint`, `idempotentHint` |
+| `list_changes` | environment | Changes nothing (queries the org read-only). | `readOnlyHint`, `idempotentHint`, `openWorldHint` |
+| `list_deployments` | deployment | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_deployment` | deployment | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `create_deployment` | deployment | Changes the Local_Database only; nothing reaches an org. | none |
+| `select_changes` | deployment | Changes the Local_Database only (reads the source org listing). | `idempotentHint`, `openWorldHint` |
+| `validate_deployment` | deployment | Changes nothing in the org (check-only) and records the result in the Local_Database. | `openWorldHint` |
+| `deploy` | deployment | Changes metadata in the target org. | `destructiveHint`, `openWorldHint` |
+| `cancel_deployment` | deployment | Changes the org job and the Local_Database. | `idempotentHint`, `openWorldHint` |
+| `compare_deployment` | deployment | Changes nothing in either org (retrieves into a temporary folder). | `openWorldHint` |
+| `get_change_diff` | deployment | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `list_projects` | project | Changes nothing (reads the local registry and the project folders). | `readOnlyHint`, `idempotentHint` |
+| `create_project` | project | Changes the local disk and the project registry; does not contact an org. | none |
+| `register_project` | project | Changes only the project registry; no files are written. | none |
+| `retrieve_to_project` | project | Changes project files; reads the org and changes nothing in it. | `destructiveHint`, `openWorldHint` |
+| `list_local_changes` | project | Changes nothing (reads the project folder and Git status). | `readOnlyHint`, `idempotentHint` |
+| `read_project_file` | project | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_repository_status` | git | Changes nothing (reads the local Git_Repository). | `readOnlyHint`, `idempotentHint` |
+| `list_branches` | git | Changes nothing (reads the local Git_Repository). | `readOnlyHint`, `idempotentHint` |
+| `get_file_diff` | git | Changes nothing (reads the local Git_Repository). | `readOnlyHint`, `idempotentHint` |
+| `commit_files` | git | Changes the Git_Repository (a new commit). | `destructiveHint` |
+| `create_branch` | git | Changes the Git_Repository (a new branch and the checkout). | none |
+| `switch_branch` | git | Changes the Git_Repository (the checkout and project files). | `idempotentHint` |
+| `fetch_remote` | git | Changes only remote-tracking refs in the Git_Repository; no branch or file changes. | `idempotentHint`, `openWorldHint` |
+| `pull_branch` | git | Changes the Git_Repository and project files. | `destructiveHint`, `idempotentHint`, `openWorldHint` |
+| `push_branch` | git | Changes the Remote and the upstream setting. | `destructiveHint`, `idempotentHint`, `openWorldHint` |
+| `list_user_stories` | story | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_user_story` | story | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `create_user_story` | story | Changes the local repository only (no push, no org). | none |
+| `commit_to_user_story` | story | Changes the local repository and may push to the Remote; reads the org only. | `destructiveHint`, `openWorldHint` |
+| `list_pipelines` | pipeline | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_pipeline` | pipeline | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `list_missing_stories` | pipeline | Changes nothing (reads the local Git_Repository). | `readOnlyHint`, `idempotentHint` |
+| `promote_user_stories` | pipeline | Changes the Git_Repository, the Remote when one is set, metadata in the stage's org, and the Local_Database. | `destructiveHint`, `openWorldHint` |
+| `back_promote_user_stories` | pipeline | Changes the Git_Repository, the Remote when one is set, metadata in the stage's org, and the Local_Database. | `destructiveHint`, `openWorldHint` |
+| `retry_promotion` | pipeline | Changes the Git_Repository, the Remote when one is set, metadata in the stage's org, and the Local_Database. | `destructiveHint`, `openWorldHint` |
+| `get_promotion` | pipeline | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_approval_request` | approval | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `list_approval_requests` | approval | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `cancel_approval_request` | approval | Changes the Local_Database only (the request status and the audit log). | `idempotentHint` |
+| `get_settings` | approval | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_agent_access` | meta | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_workflow_guide` | meta | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_job` | job | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `wait_for_job` | job | Changes nothing and does not stop the job. | `readOnlyHint`, `idempotentHint` |
+| `cancel_job` | job | Changes the org job and the Local_Database. | `idempotentHint`, `openWorldHint` |
+
+<!-- mcp-tools:end -->
+
+### Error codes
+
+Every failed tool call returns one of these codes with a message and a next action. The table below is generated from `mcp/errors.ts`. Run `pnpm docs:mcp` after changing a code.
+
+<!-- mcp-errors:start -->
+
+| Error_Code | Message | Next action |
+| --- | --- | --- |
+| `agent_access_off` | Agent access is off in OpenDeploy. | ask the Local_User to turn on Agent access at `<settings address>` |
+| `permission_denied` | &lt;label&gt; is at level &lt;level&gt;; this tool needs &lt;needs&gt;. | only the Local_User can raise the level for `<label>` in Settings → Agent access |
+| `invalid_input` | Invalid input: &lt;field&gt;: &lt;reason&gt;. | fix the named fields and call again |
+| `not_found` | &lt;kind&gt; "&lt;label or id&gt;" was not found. Valid labels: &lt;list&gt;. | call `list_environments`, `list_projects`, or the matching list tool |
+| `not_available` | &lt;area&gt; tools need local-projects-and-version-control, which is not set up. | use the org-to-org flow in `get_workflow_guide` |
+| `validation_required` | No successful Check_Only_Validation of the current selection. | call `validate_deployment` |
+| `awaiting_approval` | Waiting for the Local_User to approve &lt;action&gt; on &lt;target&gt;. | ask the user to approve in OpenDeploy at `<approval address>` |
+| `approval_rejected` | The Local_User rejected approval &lt;id&gt;. | ask the Local_User, or change the selection and call `deploy` again |
+| `approval_expired` | Approval &lt;id&gt; expired after 24 hours. | call `validate_deployment`, then `deploy` again |
+| `approval_invalidated` | Approval &lt;id&gt; no longer matches the deployment (&lt;field&gt; changed). | call `validate_deployment`, then `deploy` again |
+| `environment_unavailable` | Environment "&lt;label&gt;" is not available: &lt;removed, not authorized, or disconnected&gt;. | ask the Local_User to run `<login command>` (omitted for a removed Environment) |
+| `target_busy` | Deployment "&lt;name&gt;" is already running on &lt;target&gt;. | call `wait_for_job` on that deployment's job, or `cancel_deployment` |
+| `project_busy` | Project &lt;label&gt; is busy with &lt;operation&gt;. | call `wait_for_job`, then try again |
+| `working_tree_dirty` | Uncommitted changes would be overwritten: &lt;files&gt;. | commit or discard those files with your own tools, then call again |
+| `merge_conflict` | Merge conflict in &lt;files&gt; for stories &lt;ids&gt;. | for promotions: resolve the conflict on the Promotion_Branch, commit, then call `retry_promotion`; otherwise: resolve the conflict, commit, then call `pull_branch` again |
+| `protected_branch` | &lt;branch&gt; is an Environment_Branch; agents cannot &lt;action&gt; on it. | use a User_Story's Feature_Branch, or `promote_user_stories` |
+| `path_not_allowed` | &lt;path&gt; is outside the project or is a protected file. | read a path inside the project's package directories |
+| `git_identity_missing` | Git user name or email is not set for project &lt;label&gt;. | ask the Local_User to set the Git identity in OpenDeploy, then call again |
+| `git_auth_failed` | The Remote rejected the credentials. | ask the Local_User to fix Git credentials for `<remote>` |
+| `git_failed` | Git &lt;operation&gt; failed: &lt;redacted message&gt;. | per `details.kind`: install Git (`not_installed`), call `pull_branch`, then retry (`non_fast_forward`), add a Remote in OpenDeploy (`no_remote`), set an upstream with `push_branch` and `remote` (`no_upstream`), retry (`timeout`), otherwise read the message and fix the cause |
+| `cli_not_installed` | The Salesforce CLI is not installed or could not be found. | ask the Local_User to install it (`<install url>`) or set `OPENDEPLOY_SF_PATH` |
+| `cli_timeout` | The Salesforce CLI did not respond in time. | retry once; if it repeats, tell the Local_User |
+| `cli_failed` | The Salesforce CLI command failed: &lt;redacted message&gt;. | read the message; fix the input or tell the Local_User |
+| `idempotency_conflict` | Idempotency key &lt;key&gt; was used with different arguments or another tool. | use a new idempotencyKey for a different call |
+| `rate_limited` | Limit reached: &lt;4 calls at a time, 2 waits, 30 changes a minute, or 8 HTTP sessions&gt;. | wait `<retryAfterSeconds>` seconds, then call again |
+| `result_too_large` | The result is &lt;n&gt; KB; the limit is 64 KB. | read it in pages with `<fullAt>` |
+| `internal_error` | Something went wrong in OpenDeploy: &lt;redacted message&gt;. | retry once; if it repeats, tell the Local_User and check the OpenDeploy log |
+
+<!-- mcp-errors:end -->
+
 ## Production safeguards
 
 An environment counts as production when the CLI reports its org as neither a sandbox nor a scratch org. The label and alias are not used. For a production target:
