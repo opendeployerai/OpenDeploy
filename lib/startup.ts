@@ -11,7 +11,14 @@
  * 5. Prune stale promotion worktrees, then resume every promotion left in the
  *    middle of a step (`pruneAtStartup` and `resumeAll`, R14, R15). A failure
  *    here is logged and does not stop the server.
- * 6. Start the Job_Monitor, which resumes tracking stored job ids (Req 10.10).
+ * 6. Start the LeaseKeeper (`ownerKind: 'web'`). While this process owns the
+ *    Monitor_Lease it runs the Job_Monitor, which resumes tracking stored job
+ *    ids (Req 10.10, R4.3 to R4.8).
+ *
+ *    Then start the agent background services (`startAgentBackground`): the
+ *    approval and Agent_Job sweeps as lease-owner duties, the audit retention
+ *    sweep at start and every 24 h (R23.6), and the change detector. A
+ *    failure here is logged and does not stop the server.
  *
  * 7. Start the auto-validate loop (R18). It fetches and records offers only for
  *    stages that have auto-validate on, never validates or deploys by itself,
@@ -33,8 +40,9 @@
 import { mkdir, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 
+import { startAgentBackground, type AgentBackground } from '../mcp/background'
 import { ConfigError, getConfig, type AppConfig } from './config'
-import { startJobMonitor, type JobMonitor } from './deployments/job-monitor'
+import { startLeaseKeeper, type LeaseKeeper } from './deployments/monitor-lease'
 import { createAutoValidatePoller, startAutoValidateLoop, type AutoValidateLoop, type AutoValidatePoller } from './pipeline/auto-validate'
 import { createPromotionRunner } from './pipeline/promotion-runner'
 import { seedSampleGit, type SampleSeedResult } from './pipeline/sample'
@@ -45,7 +53,12 @@ import { DatabaseTooNewError, getStorage, MigrationFailedError, type Storage } f
 export type StartupDeps = {
   loadConfig?: () => AppConfig
   openStorage?: () => Storage
-  startMonitor?: () => JobMonitor
+  /**
+   * Starts the LeaseKeeper, which runs the Job_Monitor only while this process
+   * owns the Monitor_Lease (R4.3 to R4.8). Defaults to the process-wide keeper
+   * with `ownerKind: 'web'`. A rejection stops the server.
+   */
+  startLease?: (storage: Storage) => Promise<LeaseKeeper>
   /**
    * Starts the auto-validate loop (R18). It only fetches and records offers, and
    * does nothing unless a stage has auto-validate on. Defaults to the shared loop.
@@ -55,6 +68,12 @@ export type StartupDeps = {
   pruneWorktrees?: (storage: Storage, config: AppConfig) => Promise<void>
   /** Resumes interrupted promotions. Defaults to the Promotion_Runner's `resumeAll`. */
   resumePromotions?: (storage: Storage, config: AppConfig) => Promise<void>
+  /**
+   * Starts the agent background services (approval and job sweeps while the
+   * lease is owned, the audit retention sweep, the change detector; R23.6).
+   * Defaults to `startAgentBackground`. A failure only warns.
+   */
+  startBackground?: (lease: LeaseKeeper, storage: Storage, config: AppConfig) => Promise<AgentBackground>
   /** Seeds the sample-mode Git repository (R16). Defaults to `seedSampleGit`, which only acts in `sample` mode. */
   seedSample?: (storage: Storage, config: AppConfig) => Promise<SampleSeedResult | null>
   /** Milliseconds since the epoch. Defaults to `Date.now`. */
@@ -66,7 +85,10 @@ export type StartupDeps = {
 export type StartupResult = {
   config: AppConfig
   storage: Storage
-  monitor: JobMonitor
+  /** The Monitor_Lease keeper; the Job_Monitor runs while `lease.isOwner`. */
+  lease: LeaseKeeper
+  /** The agent background services, or null when they could not start. */
+  background: AgentBackground | null
   /** The auto-validate loop, or null when it could not start. */
   autoValidate: AutoValidateLoop | null
   /** The sample-mode Git seeding outcome, or null when it was not attempted or threw. */
@@ -128,7 +150,7 @@ export async function cleanStaleStaging(
 export async function startServer(deps: StartupDeps = {}): Promise<StartupResult> {
   const loadConfig = deps.loadConfig ?? getConfig
   const openStorage = deps.openStorage ?? getStorage
-  const startMonitor = deps.startMonitor ?? (() => startJobMonitor())
+  const startLease = deps.startLease ?? ((s: Storage) => startLeaseKeeper({ ownerKind: 'web', storage: () => s }))
   const now = deps.now ?? Date.now
   const warn = deps.warn ?? ((message, error) => console.warn(`[opendeploy] ${message}`, error ?? ''))
 
@@ -164,7 +186,14 @@ export async function startServer(deps: StartupDeps = {}): Promise<StartupResult
     return null
   })
   if (sampleGit?.status === 'failed') warn(`Could not seed the sample version control repository. ${sampleGit.message}`)
-  const monitor = startMonitor()
+  const lease = await startLease(storage)
+  const startBackground =
+    deps.startBackground ??
+    ((l: LeaseKeeper, s: Storage, c: AppConfig) => startAgentBackground({ keeper: l, storage: s, mode: () => c.orgSource }))
+  const background = await startBackground(lease, storage, config).catch((error) => {
+    warn('Could not start the agent background services.', error)
+    return null
+  })
   let autoValidate: AutoValidateLoop | null = null
   let shared: AutoValidatePoller | undefined
   try {
@@ -174,7 +203,7 @@ export async function startServer(deps: StartupDeps = {}): Promise<StartupResult
   } catch (error) {
     warn('Could not start auto-validate.', error)
   }
-  return { config, storage, monitor, autoValidate, sampleGit, removedStagingFolders }
+  return { config, storage, lease, background, autoValidate, sampleGit, removedStagingFolders }
 }
 
 /** A one-line message naming why the server could not start. */

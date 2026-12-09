@@ -11,7 +11,8 @@ import path from 'node:path'
 import { DEPLOY_STEPS, STEP_DURATION_MS, type LegacyEnvironmentId } from '../deployment-types'
 import { resolveProjectPath } from '../projects/path'
 import { getOrgBody, getSourceChanges } from '../source-org'
-import type { TestLevel } from '../storage/types'
+import { getStorage } from '../storage'
+import type { Storage, TestLevel } from '../storage/types'
 import { assertKnownOrg, formatChangeId, isValidMetadataId } from './args'
 import {
   OrgGatewayError,
@@ -246,19 +247,55 @@ async function countComponents(dir: string): Promise<number> {
   return keys.size
 }
 
+/**
+ * Where simulated-job cancel times live (R4.12). Job ids encode everything else,
+ * so this is the only state a sample job has.
+ */
+export interface SampleCancellationStore {
+  /** Canceled-at in epoch ms, or null when the job was never canceled. */
+  get(jobId: string): Promise<number | null>
+  /** Records a cancel time. The first write wins; later writes leave it unchanged. */
+  set(jobId: string, canceledAt: number): Promise<void>
+}
+
+/** A process-local store, for tests that do not want a Local_Database. */
+export function createMemoryCancellationStore(): SampleCancellationStore {
+  const canceled = new Map<string, number>()
+  return {
+    get: async (jobId) => canceled.get(jobId) ?? null,
+    set: async (jobId, canceledAt) => {
+      if (!canceled.has(jobId)) canceled.set(jobId, canceledAt)
+    },
+  }
+}
+
+/**
+ * The default store: `storage.sampleJobs` in the Local_Database, so a cancel issued in one
+ * process (the web server or the MCP server) is reported by the other. The storage is looked
+ * up on each call, so it follows `setStorageForTests`.
+ */
+export function createStorageCancellationStore(storage: () => Storage = getStorage): SampleCancellationStore {
+  return {
+    get: (jobId) => storage().sampleJobs.getCanceledAt(jobId),
+    set: (jobId, canceledAt) => storage().sampleJobs.setCanceled(jobId, canceledAt),
+  }
+}
+
 export type SampleOrgGatewayOptions = {
   /** Milliseconds since the epoch. Defaults to `Date.now`. */
   now?: () => number
+  /** Where cancel times are kept. Defaults to `storage.sampleJobs` in the Local_Database. */
+  cancellations?: SampleCancellationStore
 }
 
 export class SampleOrgGateway implements OrgGateway {
   readonly mode = 'sample' as const
   private readonly now: () => number
-  /** Cancel times by job id. Cancels are kept in memory for the server's lifetime. */
-  private readonly canceled = new Map<string, number>()
+  private readonly cancellations: SampleCancellationStore
 
   constructor(options: SampleOrgGatewayOptions = {}) {
     this.now = options.now ?? Date.now
+    this.cancellations = options.cancellations ?? createStorageCancellationStore()
   }
 
   async listOrgs(): Promise<AuthorizedOrg[]> {
@@ -389,7 +426,7 @@ export class SampleOrgGateway implements OrgGateway {
     if (!validation || validation.kind !== 'validate') {
       throw gatewayError('InvalidJobId', 'The job id is not a validation started in sample mode.')
     }
-    if (this.statusAt(input.validationJobId, validation) !== 'Succeeded') {
+    if ((await this.statusAt(input.validationJobId, validation)) !== 'Succeeded') {
       throw gatewayError('ValidationNotSucceeded', 'Quick deploy needs a validation that succeeded.')
     }
     // A quick deploy reuses the validation's test run, so it runs no tests.
@@ -399,11 +436,11 @@ export class SampleOrgGateway implements OrgGateway {
   async report(input: { targetOrg: string; jobId: string }): Promise<DeployReport> {
     this.resolveOrg(input.targetOrg)
     const job = this.parseJob(input.jobId)
-    const canceledAt = this.canceled.get(input.jobId)
+    const canceledAt = await this.cancellations.get(input.jobId)
     const at = canceledAt ?? this.now()
     const elapsed = Math.max(0, at - job.startedAt)
     const progress = progressAt(job, elapsed)
-    const status = canceledAt !== undefined ? 'Canceled' : progress.status
+    const status = canceledAt !== null ? 'Canceled' : progress.status
 
     return {
       status,
@@ -422,11 +459,12 @@ export class SampleOrgGateway implements OrgGateway {
   async cancel(input: { targetOrg: string; jobId: string }): Promise<void> {
     this.resolveOrg(input.targetOrg)
     const job = this.parseJob(input.jobId)
-    if (this.canceled.has(input.jobId)) return
+    if ((await this.cancellations.get(input.jobId)) !== null) return
     const now = this.now()
     // A job that already finished stays finished.
     if (now - job.startedAt >= SAMPLE_RUN_DURATION_MS) return
-    this.canceled.set(input.jobId, Math.max(now, job.startedAt))
+    // First write wins in the store, so a concurrent cancel from another process keeps its time.
+    await this.cancellations.set(input.jobId, Math.max(now, job.startedAt))
   }
 
   private async startJob(kind: 'validate' | 'deploy', input: JobInput): Promise<{ jobId: string }> {
@@ -448,8 +486,8 @@ export class SampleOrgGateway implements OrgGateway {
     return job
   }
 
-  private statusAt(jobId: string, job: SampleJob): DeployReport['status'] {
-    if (this.canceled.has(jobId)) return 'Canceled'
+  private async statusAt(jobId: string, job: SampleJob): Promise<DeployReport['status']> {
+    if ((await this.cancellations.get(jobId)) !== null) return 'Canceled'
     return progressAt(job, Math.max(0, this.now() - job.startedAt)).status
   }
 

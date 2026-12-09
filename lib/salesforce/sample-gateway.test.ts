@@ -14,7 +14,13 @@ import * as childProcess from 'node:child_process'
 import { STEP_DURATION_MS } from '../deployment-types'
 import { UnknownOrgError } from './args'
 import { OrgGatewayError } from './gateway'
-import { SAMPLE_RUN_DURATION_MS, SampleOrgGateway } from './sample-gateway'
+import { SqliteStorage } from '../storage/sqlite'
+import {
+  SAMPLE_RUN_DURATION_MS,
+  SampleOrgGateway,
+  createMemoryCancellationStore,
+  createStorageCancellationStore,
+} from './sample-gateway'
 
 const START = Date.parse('2026-12-06T12:00:00.000Z')
 const LISTING = { windowDays: 30, now: new Date(START) }
@@ -25,7 +31,7 @@ let gateway: SampleOrgGateway
 
 beforeEach(async () => {
   clock = START
-  gateway = new SampleOrgGateway({ now: () => clock })
+  gateway = new SampleOrgGateway({ now: () => clock, cancellations: createMemoryCancellationStore() })
   dir = await mkdtemp(path.join(tmpdir(), 'sample-gateway-'))
 })
 
@@ -136,7 +142,10 @@ describe('simulated jobs', () => {
 
   it('keeps reporting a job from its id alone, as after a restart', async () => {
     const { jobId } = await startedDeploy('NoTestRun')
-    const restarted = new SampleOrgGateway({ now: () => START + SAMPLE_RUN_DURATION_MS })
+    const restarted = new SampleOrgGateway({
+      now: () => START + SAMPLE_RUN_DURATION_MS,
+      cancellations: createMemoryCancellationStore(),
+    })
     expect(await restarted.report({ targetOrg: 'sample-qa', jobId })).toMatchObject({
       status: 'Succeeded',
       numberTestsTotal: 0,
@@ -159,6 +168,33 @@ describe('simulated jobs', () => {
       checkOnly: false,
       numberComponentsTotal: 1,
     })
+  })
+
+  it('reports a cancel made through another gateway on the same database (R4.12)', async () => {
+    const dbPath = path.join(dir, 'opendeploy.db')
+    // Two connections to one file, as the web server and the MCP server would hold.
+    const first = new SqliteStorage({ path: dbPath })
+    const second = new SqliteStorage({ path: dbPath })
+    try {
+      gateway = new SampleOrgGateway({ now: () => clock, cancellations: createStorageCancellationStore(() => first) })
+      const other = new SampleOrgGateway({ now: () => clock, cancellations: createStorageCancellationStore(() => second) })
+      const { jobId } = await startedDeploy()
+      const canceledAt = START + 2 * STEP_DURATION_MS + 100
+      clock = canceledAt
+      await gateway.cancel({ targetOrg: 'sample-qa', jobId })
+
+      clock = START + 10 * SAMPLE_RUN_DURATION_MS
+      expect(await other.report({ targetOrg: 'sample-qa', jobId })).toMatchObject({
+        status: 'Canceled',
+        numberComponentsDeployed: 2,
+      })
+      // A later cancel from the second gateway keeps the first time.
+      await other.cancel({ targetOrg: 'sample-qa', jobId })
+      expect(await second.sampleJobs.getCanceledAt(jobId)).toBe(canceledAt)
+    } finally {
+      first.close()
+      second.close()
+    }
   })
 
   it('rejects job ids it did not create', async () => {

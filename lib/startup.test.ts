@@ -5,8 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
+import { stopAgentBackground } from '../mcp/background'
+import { resetProcessChangeDetector } from '../mcp/subscriptions'
 import { ConfigError, parseConfig, resetConfigForTests } from './config'
 import { stopJobMonitor } from './deployments/job-monitor'
+import { stopLeaseKeeper, type LeaseKeeper } from './deployments/monitor-lease'
 import { stopAutoValidateLoop } from './pipeline/auto-validate'
 import { STALE_AFTER_MS, stagingRoot } from './salesforce/staging'
 import { startServer, formatStartupError, registerNodeServer } from './startup'
@@ -32,6 +35,9 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  stopAgentBackground()
+  resetProcessChangeDetector()
+  await stopLeaseKeeper()
   stopJobMonitor()
   stopAutoValidateLoop()
   resetStorageForTests()
@@ -46,8 +52,16 @@ afterEach(async () => {
 // Sample seeding is covered by lib/pipeline/sample.test.ts; these tests skip it.
 const quiet = { warn: () => undefined, seedSample: async () => null }
 
+const fakeLease: LeaseKeeper = {
+  ownerId: 'fake',
+  isOwner: true,
+  start: async () => undefined,
+  release: async () => undefined,
+  whileOwner: () => () => undefined,
+}
+
 describe('startServer', () => {
-  it('creates the Data_Directory and the database, and starts the Job_Monitor (Req 1.7, 2.2, 10.10)', async () => {
+  it('creates the Data_Directory and the database, and takes the Monitor_Lease (Req 1.7, 2.2, 10.10, R4.3)', async () => {
     expect(existsSync(dataDir)).toBe(false)
 
     const result = await startServer(quiet)
@@ -55,7 +69,18 @@ describe('startServer', () => {
     expect(existsSync(dataDir)).toBe(true)
     expect(existsSync(path.join(dataDir, DATABASE_FILE_NAME))).toBe(true)
     expect(await result.storage.environments.list()).toEqual([])
-    expect(result.monitor.running).toBe(true)
+    expect(result.lease.isOwner).toBe(true)
+    expect(await result.storage.monitorLease.get()).toMatchObject({ ownerId: result.lease.ownerId, ownerKind: 'web' })
+  })
+
+  it('stops the server when the lease cannot be taken', async () => {
+    const error = await startServer({
+      ...quiet,
+      startLease: async () => {
+        throw new Error('database unreachable')
+      },
+    }).catch((e: unknown) => e)
+    expect((error as Error).message).toBe('database unreachable')
   })
 
   it('removes stale staging folders but keeps running deployments and fresh folders (Req 15.5)', async () => {
@@ -95,9 +120,9 @@ describe('startServer', () => {
       ...quiet,
       openStorage: () => storage,
       now: () => now,
-      startMonitor: () => {
+      startLease: async () => {
         monitorStarted += 1
-        return { start() {}, stop() {}, tick: async () => {}, running: true }
+        return fakeLease
       },
     })
 
@@ -107,6 +132,31 @@ describe('startServer', () => {
     expect(existsSync(path.join(root, running.id))).toBe(true)
     expect(existsSync(path.join(root, notStaging))).toBe(true)
     expect(monitorStarted).toBe(1)
+  })
+
+  it('starts the agent background services with the lease and storage, and a failure only warns (R23.6)', async () => {
+    const calls: { lease: LeaseKeeper; storage: unknown }[] = []
+    const result = await startServer({
+      ...quiet,
+      startLease: async () => fakeLease,
+      startBackground: async (lease, storage) => {
+        calls.push({ lease, storage })
+        return { initialRetention: Promise.resolve(), stop: () => undefined }
+      },
+    })
+    expect(calls).toEqual([{ lease: fakeLease, storage: result.storage }])
+    expect(result.background).not.toBeNull()
+
+    const warnings: string[] = []
+    const failed = await startServer({
+      ...quiet,
+      warn: (message) => void warnings.push(message),
+      startBackground: async () => {
+        throw new Error('no timers')
+      },
+    })
+    expect(failed.background).toBeNull()
+    expect(warnings).toEqual(['Could not start the agent background services.'])
   })
 
   it('starts the auto-validate loop, and a failure to start it only warns', async () => {
@@ -131,9 +181,9 @@ describe('startServer', () => {
       warn: (message) => void warnings.push(message),
       pruneWorktrees: async () => void order.push('prune'),
       resumePromotions: async () => void order.push('resume'),
-      startMonitor: () => {
+      startLease: async () => {
         order.push('monitor')
-        return { start() {}, stop() {}, tick: async () => {}, running: true }
+        return fakeLease
       },
     })
     expect(order).toEqual(['prune', 'resume', 'monitor'])
@@ -147,7 +197,7 @@ describe('startServer', () => {
         throw new Error('resume broke')
       },
     })
-    expect(result.monitor.running).toBe(true)
+    expect(result.lease.isOwner).toBe(true)
     expect(warnings).toEqual(['Could not prune promotion worktrees.', 'Could not resume promotions.'])
   })
 
@@ -176,7 +226,7 @@ describe('startServer', () => {
     let monitorStarted = false
     const error = await startServer({
       ...quiet,
-      startMonitor: () => {
+      startLease: async () => {
         monitorStarted = true
         throw new Error('should not start')
       },
@@ -229,7 +279,7 @@ describe('registerNodeServer', () => {
     const exits: number[] = []
     const result = await registerNodeServer({ ...quiet, exit: (code) => void exits.push(code) })
 
-    expect(result?.monitor.running).toBe(true)
+    expect(result?.lease.isOwner).toBe(true)
     expect(exits).toEqual([])
   })
 })

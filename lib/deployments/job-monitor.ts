@@ -19,8 +19,9 @@
  * Next.js hot reloads don't start a second copy.
  */
 
+import { notifyDeploymentChanged } from '../approvals/hooks'
 import { getConfig } from '../config'
-import { DEPLOY_STEPS, type StepView } from '../deployment-types'
+import { DEPLOY_STEPS, VALIDATION_CANCELED_MESSAGE, type StepView } from '../deployment-types'
 import { getOrgGateway, OrgGatewayError, type OrgGateway } from '../salesforce'
 import { mapReport, type MappedReport } from '../salesforce/report'
 import { removeStagingProject, stagingRoot } from '../salesforce/staging'
@@ -54,6 +55,12 @@ export type JobMonitorDeps = {
   backoffMs?: (failures: number) => number
   /** Called when a tick fails outside a single job (for example, storage is unreadable). */
   log?: (message: string, error: unknown) => void
+  /**
+   * A tick does nothing while this returns false. The LeaseKeeper passes
+   * `() => lease.isOwner`, so a stalled owner stops writing once its own clock
+   * says the Monitor_Lease lapsed (R4.5). Defaults to always true.
+   */
+  shouldTick?: () => boolean
 }
 
 type JobKind = 'deploy' | 'validation'
@@ -137,6 +144,7 @@ export function createJobMonitor(deps: JobMonitorDeps = {}): JobMonitor {
   const stopTimer = deps.clearInterval ?? ((handle) => clearInterval(handle as ReturnType<typeof setInterval>))
   const backoffMs = deps.backoffMs ?? defaultBackoffMs
   const log = deps.log ?? ((message, error) => console.warn(`[job-monitor] ${message}`, error))
+  const shouldTick = deps.shouldTick ?? (() => true)
 
   const states = new Map<string, JobState>()
   let timer: TimerHandle | null = null
@@ -185,7 +193,7 @@ export function createJobMonitor(deps: JobMonitorDeps = {}): JobMonitor {
     const succeeded = mapped.outcome === 'succeeded'
     const errors =
       mapped.outcome === 'canceled' && mapped.errors.length === 0
-        ? [messageError('The validation was canceled.')]
+        ? [messageError(VALIDATION_CANCELED_MESSAGE)]
         : mapped.errors
     await storage().deployments.finishValidation(id, {
       status: succeeded ? 'succeeded' : 'failed',
@@ -195,6 +203,7 @@ export function createJobMonitor(deps: JobMonitorDeps = {}): JobMonitor {
       errors,
       testFailures: mapped.testFailures,
     })
+    await notifyDeploymentChanged(id)
     await finishValidationStaging(id)
   }
 
@@ -224,6 +233,7 @@ export function createJobMonitor(deps: JobMonitorDeps = {}): JobMonitor {
         errors: [messageError(message)],
         testFailures: [],
       })
+      await notifyDeploymentChanged(id)
       await finishValidationStaging(id)
     }
   }
@@ -282,6 +292,7 @@ export function createJobMonitor(deps: JobMonitorDeps = {}): JobMonitor {
   }
 
   function tick(): Promise<void> {
+    if (pass === null && !shouldTick()) return Promise.resolve()
     pass ??= runPass()
       .catch((error) => log('Could not read running jobs.', error))
       .finally(() => {

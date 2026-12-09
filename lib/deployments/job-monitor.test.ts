@@ -5,7 +5,12 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { OrgGatewayError, type DeployReport } from '../salesforce'
-import { formatSampleJobId, SAMPLE_RUN_DURATION_MS, SampleOrgGateway } from '../salesforce/sample-gateway'
+import {
+  createStorageCancellationStore,
+  formatSampleJobId,
+  SAMPLE_RUN_DURATION_MS,
+  SampleOrgGateway,
+} from '../salesforce/sample-gateway'
 import { createStagingProject, stagingRoot } from '../salesforce/staging'
 import type { Deployment, Environment, TestLevel } from '../storage'
 import { MemoryStorage } from '../storage/memory'
@@ -99,7 +104,7 @@ function stagingDir(id: string): string {
 beforeEach(async () => {
   clockMs = Date.parse('2026-05-04T12:00:00.000Z')
   storage = new MemoryStorage({ now: () => new Date(clockMs) })
-  gateway = new TestGateway({ now: () => clockMs })
+  gateway = new TestGateway({ now: () => clockMs, cancellations: createStorageCancellationStore(() => storage) })
   dataDir = await mkdtemp(path.join(os.tmpdir(), 'opendeploy-monitor-'))
   const env = (alias: string, label: string, orgType: Environment['orgType']) =>
     storage.environments.create({ username: `${alias}@opendeploy.sample`, alias, label, orgType, instanceUrl: null, mode: 'sample' })
@@ -150,7 +155,7 @@ describe('restart (Req 10.10)', () => {
 
     // "Restart": a fresh monitor and gateway, 2 seconds later.
     clockMs += 2000
-    gateway = new TestGateway({ now: () => clockMs })
+    gateway = new TestGateway({ now: () => clockMs, cancellations: createStorageCancellationStore(() => storage) })
     const restarted = createJobMonitor(deps())
     await restarted.tick()
     expect(gateway.reports).toHaveLength(0)
