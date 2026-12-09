@@ -92,7 +92,7 @@ describe('Property 9: selection hash changes when selected file content changes'
       base = await mkdtemp(path.join(tmpdir(), 'od-selection-hash-'))
     })
     afterAll(async () => {
-      await rm(base, { recursive: true, force: true })
+      await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     })
 
     async function writeAll(root: string, files: RawFile[]): Promise<void> {
@@ -129,6 +129,7 @@ describe('Property 9: selection hash changes when selected file content changes'
         }),
         { numRuns: 100 },
       )
-    }, 120_000)
+      // 100 runs of real file I/O: ~5 s alone, but over 120 s under full-suite load on Windows.
+    }, 600_000)
   })
 })

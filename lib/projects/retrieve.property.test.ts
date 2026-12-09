@@ -94,7 +94,7 @@ beforeAll(async () => {
 afterAll(async () => {
   resetStorageForTests()
   resetOrgGatewayForTests()
-  await rm(tmp, { recursive: true, force: true })
+  await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 // Lowercase segments with no dot: they never collide with component files (which have extensions)
@@ -168,11 +168,12 @@ describe('Property 7: retrieving touches only the retrieved components files', (
             expect(rel.startsWith('force-app/')).toBe(true)
           }
         } finally {
-          await rm(root, { recursive: true, force: true })
-          await rm(dataDir, { recursive: true, force: true })
+          await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+          await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
         }
       }),
       { numRuns: 100 },
     )
-  }, 180_000)
+    // 100 runs of real file I/O: ~10 s alone, but over 180 s under full-suite load on Windows.
+  }, 600_000)
 })

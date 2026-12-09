@@ -119,7 +119,9 @@ describe('Property 31: validateAndDeploy from a project', () => {
       }),
       { numRuns: 100 },
     )
-  })
+    // Each run creates, compares, and validates a deployment from the project
+    // folder (file I/O); 100 runs can pass 60 s under full-suite load.
+  }, 300_000)
 })
 
 describe('Property 31: assistant tool set', () => {

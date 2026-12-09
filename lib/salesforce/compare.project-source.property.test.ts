@@ -144,10 +144,11 @@ describe('Property 8: project-source comparison matches the shared comparison', 
             expect({ status, files }).toEqual(expected)
           }
         } finally {
-          await rm(dataDir, { recursive: true, force: true })
+          await rm(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
         }
       }),
       { numRuns: 100 },
     )
-  }, 120_000)
+    // 100 runs of real file I/O: a few seconds alone, but over 120 s under full-suite load on Windows.
+  }, 600_000)
 })
