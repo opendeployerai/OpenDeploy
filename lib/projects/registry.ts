@@ -2,13 +2,14 @@
  * Project_Registry: creates, registers, lists, and removes Local_Projects (R1, R2.3, R16.7).
  *
  * - `create` runs `sf project generate --name <name> --output-dir <parent>` through the
- *   CLI_Runner, then registers the generated folder (design key decision 1).
+ *   CLI_Runner, then registers the generated folder (design key decision 1). In sample mode
+ *   it writes the minimal DX layout itself and starts no CLI process (R16.1).
  * - `register` never runs the CLI: it parses `sfdx-project.json` directly.
  * - `remove` deletes only the registration; files on disk are never touched (R1.8).
  *
  * Every result is typed; nothing here knows about HTTP or the UI.
  */
-import { readdir, stat } from 'node:fs/promises'
+import { mkdir, readdir, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { getConfig } from '@/lib/config'
 import { runSf, type CliCommand, type CliError, type CliResult } from '@/lib/salesforce/cli-runner'
@@ -133,6 +134,33 @@ function isWithinPath(base: string, target: string): boolean {
   return process.platform === 'win32' ? isWithin(base.toLowerCase(), target.toLowerCase()) : isWithin(base, target)
 }
 
+/** The API version written into a sample-mode project's sfdx-project.json. */
+const SAMPLE_SOURCE_API_VERSION = '62.0'
+
+/**
+ * Sample mode's stand-in for `sf project generate`: writes the minimal Salesforce DX layout
+ * (`sfdx-project.json` and `force-app/main/default`) without starting a CLI process.
+ */
+async function generateSampleProject(target: string, name: string): Promise<CliResult<unknown>> {
+  try {
+    await mkdir(path.join(target, 'force-app', 'main', 'default'), { recursive: true })
+    const sfdxProject = {
+      packageDirectories: [{ path: 'force-app', default: true }],
+      name,
+      namespace: '',
+      sfdcLoginUrl: 'https://login.salesforce.com',
+      sourceApiVersion: SAMPLE_SOURCE_API_VERSION,
+    }
+    await writeFile(path.join(target, 'sfdx-project.json'), `${JSON.stringify(sfdxProject, null, 2)}\n`, { flag: 'wx' })
+    return { ok: true, result: undefined, warnings: [] }
+  } catch (error) {
+    return {
+      ok: false,
+      error: { kind: 'command_failed', name: 'SampleProjectGenerate', message: `The sample project could not be written: ${(error as Error).message}` },
+    }
+  }
+}
+
 function labelFailure(rule: LabelRule): RegisterFailure {
   return { ok: false, reason: 'invalid_label', rule, message: describeLabelRule(rule) }
 }
@@ -208,6 +236,10 @@ export function createProjectRegistry(deps: ProjectRegistryDeps = {}): ProjectRe
         root,
         defaultPackageDir: parsed.project.defaultPackageDir.path,
       })
+      // R6.5: while Agent_Access is on, a newly saved Local_Project gets `full-with-approval`.
+      if ((await storage().agentSettings.get()).enabled) {
+        await storage().accessLevels.fillMissing('project', [project.id])
+      }
       return { ok: true, project }
     } catch (error) {
       if (error instanceof StorageConstraintError && error.constraint === 'project_label_taken') {
@@ -275,10 +307,14 @@ export function createProjectRegistry(deps: ProjectRegistryDeps = {}): ProjectRe
         }
       }
 
-      const generated = await run<unknown>({
-        args: ['project', 'generate', '--name', name, '--output-dir', parent.root],
-        timeoutMs: PROJECT_GENERATE_TIMEOUT_MS,
-      })
+      // Sample mode starts no Salesforce_CLI process (LPVC R16.1, MCP R26.3).
+      const generated =
+        mode() === 'sample'
+          ? await generateSampleProject(target, name)
+          : await run<unknown>({
+              args: ['project', 'generate', '--name', name, '--output-dir', parent.root],
+              timeoutMs: PROJECT_GENERATE_TIMEOUT_MS,
+            })
       if (!generated.ok) {
         return { ok: false, reason: 'cli_error', error: generated.error, message: generated.error.message }
       }
@@ -299,6 +335,8 @@ export function createProjectRegistry(deps: ProjectRegistryDeps = {}): ProjectRe
       const project = await get(id)
       if (!project) throw new StorageNotFoundError('project', id)
       await storage().projects.remove(id)
+      // Scope ids are polymorphic, so storage has no cascade: drop the level here (R6.4).
+      await storage().accessLevels.remove('project', id)
     },
 
     availability,

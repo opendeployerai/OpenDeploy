@@ -24,7 +24,7 @@ import { mkdir, realpath, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { getConfig } from '@/lib/config'
-import { createOrgRegistry } from '@/lib/environments/registry'
+import { createOrgRegistry, type OrgRegistry } from '@/lib/environments/registry'
 import { getGitLocation } from '@/lib/git/locate'
 import { validateRemoteUrl } from '@/lib/git/refs'
 import { listRemotes, switchBranch } from '@/lib/git/repo'
@@ -33,6 +33,7 @@ import { createVersionControlService, DEFAULT_REMOTE_NAME } from '@/lib/git/vc-m
 import { getProjectLock, type ProjectLock } from '@/lib/projects/lock'
 import { createProjectRegistry } from '@/lib/projects/registry'
 import type { LocalProject } from '@/lib/projects/types'
+import type { AuthorizedOrg } from '@/lib/salesforce/gateway'
 import { SampleOrgGateway } from '@/lib/salesforce/sample-gateway'
 import { getStorage, type Environment, type OrgSourceMode, type Storage } from '@/lib/storage'
 import { createPipelineService } from './pipelines'
@@ -143,6 +144,78 @@ async function writeIfMissing(file: string, text: string): Promise<void> {
   if (!(await exists(file))) await writeFile(file, text, 'utf8')
 }
 
+/* ------------------------------------------------------- sample Environments */
+
+/**
+ * Saves the four sample orgs as Environments labelled Dev, QA, UAT, and
+ * Production (falling back to "Sample <label>" when a label is taken), reusing
+ * any already saved. The Web_App and the stdio MCP_Server may seed one database
+ * at once, so a save that loses to the other process (label or username taken)
+ * is resolved by reading the Environment that process saved.
+ *
+ * Agent_Access_Levels follow R6.5: while Agent_Access is on, every sample
+ * Environment without a stored level gets `full-with-approval` (the registry does
+ * this for a new save; the fill here also covers an Environment saved by the
+ * other process or before Agent_Access was turned on). While Agent_Access is off
+ * no level is stored; turning it on fills them.
+ */
+async function saveSampleEnvironments(
+  storage: () => Storage,
+  orgRegistry: OrgRegistry,
+  orgs: readonly AuthorizedOrg[],
+): Promise<{ environments: Map<string, Environment>; changed: boolean }> {
+  const environments = new Map<string, Environment>()
+  let changed = false
+  const savedFor = async (username: string) =>
+    (await orgRegistry.listEnvironments()).find((candidate) => candidate.username === username)
+
+  for (const stage of SAMPLE_STAGES) {
+    const org = orgs.find((candidate) => candidate.alias === stage.org)
+    if (!org) throw new SeedError(`The sample org ${stage.org} is not available.`)
+    let env: Environment | undefined = await savedFor(org.username)
+    let lastError = `The sample org ${stage.org} could not be saved as an Environment.`
+    for (const label of env ? [] : [stage.label, `Sample ${stage.label}`]) {
+      const saved = await orgRegistry.save({ username: org.username, label })
+      if (saved.ok) {
+        env = saved.value
+        changed = true
+        break
+      }
+      lastError = saved.error.message
+      // The other process may have saved this org between our read and our save.
+      env = await savedFor(org.username)
+      if (env || saved.error.code !== 'invalid_label') break
+    }
+    if (!env) throw new SeedError(lastError)
+    environments.set(stage.org, env)
+  }
+
+  if ((await storage().agentSettings.get()).enabled) {
+    const filled = await storage().accessLevels.fillMissing(
+      'environment',
+      [...environments.values()].map((env) => env.id),
+    )
+    if (filled.length > 0) changed = true
+  }
+  return { environments, changed }
+}
+
+/**
+ * Seeds only the sample Environments (step 1 of `seedSampleGit`). Idempotent and
+ * safe to run from two processes at once. Does nothing outside `sample` mode.
+ */
+export async function seedSampleEnvironments(
+  deps: Pick<SampleSeedDeps, 'storage' | 'mode'> = {},
+): Promise<{ status: 'skipped' } | { status: 'seeded' | 'unchanged'; environments: Environment[] }> {
+  const mode = deps.mode ?? (() => getConfig().orgSource)
+  if (mode() !== 'sample') return { status: 'skipped' }
+  const storage = deps.storage ?? getStorage
+  const gateway = new SampleOrgGateway()
+  const orgRegistry = createOrgRegistry({ storage, gateway: async () => gateway, mode: () => 'sample' })
+  const result = await saveSampleEnvironments(storage, orgRegistry, await gateway.listOrgs())
+  return { status: result.changed ? 'seeded' : 'unchanged', environments: [...result.environments.values()] }
+}
+
 /* -------------------------------------------------------------------- seeding */
 
 export async function seedSampleGit(deps: SampleSeedDeps = {}): Promise<SampleSeedResult> {
@@ -190,22 +263,9 @@ async function seed(deps: SampleSeedDeps): Promise<SampleSeedResult> {
 
   /* 1. The sample Environments (dev, qa, uat, prod), reusing ones already saved. */
   const orgs = await gateway.listOrgs()
-  const environments = new Map<string, Environment>()
-  for (const stage of SAMPLE_STAGES) {
-    const org = orgs.find((candidate) => candidate.alias === stage.org)
-    if (!org) throw new SeedError(`The sample org ${stage.org} is not available.`)
-    let env = (await orgRegistry.listEnvironments()).find((candidate) => candidate.username === org.username)
-    if (!env) {
-      let saved = await orgRegistry.save({ username: org.username, label: stage.label })
-      if (!saved.ok && saved.error.code === 'invalid_label') {
-        saved = await orgRegistry.save({ username: org.username, label: `Sample ${stage.label}` })
-      }
-      if (!saved.ok) throw new SeedError(saved.error.message)
-      env = { ...saved.value, availability: { available: true } }
-      changed = true
-    }
-    environments.set(stage.org, env)
-  }
+  const seededEnvs = await saveSampleEnvironments(storage, orgRegistry, orgs)
+  const environments = seededEnvs.environments
+  if (seededEnvs.changed) changed = true
 
   /* 2. The sample Local_Project under the Data_Directory. */
   const base = path.join(dataDir(), SAMPLE_GIT_FOLDER)

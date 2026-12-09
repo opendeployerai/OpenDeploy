@@ -82,8 +82,18 @@ describe('seedSampleGit', () => {
       expect(remoteHeads).toContain(stage.branch)
     }
 
+    // The four sample orgs are saved as Environments (mcp-server Implementation check 1, R26.1, R26.2).
+    const envs = await storage.environments.list()
+    expect(envs.map((e) => [e.label, e.alias, e.orgType, e.mode])).toEqual([
+      ['Dev', 'sample-dev', 'sandbox', 'sample'],
+      ['QA', 'sample-qa', 'sandbox', 'sample'],
+      ['UAT', 'sample-uat', 'sandbox', 'sample'],
+      ['Production', 'sample-prod', 'production', 'sample'],
+    ])
+
     const pipeline = await storage.pipelines.get(project.id)
     expect(pipeline?.stages.map((s) => s.envBranch)).toEqual(SAMPLE_STAGES.map((s) => s.branch))
+    expect(pipeline?.stages.map((s) => s.environmentId)).toEqual(envs.map((e) => e.id))
     const stories = await storage.userStories.list(project.id)
     expect(stories.map((s) => s.title)).toEqual(SAMPLE_STORIES.map((s) => s.title))
     for (const [index, story] of stories.entries()) {

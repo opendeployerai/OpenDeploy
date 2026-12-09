@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -104,6 +104,25 @@ describe('Project_Registry', () => {
     expect(await readdir(target)).toEqual(['notes.txt'])
   })
 
+  it('creates a project in sample mode without running the CLI (R16.1)', async () => {
+    let ran = false
+    const reg = createProjectRegistry({
+      storage: () => storage,
+      mode: () => 'sample',
+      dataDir: () => path.join(tmp, 'data'),
+      runSf: async () => {
+        ran = true
+        return { ok: true, result: undefined as never, warnings: [] }
+      },
+    })
+
+    const result = await reg.create({ parentDir: path.join(tmp, 'parent'), label: 'Sample App' })
+
+    expect(ran).toBe(false)
+    expect(result).toMatchObject({ ok: true, project: { label: 'Sample App', root: path.join(tmp, 'parent', 'Sample App'), defaultPackageDir: 'force-app', mode: 'sample' } })
+    expect((await stat(path.join(tmp, 'parent', 'Sample App', 'force-app', 'main', 'default'))).isDirectory()).toBe(true)
+  })
+
   it('reports a CLI failure from sf project generate', async () => {
     const result = await registry().create({ parentDir: tmp, label: 'fail-generate' })
     expect(result).toMatchObject({ ok: false, reason: 'cli_error', message: 'Could not generate the project' })
@@ -191,5 +210,28 @@ describe('Project_Registry', () => {
 
     expect(await registry('cli').get(result.project.id)).toBeNull()
     expect(await registry('cli').list()).toEqual([])
+  })
+})
+
+describe('Project_Registry access-level hooks (R6.4, R6.5)', () => {
+  it('gives a project saved while Agent_Access is on full-with-approval, and drops it on remove', async () => {
+    await storage.agentSettings.set({ enabled: true })
+    const dir = path.join(tmp, 'on')
+    await writeProject(dir)
+    const result = await registry().register({ root: dir, label: 'On' })
+    if (!result.ok) throw new Error(result.message)
+
+    expect(await storage.accessLevels.get('project', result.project.id)).toBe('full-with-approval')
+    await registry().remove(result.project.id)
+    expect(await storage.accessLevels.get('project', result.project.id)).toBeNull()
+  })
+
+  it('stores no level for a project saved while Agent_Access is off', async () => {
+    const dir = path.join(tmp, 'off')
+    await writeProject(dir)
+    const result = await registry().register({ root: dir, label: 'Off' })
+    if (!result.ok) throw new Error(result.message)
+
+    expect(await storage.accessLevels.get('project', result.project.id)).toBeNull()
   })
 })
