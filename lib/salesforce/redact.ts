@@ -22,15 +22,48 @@ const SECRET_KEYS = new Set([
 /** `force://<client>:<secret>:<token>@<instance>` as printed by `sf org display --verbose`. */
 const SFDX_AUTH_URL = /force:\/\/[^\s"'<>@]*@[^\s"'<>]+/gi
 
-/** Org id prefix `00D` + 12–15 characters, `!`, then 40 or more token characters. */
-const SESSION_ID = /00D[A-Za-z0-9]{12,15}![A-Za-z0-9._\-]{40,}/g
+/**
+ * Org id prefix `00D` + 12–15 characters, `!`, then 40 or more token
+ * characters. The body stops where another session id begins, so two ids
+ * written back to back are both matched.
+ */
+const SESSION_ID = /00D[A-Za-z0-9]{12,15}!(?:(?!00D[A-Za-z0-9]{12,15}!)[A-Za-z0-9._\-]){40,}/g
+
+/** MCP_Token: `odmcp_` + base64url of 32 random bytes (43 characters), mcp-server R3.5. */
+const MCP_TOKEN = /odmcp_[A-Za-z0-9_-]{43}/g
+
+/**
+ * A bearer credential, with or without its `Authorization:` header name,
+ * mcp-server R3.5 and R19.5. The value is a run of non-whitespace that stops
+ * where another `[Authorization:]Bearer<ws>` begins, so two headers written
+ * back to back are both matched. A value that is already `[redacted]` is
+ * left alone, which keeps `Bearer [redacted]` stable. Applied first, so the
+ * session id and SFDX auth URL patterns cannot consume the header name and
+ * leave the value behind.
+ */
+const BEARER =
+  /(?:Authorization:\s*)?Bearer\s+(?!\[redacted\])(?:(?!(?:Authorization:\s*)?Bearer\s)\S)+/gi
+
+const PATTERNS = [BEARER, SFDX_AUTH_URL, SESSION_ID, MCP_TOKEN] as const
 
 export function isSecretKey(key: string): boolean {
   return SECRET_KEYS.has(key.toLowerCase())
 }
 
+/**
+ * Applies every pattern until the text stops changing, so the result is
+ * idempotent even when one replacement exposes another match. Each
+ * replacement removes at least one literal anchor (`Bearer`, `force://`,
+ * `00D`, `odmcp_`) and adds none, so the loop terminates.
+ */
 export function redactText(text: string): string {
-  return text.replace(SFDX_AUTH_URL, REDACTED).replace(SESSION_ID, REDACTED)
+  let current = text
+  for (;;) {
+    let next = current
+    for (const pattern of PATTERNS) next = next.replace(pattern, REDACTED)
+    if (next === current) return current
+    current = next
+  }
 }
 
 export function redact<T>(value: T): T

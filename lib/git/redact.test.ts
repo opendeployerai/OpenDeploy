@@ -53,3 +53,16 @@ describe('redactRemoteUrl', () => {
     expect(redactRemoteUrl('git@github.com:acme/repo.git')).toBe('git@github.com:acme/repo.git')
   })
 })
+
+describe('URL userinfo matching cost', () => {
+  // The previous regex restarted the scheme scan at every letter, so a long
+  // unbroken run took quadratic time (about 400 ms for 18,000 characters).
+  it('redacts 100,000 unbroken characters well under 100 ms', () => {
+    const inputs = ['abcdefghij'.repeat(10_000), `${'a'.repeat(50_000)}://${'b'.repeat(49_997)}`, 'a://'.repeat(25_000)]
+    for (const text of inputs) {
+      const started = performance.now()
+      expect(redactGitText(text)).toBe(text)
+      expect(performance.now() - started).toBeLessThan(100)
+    }
+  })
+})

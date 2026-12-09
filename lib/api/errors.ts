@@ -22,20 +22,17 @@
 import { NextResponse } from 'next/server'
 import type { z } from 'zod'
 
-import { ChangeFinderError } from '../changes/finder'
 import type { RegistryError, RegistryErrorCode } from '../environments/registry'
-import { UnknownOrgError } from '../salesforce/args'
-import { OrgGatewayError, type CliError } from '../salesforce/gateway'
-import { ProjectPathError } from '../projects/path'
+import {
+  classifyCliError,
+  classifyKnownError,
+  type KnownError,
+  type KnownErrorClass,
+} from '../errors/domain'
+import type { CliError } from '../salesforce/gateway'
 import { redactText } from '../salesforce/redact'
-import { StorageConstraintError, StorageNotFoundError } from '../storage'
 
-/** Where the dashboard sends the Local_User when the CLI is missing (Req 4.8). */
-export const SF_CLI_INSTALL_URL = 'https://developer.salesforce.com/tools/salesforcecli'
-
-export const CLI_TIMEOUT_MESSAGE = 'The Salesforce CLI did not respond in time.'
-export const CLI_NOT_INSTALLED_MESSAGE =
-  'The Salesforce CLI is not installed or could not be found. Install it, or set OPENDEPLOY_SF_PATH.'
+export { CLI_NOT_INSTALLED_MESSAGE, CLI_TIMEOUT_MESSAGE, SF_CLI_INSTALL_URL } from '../errors/domain'
 
 /** The JSON body of every error response. `error` is always a readable message. */
 export type ApiErrorBody = { error: string; code: string } & Record<string, unknown>
@@ -65,17 +62,31 @@ export function cliErrorStatus(kind: CliError['kind']): 502 | 503 | 504 {
 
 /** A CLI failure as a response: 503 not installed, 504 timeout, 502 otherwise. */
 export function cliErrorResponse(error: CliError): NextResponse<ApiErrorBody> {
-  const status = cliErrorStatus(error.kind)
-  switch (error.kind) {
-    case 'not_installed':
-      return jsonError(status, 'cli_not_installed', CLI_NOT_INSTALLED_MESSAGE, { installUrl: SF_CLI_INSTALL_URL })
-    case 'timeout':
-      return jsonError(status, 'cli_timeout', CLI_TIMEOUT_MESSAGE)
-    default:
-      return jsonError(status, error.kind === 'bad_output' ? 'cli_bad_output' : 'cli_command_failed', redactText(error.message || 'The Salesforce CLI command failed.'), {
-        cliErrorName: redactText(error.name),
-      })
+  return knownErrorResponse(classifyCliError(error))
+}
+
+/** The HTTP status of each known error class (see the table above). */
+export function knownErrorStatus(errorClass: KnownErrorClass): 400 | 404 | 409 | 502 | 503 | 504 {
+  switch (errorClass) {
+    case 'cli_not_installed':
+      return 503
+    case 'cli_timeout':
+      return 504
+    case 'cli_failed':
+      return 502
+    case 'org_not_authorized':
+    case 'constraint':
+    case 'environment_removed':
+      return 409
+    case 'invalid_path':
+      return 400
+    case 'not_found':
+      return 404
   }
+}
+
+function knownErrorResponse(known: KnownError): NextResponse<ApiErrorBody> {
+  return jsonError(knownErrorStatus(known.class), known.code, known.message, known.details)
 }
 
 // --- Registry errors -------------------------------------------------------
@@ -104,23 +115,8 @@ export function registryErrorResponse(error: RegistryError): NextResponse<ApiErr
  * Exported so other routes (deployments, task 9.5) can reuse the mapping.
  */
 export function errorToResponse(error: unknown): NextResponse<ApiErrorBody> | null {
-  if (error instanceof OrgGatewayError) return cliErrorResponse(error.error)
-  if (error instanceof UnknownOrgError) {
-    return jsonError(
-      409,
-      'org_not_authorized',
-      'The org is not authorized in the Salesforce CLI. Authorize it again with `sf org login web`.',
-    )
-  }
-  if (error instanceof ProjectPathError) return jsonError(400, 'invalid_path', error.message)
-  if (error instanceof StorageNotFoundError) return jsonError(404, 'not_found', error.message)
-  if (error instanceof StorageConstraintError) return jsonError(409, error.constraint, error.message)
-  if (error instanceof ChangeFinderError) {
-    return error.reason === 'environment_not_found'
-      ? jsonError(404, error.reason, error.message)
-      : jsonError(409, error.reason, error.message)
-  }
-  return null
+  const known = classifyKnownError(error)
+  return known ? knownErrorResponse(known) : null
 }
 
 /** Runs a route body and turns known errors into JSON responses; unknown errors become a logged 500. */
