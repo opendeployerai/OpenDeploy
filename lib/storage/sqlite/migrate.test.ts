@@ -69,8 +69,8 @@ describe('migrate', () => {
     const db = openTracked()
     const result = migrate(db, MIGRATIONS)
 
-    expect(result).toEqual({ applied: [1, 2, 3], version: 3 })
-    expect(appliedVersions(db)).toEqual([1, 2, 3])
+    expect(result).toEqual({ applied: [1, 2, 3, 4], version: 4 })
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4])
     expect(tableNames(db)).toEqual(
       expect.arrayContaining([
         'conversations',
@@ -84,7 +84,7 @@ describe('migrate', () => {
         'settings',
       ]),
     )
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 3 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 4 })
   })
 
   it('migration 3 adds project_git with defaults and cascades it on project removal', () => {
@@ -299,14 +299,14 @@ describe('migrate', () => {
     })
   })
 
-  it('upgrades a version-2 database to version 3 without touching existing rows', () => {
+  it('upgrades a version-2 database to the latest version without touching existing rows', () => {
     const db = openTracked()
     migrate(db, MIGRATIONS.filter((m) => m.version <= 2))
     db.prepare(
       `INSERT INTO projects (id, mode, label, root, default_package_dir, version_control, created_at)
        VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', 1, '2026-01-01T00:00:00Z')`,
     ).run()
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3], version: 3 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3, 4], version: 4 })
     expect(db.prepare("SELECT version_control FROM projects WHERE id = 'p1'").get()).toEqual({
       version_control: 1,
     })
@@ -355,7 +355,7 @@ describe('migrate', () => {
     ).run()
 
     const storage = new SqliteStorage({ db })
-    expect(appliedVersions(db)).toEqual([1, 2, 3])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4])
     expect(
       db
         .prepare(
@@ -415,6 +415,160 @@ describe('migrate', () => {
     insert.run('d3', 'Third', 'queued', '[]', null, '[]', '[]')
   })
 
+  describe('migration 4 (mcp_server)', () => {
+    const T = '2026-01-01T00:00:00Z'
+    const AGENT_TABLES = [
+      'agent_access_levels',
+      'agent_audit',
+      'agent_jobs',
+      'agent_origins',
+      'agent_sessions',
+      'agent_settings',
+      'approval_counters',
+      'approvals',
+      'change_feed',
+      'idempotency_keys',
+      'mcp_token',
+      'monitor_lease',
+      'project_locks',
+      'sample_job_cancellations',
+    ]
+
+    function seedDeployment(db: DatabaseSync): void {
+      const env = db.prepare(
+        `INSERT INTO environments (id, username, label, org_type, position, mode, created_at)
+         VALUES (?, ?, ?, 'sandbox', ?, 'cli', ?)`,
+      )
+      env.run('src', 'dev@example.com', 'Dev', 0, T)
+      env.run('tgt', 'qa@example.com', 'QA', 1, T)
+      db.prepare(
+        `INSERT INTO deployments (
+          id, mode, name, source_env_id, target_env_id, source_username, target_username,
+          source_label, target_label, target_org_type, status, selection_hash, created_at
+        ) VALUES ('d1', 'cli', 'First', 'src', 'tgt', 'dev@example.com', 'qa@example.com',
+          'Dev', 'QA', 'sandbox', 'draft', 'hash', ?)`,
+      ).run(T)
+    }
+
+    function feedSeq(db: DatabaseSync, entity: string, entityId: string): number | undefined {
+      const row = db
+        .prepare('SELECT seq FROM change_feed WHERE entity = ? AND entity_id = ?')
+        .get(entity, entityId) as { seq: number } | undefined
+      return row ? Number(row.seq) : undefined
+    }
+
+    it('a new database applies versions 1 to 4 and creates every agent table', () => {
+      const db = openTracked()
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [1, 2, 3, 4], version: 4 })
+      expect(tableNames(db)).toEqual(expect.arrayContaining(AGENT_TABLES))
+    })
+
+    it('upgrades a version-3 database with existing rows intact', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS.filter((m) => m.version <= 3))
+      seedDeployment(db)
+      db.prepare(
+        `INSERT INTO projects (id, mode, label, root, default_package_dir, version_control, created_at)
+         VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', 1, ?)`,
+      ).run(T)
+      db.prepare("INSERT INTO settings (key, value) VALUES ('recentChangesWindowDays', '30')").run()
+
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [4], version: 4 })
+      expect(db.prepare("SELECT name, status FROM deployments WHERE id = 'd1'").get()).toEqual({
+        name: 'First',
+        status: 'draft',
+      })
+      expect(db.prepare("SELECT label, version_control FROM projects WHERE id = 'p1'").get()).toEqual({
+        label: 'Sales',
+        version_control: 1,
+      })
+      expect(db.prepare('SELECT value FROM settings').get()).toEqual({ value: '30' })
+      // Existing rows are not back-filled into the feed; only later writes are.
+      expect(db.prepare('SELECT count(*) AS n FROM change_feed').get()).toEqual({ n: 0 })
+    })
+
+    it('leaves Agent_Access, the HTTP_Transport, and Elicitation_Approval off', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      expect(
+        db
+          .prepare(
+            'SELECT id, enabled, http_enabled, elicitation_approval, audit_retention_days FROM agent_settings',
+          )
+          .all(),
+      ).toEqual([
+        { id: 1, enabled: 0, http_enabled: 0, elicitation_approval: 0, audit_retention_days: 90 },
+      ])
+      expect(db.prepare('SELECT next_value FROM approval_counters').get()).toEqual({ next_value: 1 })
+      expect(db.prepare('SELECT count(*) AS n FROM mcp_token').get()).toEqual({ n: 0 })
+      expect(db.prepare('SELECT count(*) AS n FROM agent_access_levels').get()).toEqual({ n: 0 })
+      const retention = db.prepare('UPDATE agent_settings SET audit_retention_days = ? WHERE id = 1')
+      expect(() => retention.run(0)).toThrow(/CHECK constraint failed/)
+      expect(() => retention.run(3651)).toThrow(/CHECK constraint failed/)
+      retention.run(3650)
+    })
+
+    it('allows one pending approval per binding and checks audit argument JSON and size', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      const approval = db.prepare(
+        `INSERT INTO approvals (id, kind, status, deployment_id, selection_hash, validation_id,
+          target_environment_id, target_label, test_level, binding_hash, requested_at, expires_at)
+         VALUES (?, 'deployment', ?, 'd1', 'hash', 'v1', 'tgt', 'QA', 'RunLocalTests', ?, ?, ?)`,
+      )
+      const binding = 'a'.repeat(64)
+      approval.run('AP0001', 'pending', binding, T, T)
+      expect(() => approval.run('AP0002', 'pending', binding, T, T)).toThrow(/UNIQUE constraint failed/)
+      approval.run('AP0003', 'expired', binding, T, T)
+
+      const audit = db.prepare(
+        `INSERT INTO agent_audit (kind, at, outcome, arguments_json, summary)
+         VALUES ('tool', ?, 'ok', ?, 'ok')`,
+      )
+      audit.run(T, JSON.stringify({ a: 'x'.repeat(4000) }))
+      expect(() => audit.run(T, '{not json')).toThrow(/CHECK constraint failed/)
+      expect(() => audit.run(T, JSON.stringify({ a: 'x'.repeat(4100) }))).toThrow(
+        /CHECK constraint failed/,
+      )
+    })
+
+    it('advances change_feed when a deployment row is updated', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seedDeployment(db)
+      const afterInsert = feedSeq(db, 'deployment', 'd1')
+      expect(afterInsert).toBeTypeOf('number')
+
+      db.prepare("UPDATE deployments SET status = 'queued' WHERE id = 'd1'").run()
+      const afterUpdate = feedSeq(db, 'deployment', 'd1')
+      expect(afterUpdate).toBeGreaterThan(afterInsert!)
+      expect(db.prepare("SELECT count(*) AS n FROM change_feed WHERE entity = 'deployment'").get()).toEqual({
+        n: 1,
+      })
+    })
+
+    it('feeds promotions and pipeline tables under their project', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      db.prepare(
+        `INSERT INTO projects (id, mode, label, root, default_package_dir, created_at)
+         VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', ?)`,
+      ).run(T)
+      db.prepare("INSERT INTO pipelines (id, project_id, created_at) VALUES ('pl1', 'p1', ?)").run(T)
+      const afterPipeline = feedSeq(db, 'project', 'p1')!
+      db.prepare(
+        `INSERT INTO pipeline_stages (id, pipeline_id, position, environment_id, env_branch)
+         VALUES ('s1', 'pl1', 0, 'dev', 'dev1')`,
+      ).run()
+      expect(feedSeq(db, 'project', 'p1')).toBeGreaterThan(afterPipeline)
+      db.prepare(
+        `INSERT INTO promotions (id, project_id, source_stage_id, dest_stage_id, branch, state, created_at)
+         VALUES ('P0001', 'p1', 's1', 's2', 'promotion/P0001-int', 'created', ?)`,
+      ).run(T)
+      expect(feedSeq(db, 'promotion', 'p1:P0001')).toBeTypeOf('number')
+    })
+  })
+
   it('rolls back a failing migration and keeps the last applied version', () => {
     const db = openTracked()
     const migrations: Migration[] = [
@@ -459,6 +613,6 @@ describe('migrate', () => {
 
     expect(() => migrate(db, MIGRATIONS)).toThrow(DatabaseTooNewError)
     expect(() => migrate(db, MIGRATIONS)).toThrow(/newer version of OpenDeploy/)
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 99])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 99])
   })
 })

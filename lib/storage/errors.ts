@@ -21,6 +21,15 @@ export type StorageConstraint =
   | 'promotion_active'
   | 'deployment_unknown'
   | 'pipeline_run_unknown'
+  // MCP server agent tables (migration 4).
+  /** A pending Approval_Request with the same binding hash exists (R7.6). */
+  | 'approval_pending_exists'
+  /** Audit retention outside 1 to 3650 days (R23.5). */
+  | 'audit_retention_range'
+  /** An Agent_Job with the same id exists. */
+  | 'agent_job_exists'
+  /** A value broke a CHECK on an agent table (lengths, JSON shape, size caps). */
+  | 'agent_value_invalid'
 
 export class StorageConstraintError extends Error {
   constructor(

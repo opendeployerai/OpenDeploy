@@ -51,11 +51,17 @@
 // - A deployment's project or promotion source names a known project.
 // - A client message id is stored at most once per conversation.
 // - Removing a conversation removes its messages.
+// - Agent tables (migration 4) live in MemoryAgentStore (`memory-agent.ts`).
+//   Every write that a migration 4 change_feed trigger would see feeds the
+//   change feed once per row written: deployments ('deployment'), promotions
+//   ('promotion', `projectId:id`), pipeline runs ('pipeline_run'), and
+//   pipelines, pipeline stages, and story stage statuses ('project').
 //
 // Every value going in or out is copied, so callers cannot change stored state.
 
 import { randomUUID } from 'node:crypto'
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
+import { MemoryAgentStore, promotionFeedId } from './memory-agent'
 import { StorageConstraintError, StorageNotFoundError } from './errors'
 import {
   INACTIVE_PROMOTION_STATES,
@@ -184,6 +190,30 @@ export class MemoryStorage implements Storage {
   /** Log lines per run id, in append order. */
   private readonly runLogs = new Map<string, PipelineRunLog[]>()
 
+  // Agent namespaces (mcp-server, migration 4). The clock is read lazily
+  // because field initializers run before the constructor sets `now`.
+  private readonly agent = new MemoryAgentStore(
+    () => this.timestamp(),
+    (entity, projectId, entityId) => {
+      if (entity === 'deployment') return this.deploymentRows.has(entityId)
+      if (entity === 'story') return this.storyRows.has(rowKey(projectId, entityId))
+      return this.promotionRows.has(rowKey(projectId, entityId))
+    },
+  )
+  readonly agentSettings = this.agent.agentSettings
+  readonly accessLevels = this.agent.accessLevels
+  readonly mcpToken = this.agent.mcpToken
+  readonly approvals = this.agent.approvals
+  readonly idempotency = this.agent.idempotency
+  readonly agentAudit = this.agent.agentAudit
+  readonly agentJobs = this.agent.agentJobs
+  readonly agentOrigins = this.agent.agentOrigins
+  readonly agentSessions = this.agent.agentSessions
+  readonly changeFeed = this.agent.changeFeed
+  readonly monitorLease = this.agent.monitorLease
+  readonly projectLocks = this.agent.projectLocks
+  readonly sampleJobs = this.agent.sampleJobs
+
   constructor(options: MemoryStorageOptions = {}) {
     this.now = options.now ?? (() => new Date())
     this.newId = options.newId ?? randomUUID
@@ -304,6 +334,7 @@ export class MemoryStorage implements Storage {
     if (!row) return { ok: false, reason: 'not_found' }
     if (!allowed(row.value)) return { ok: false, reason: 'wrong_status' }
     row.value = change(row.value)
+    this.agent.feed.touch('deployment', id)
     return { ok: true, deployment: copy(row.value) }
   }
 
@@ -367,6 +398,7 @@ export class MemoryStorage implements Storage {
         lastPolledAt: null,
       }
       this.deploymentRows.set(deployment.id, { seq: this.nextSeq(), value: deployment })
+      this.agent.feed.touch('deployment', deployment.id)
       return copy(deployment)
     },
 
@@ -398,6 +430,7 @@ export class MemoryStorage implements Storage {
         }
       }
       row.value = { ...row.value, status: 'running', startedAt, finishedAt: null }
+      this.agent.feed.touch('deployment', id)
       return { ok: true, deployment: copy(row.value) }
     },
 
@@ -620,6 +653,8 @@ export class MemoryStorage implements Storage {
         const source = row.value.source
         if (source.kind !== 'org' && source.projectId === id) {
           row.value = { ...row.value, source: { ...source, projectId: '' } }
+          // `on delete set null` is an update, so the deployments trigger fires.
+          this.agent.feed.touch('deployment', row.value.id)
         }
       }
     },
@@ -840,6 +875,8 @@ export class MemoryStorage implements Storage {
         stages,
       }
       this.pipelineRows.set(input.projectId, pipeline)
+      // One pipelines row (insert or update) plus one insert per stage.
+      this.agent.feed.touch('project', input.projectId, 1 + stages.length)
       return copy(pipeline)
     },
 
@@ -847,11 +884,13 @@ export class MemoryStorage implements Storage {
       const pipeline = this.findPipeline(pipelineId)
       if (stageId === undefined) {
         pipeline.autoValidate = on
+        this.agent.feed.touch('project', pipeline.projectId)
         return
       }
       const stage = pipeline.stages.find((s) => s.id === stageId)
       if (!stage) throw new StorageNotFoundError('pipeline_stage', stageId)
       stage.autoValidate = on
+      this.agent.feed.touch('project', pipeline.projectId)
     },
 
     reorder: async (pipelineId, orderedStageIds) => {
@@ -871,6 +910,8 @@ export class MemoryStorage implements Storage {
         ...pipeline.stages.find((s) => s.id === id)!,
         position,
       }))
+      // SQLite moves every stage to a negative position, then sets each final one.
+      this.agent.feed.touch('project', pipeline.projectId, 2 * pipeline.stages.length)
       return copy(pipeline)
     },
   }
@@ -911,6 +952,7 @@ export class MemoryStorage implements Storage {
         seq: this.nextSeq(),
         value: promotion,
       })
+      this.agent.feed.touch('promotion', promotionFeedId(promotion.projectId, id))
       return copy(promotion)
     },
 
@@ -928,6 +970,7 @@ export class MemoryStorage implements Storage {
       }
       this.assertDeploymentKnown(next.deploymentId)
       row.value = next
+      this.agent.feed.touch('promotion', promotionFeedId(projectId, id))
       return copy(next)
     },
 
@@ -959,6 +1002,7 @@ export class MemoryStorage implements Storage {
           priorPromotionId: status.priorPromotionId ?? null,
         },
       })
+      this.agent.feed.touch('project', projectId)
     },
   }
 
@@ -982,6 +1026,7 @@ export class MemoryStorage implements Storage {
         finishedAt: null,
       }
       this.runRows.set(run.id, { seq: this.nextSeq(), value: run })
+      this.agent.feed.touch('pipeline_run', run.id)
       return copy(run)
     },
 
@@ -1008,6 +1053,7 @@ export class MemoryStorage implements Storage {
       }
       this.assertDeploymentKnown(next.deploymentId)
       row.value = next
+      this.agent.feed.touch('pipeline_run', id)
       return copy(next)
     },
 

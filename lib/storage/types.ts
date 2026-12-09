@@ -4,7 +4,21 @@
 // connections, or SQLite types appear in this module (Requirement 3.3), so a
 // remote implementation can satisfy the same interface later.
 
+import type { AgentAccessLevel } from '../../mcp/access/levels'
+import type {
+  ApprovalPatch,
+  ApprovalRequest,
+  ApprovalStatus,
+  ApprovalTransitionGuard,
+  NewApprovalRequest,
+} from '../../mcp/approvals/service'
+import type { AuditEntry, AuditFilter, NewAuditEntry } from '../../mcp/audit'
+import type { IdempotencyBegin, IdempotencyRecord, StoredToolResult } from '../../mcp/idempotency'
+import type { AgentJobPatch, AgentJobRecord, NewAgentJob } from '../../mcp/jobs/service'
+import type { ClientIdentity } from '../../mcp/tool'
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
+import type { MonitorLeaseRecord } from '../deployments/monitor-lease'
+import type { ProjectLockHolder } from '../projects/lock'
 import type { DeploymentStatus, SourceChange, StepView } from '../deployment-types'
 import type {
   DeploymentSource,
@@ -230,7 +244,8 @@ export type ProjectGitSettings = {
   updatedAt: string
 }
 
-export interface Storage {
+/** The namespaces that existed before the MCP server. `Storage` adds `AgentStorage`. */
+export interface CoreStorage {
   environments: {
     /** Every Environment, including removed ones, ordered by position. */
     list(): Promise<Environment[]>
@@ -365,3 +380,195 @@ export interface Storage {
     set<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void>
   }
 }
+
+// --- MCP server: agent storage (mcp-server spec) ---------------------------
+
+export type { AgentAccessLevel }
+
+/** What an Agent_Access_Level is attached to. Scope ids are polymorphic, so there is no foreign key. */
+export type AccessScope = 'environment' | 'project'
+
+/** Global agent settings, one row (R6.1, R2.1, R8.1, R23.4). */
+export type AgentSettings = {
+  /** Agent_Access, default false. */
+  enabled: boolean
+  /** HTTP_Transport, default false. */
+  httpEnabled: boolean
+  /** Elicitation_Approval, default false. */
+  elicitationApproval: boolean
+  /** 1 to 3650, default 90 (R23.4, R23.5). `set` rejects values outside the range. */
+  auditRetentionDays: number
+}
+
+export const DEFAULT_AGENT_SETTINGS: Readonly<AgentSettings> = {
+  enabled: false,
+  httpEnabled: false,
+  elicitationApproval: false,
+  auditRetentionDays: 90,
+}
+
+/** Retention period bounds in days (R23.4). */
+export const AUDIT_RETENTION_MIN_DAYS = 1
+export const AUDIT_RETENTION_MAX_DAYS = 3650
+
+/** One open MCP_Session, shared across processes through `agent_sessions` (R24.6). */
+export type AgentSessionRow = {
+  sessionId: string
+  transport: 'stdio' | 'http'
+  clientName: string | null
+  clientVersion: string | null
+  /** The process that owns the session (random per process, as the lease ownerId). */
+  ownerId: string
+  /** ISO-8601. */
+  startedAt: string
+  /** Epoch milliseconds. */
+  heartbeatAt: number
+}
+
+/** Entities whose creating Client_Identity is recorded (R25.5, R11.11). */
+export type AgentOriginEntity = 'deployment' | 'promotion' | 'story'
+
+export interface AgentStorage {
+  agentSettings: {
+    get(): Promise<AgentSettings>
+    set(patch: Partial<AgentSettings>): Promise<AgentSettings>
+  }
+  accessLevels: {
+    get(scope: AccessScope, scopeId: string): Promise<AgentAccessLevel | null>
+    list(scope?: AccessScope): Promise<{ scope: AccessScope; scopeId: string; level: AgentAccessLevel }[]>
+    set(scope: AccessScope, scopeId: string, level: AgentAccessLevel): Promise<void>
+    /** Gives `full-with-approval` to every id without a stored level (R6.5). Returns the ids it set. */
+    fillMissing(scope: AccessScope, ids: readonly string[]): Promise<string[]>
+    remove(scope: AccessScope, scopeId: string): Promise<void>
+  }
+  mcpToken: {
+    /** Only the hash of the MCP_Token is stored (R3.2). */
+    get(): Promise<{ hash: string; createdAt: string; rotatedAt: string | null } | null>
+    /** Replaces the hash in one transaction. */
+    replace(hash: string, now: string): Promise<void>
+  }
+  approvals: {
+    /** `audit` is inserted in the same transaction as the change (R23.3). */
+    create(input: NewApprovalRequest, audit?: NewAuditEntry): Promise<ApprovalRequest>
+    get(id: string): Promise<ApprovalRequest | null>
+    /** The pending request with this bindingHash, if any (R7.6). */
+    findPendingByBinding(bindingHash: string): Promise<ApprovalRequest | null>
+    list(filter?: {
+      status?: ApprovalStatus[]
+      deploymentId?: string
+      limit?: number
+    }): Promise<ApprovalRequest[]>
+    /**
+     * Compare-and-set on `from`. Returns null when the current status is not in
+     * `from`, or when `guard.expiresAfter` is set and the stored `expiresAt` is
+     * not later than it. The check and the change are one transaction.
+     */
+    transition(
+      id: string,
+      from: readonly ApprovalStatus[],
+      to: ApprovalStatus,
+      patch?: ApprovalPatch,
+      audit?: NewAuditEntry,
+      guard?: ApprovalTransitionGuard,
+    ): Promise<ApprovalRequest | null>
+    dueForExpiry(now: string): Promise<ApprovalRequest[]>
+    /**
+     * Deletes requests in a final status (TERMINAL_APPROVAL_STATUSES: never
+     * `pending` or `approved`) with `requestedAt < cutoff` (strictly older).
+     * Writes no change feed row. Returns the count (R23.6).
+     */
+    purgeTerminalOlderThan(cutoff: string): Promise<number>
+  }
+  idempotency: {
+    begin(key: string, toolName: string, argsHash: string, now: string): Promise<IdempotencyBegin>
+    complete(key: string, result: StoredToolResult, now: string): Promise<void>
+    /** Deletes a `running` row after a failed first call, so a retry runs again. */
+    release(key: string): Promise<void>
+    get(key: string): Promise<IdempotencyRecord | null>
+    purgeOlderThan(cutoff: string): Promise<number>
+  }
+  agentAudit: {
+    append(entry: NewAuditEntry): Promise<AuditEntry>
+    /** Newest first, keyset cursor on `id`. */
+    list(filter: AuditFilter): Promise<{ items: AuditEntry[]; nextCursor: string | null }>
+    /** Deletes rows with `at < cutoff` (strictly older). Returns the count. */
+    purgeOlderThan(cutoff: string): Promise<number>
+  }
+  agentJobs: {
+    create(record: NewAgentJob): Promise<AgentJobRecord>
+    get(id: string): Promise<AgentJobRecord | null>
+    update(id: string, patch: Partial<AgentJobPatch>): Promise<AgentJobRecord | null>
+    heartbeat(id: string, ownerId: string, now: number): Promise<void>
+    findByDeployment(deploymentId: string): Promise<AgentJobRecord[]>
+    /** Rows with stored_status `running`. */
+    listActive(): Promise<AgentJobRecord[]>
+    purgeFinishedOlderThan(cutoff: string): Promise<number>
+  }
+  agentOrigins: {
+    record(
+      entity: AgentOriginEntity,
+      projectId: string,
+      entityId: string,
+      client: ClientIdentity | null,
+      sessionId: string | null,
+    ): Promise<void>
+    get(
+      entity: AgentOriginEntity,
+      projectId: string,
+      ids: readonly string[],
+    ): Promise<Map<string, ClientIdentity>>
+    /**
+     * Deletes rows with `createdAt < cutoff` (strictly older) whose entity is
+     * gone: no deployment with the id, or no story or promotion with the
+     * (project id, id). Returns the count (R23.6).
+     */
+    purgeOrphansOlderThan(cutoff: string): Promise<number>
+  }
+  agentSessions: {
+    upsert(row: AgentSessionRow): Promise<void>
+    heartbeat(sessionId: string, now: number): Promise<void>
+    remove(sessionId: string): Promise<void>
+    listLive(now: number, maxAgeMs: number): Promise<AgentSessionRow[]>
+    purgeStale(now: number, maxAgeMs: number): Promise<number>
+  }
+  changeFeed: {
+    currentSeq(): Promise<number>
+    /** Ascending by seq. */
+    since(seq: number): Promise<{ entity: string; entityId: string; seq: number }[]>
+    purgeOlderThan(cutoffSeq: number): Promise<number>
+  }
+  monitorLease: {
+    /** One atomic upsert. Returns true when `ownerId` owns the lease afterwards (R4.3, R4.4). */
+    acquireOrRenew(input: {
+      ownerId: string
+      ownerKind: 'web' | 'mcp-stdio'
+      pid: number
+      now: number
+      ttlMs: number
+    }): Promise<boolean>
+    release(ownerId: string): Promise<void>
+    get(): Promise<MonitorLeaseRecord | null>
+  }
+  projectLocks: {
+    /** Succeeds when no row exists or the row has expired (R4.9, R4.11). */
+    acquire(input: {
+      projectId: string
+      holderId: string
+      operation: string
+      now: number
+      ttlMs: number
+    }): Promise<{ ok: true } | { ok: false; heldBy: ProjectLockHolder }>
+    renew(projectId: string, holderId: string, now: number, ttlMs: number): Promise<boolean>
+    release(projectId: string, holderId: string): Promise<void>
+    holder(projectId: string, now: number): Promise<ProjectLockHolder | null>
+  }
+  sampleJobs: {
+    /** Canceled-at in epoch ms, or null (R4.12). */
+    getCanceledAt(jobId: string): Promise<number | null>
+    /** First write wins. */
+    setCanceled(jobId: string, canceledAt: number): Promise<void>
+  }
+}
+
+/** The Storage_Interface: the core namespaces plus the agent namespaces. */
+export interface Storage extends CoreStorage, AgentStorage {}

@@ -26,6 +26,8 @@
 //   promotion_stories mirror them. Pipeline rows are deleted with the project,
 //   also explicitly in case foreign keys are off.
 //
+// - Agent namespaces (migration 4) live in ./agent.ts; see its header.
+//
 // This directory is the only place allowed to import `node:sqlite`.
 
 import { randomUUID } from 'node:crypto'
@@ -77,6 +79,7 @@ import {
   type ProjectGitSettings,
   type SelectedChange,
   type Settings,
+  type AgentStorage,
   type Storage,
   type TestFailure,
   type TestLevel,
@@ -84,6 +87,7 @@ import {
   type ValidationStatus,
 } from '../types'
 import { redactGitText, redactRemoteUrl } from '../../git/redact'
+import { SqliteAgentStore } from './agent'
 import { migrate, openDatabase } from './migrate'
 import { MIGRATIONS } from './migrations'
 
@@ -618,6 +622,31 @@ export class SqliteStorage implements Storage {
   private readonly now: () => Date
   private readonly newId: () => string
   private readonly statements = new Map<string, StatementSync>()
+
+  // Agent namespaces (mcp-server spec, migration 4), implemented in ./agent.ts.
+  // The store only calls back into this object's statement cache, transaction,
+  // and clock, which are ready once the constructor has run.
+  private readonly agent = new SqliteAgentStore({
+    one: (sql, ...params) => this.one(sql, ...params),
+    all: (sql, ...params) => this.all(sql, ...params),
+    run: (sql, ...params) => this.run(sql, ...params),
+    runNamed: (sql, params) => this.runNamed(sql, params),
+    transaction: (fn) => this.transaction(fn),
+    timestamp: () => this.timestamp(),
+  })
+  readonly agentSettings: AgentStorage['agentSettings'] = this.agent.agentSettings
+  readonly accessLevels: AgentStorage['accessLevels'] = this.agent.accessLevels
+  readonly mcpToken: AgentStorage['mcpToken'] = this.agent.mcpToken
+  readonly approvals: AgentStorage['approvals'] = this.agent.approvals
+  readonly idempotency: AgentStorage['idempotency'] = this.agent.idempotency
+  readonly agentAudit: AgentStorage['agentAudit'] = this.agent.agentAudit
+  readonly agentJobs: AgentStorage['agentJobs'] = this.agent.agentJobs
+  readonly agentOrigins: AgentStorage['agentOrigins'] = this.agent.agentOrigins
+  readonly agentSessions: AgentStorage['agentSessions'] = this.agent.agentSessions
+  readonly changeFeed: AgentStorage['changeFeed'] = this.agent.changeFeed
+  readonly monitorLease: AgentStorage['monitorLease'] = this.agent.monitorLease
+  readonly projectLocks: AgentStorage['projectLocks'] = this.agent.projectLocks
+  readonly sampleJobs: AgentStorage['sampleJobs'] = this.agent.sampleJobs
 
   constructor(options: SqliteStorageOptions) {
     this.now = options.now ?? (() => new Date())

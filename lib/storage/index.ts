@@ -43,9 +43,14 @@ export function setStorageForTests(storage: Storage): void {
   globalStore.__opendeployStorage = storage
 }
 
-/** Test hook: close and forget the current instance so the next getStorage() creates a new one. */
-export function resetStorageForTests(): void {
+/** Closes and forgets the current instance, if any. Short-lived CLI commands call this before exiting. */
+export function closeStorage(): void {
   const current = globalStore.__opendeployStorage as (Storage & Closable) | undefined
   globalStore.__opendeployStorage = undefined
   current?.close?.()
+}
+
+/** Test hook: close and forget the current instance so the next getStorage() creates a new one. */
+export function resetStorageForTests(): void {
+  closeStorage()
 }

@@ -274,8 +274,275 @@ const MIGRATION_3_SQL = [
   MIGRATION_3_PIPELINE_SQL,
 ].join('\n')
 
+// Migration 4, agent tables (MCP server): settings, access levels, the
+// MCP_Token hash, Approval_Requests, Idempotency_Keys, the
+// Agent_Activity_Log, Agent_Jobs, origins, and sessions (R2.1, R3.2, R6.1,
+// R6.4, R7, R8.1, R16, R18, R23, R24.6, R25.5). It only adds tables, indexes,
+// and triggers. Timestamps compared in SQL are integer epoch milliseconds;
+// display timestamps are ISO-8601 text.
+const MIGRATION_4_AGENT_SQL = `
+-- Global agent settings (R2.1, R6.1, R8.1, R23.4). One row; every switch is off.
+create table agent_settings (
+  id integer primary key check (id = 1),
+  enabled integer not null default 0 check (enabled in (0, 1)),
+  http_enabled integer not null default 0 check (http_enabled in (0, 1)),
+  elicitation_approval integer not null default 0 check (elicitation_approval in (0, 1)),
+  audit_retention_days integer not null default 90 check (audit_retention_days between 1 and 3650),
+  updated_at text not null
+);
+insert into agent_settings (id, updated_at) values (1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+
+-- Per-Environment and per-project Agent_Access_Level (R6.4). scope_id is polymorphic, so no foreign key.
+create table agent_access_levels (
+  scope text not null check (scope in ('environment', 'project')),
+  scope_id text not null,
+  level text not null check (level in ('off', 'read-only', 'non-production', 'full-with-approval')),
+  updated_at text not null,
+  primary key (scope, scope_id)
+);
+
+-- The hash of the MCP_Token (R3.2). One row; absent until the HTTP transport is first turned on.
+create table mcp_token (
+  id integer primary key check (id = 1),
+  token_hash text not null check (length(token_hash) = 64),
+  created_at text not null,
+  rotated_at text
+);
+
+-- Approval_Requests (R7). The id counter is read and incremented in the insert transaction.
+create table approval_counters (
+  id integer primary key check (id = 1),
+  next_value integer not null
+);
+insert into approval_counters (id, next_value) values (1, 1);
+
+-- No foreign key to deployments: an approval outlives a removed deployment to report deployment_gone.
+create table approvals (
+  id text primary key,
+  kind text not null check (kind in ('deployment', 'promotion')),
+  status text not null check (status in
+    ('pending','approved','consumed','rejected','expired','invalidated','canceled','failed_to_start')),
+  deployment_id text not null,
+  project_id text,
+  promotion_id text,
+  selection_hash text not null,
+  validation_id text not null,
+  target_environment_id text not null,
+  target_label text not null,
+  test_level text not null check (test_level in ('NoTestRun','RunLocalTests','RunAllTestsInOrg')),
+  branch_commit text,
+  binding_hash text not null check (length(binding_hash) = 64),
+  client_name text,
+  client_version text,
+  agent_job_id text,
+  requested_at text not null,
+  expires_at text not null,
+  decided_at text,
+  approver_channel text check (approver_channel is null or approver_channel in ('ui', 'mcp-elicitation')),
+  approver_client text,
+  failure_reasons text not null default '[]' check (json_type(failure_reasons) = 'array'),
+  invalidated_by text check (invalidated_by is null or invalidated_by in
+    ('selection','validation','target','test_level','branch_commit','deployment_gone'))
+);
+create index approvals_status_expiry on approvals (status, expires_at);
+create index approvals_deployment on approvals (deployment_id, requested_at desc);
+-- At most one pending request per binding (R7.6), enforced by the database.
+create unique index approvals_one_pending_per_binding on approvals (binding_hash) where status = 'pending';
+
+-- Idempotency_Keys (R18). Retention 24 h, purged by the sweep.
+create table idempotency_keys (
+  key text primary key check (length(key) between 1 and 128),
+  tool_name text not null,
+  args_hash text not null check (length(args_hash) = 64),
+  state text not null check (state in ('running', 'done')),
+  result text,
+  created_at text not null,
+  completed_at text
+);
+create index idempotency_created on idempotency_keys (created_at);
+
+-- Agent_Activity_Log (R23): one row per tool call and per approval lifecycle event.
+create table agent_audit (
+  id integer primary key autoincrement,
+  kind text not null check (kind in ('tool', 'approval')),
+  at text not null,
+  transport text check (transport is null or transport in ('stdio', 'http')),
+  session_id text,
+  client_name text,
+  client_version text,
+  tool_name text,
+  category text,
+  approval_event text check (approval_event is null or approval_event in
+    ('created','approved','rejected','expired','invalidated','canceled','failed_to_start')),
+  channel text check (channel is null or channel in ('ui','mcp-elicitation','agent','system')),
+  outcome text not null check (outcome in ('ok', 'error', 'denied', 'replayed')),
+  error_code text,
+  arguments_json text not null check (json_valid(arguments_json) and length(cast(arguments_json as blob)) <= 4096),
+  arguments_truncated integer not null default 0 check (arguments_truncated in (0, 1)),
+  duration_ms integer,
+  environment_ids text not null default '[]' check (json_type(environment_ids) = 'array'),
+  project_id text,
+  deployment_id text,
+  promotion_id text,
+  pipeline_run_id text,
+  story_id text,
+  approval_id text,
+  job_id text,
+  summary text not null
+);
+create index agent_audit_at on agent_audit (at desc);
+create index agent_audit_deployment on agent_audit (deployment_id, at desc) where deployment_id is not null;
+create index agent_audit_promotion on agent_audit (promotion_id, at desc) where promotion_id is not null;
+create index agent_audit_approval on agent_audit (approval_id, at desc) where approval_id is not null;
+create index agent_audit_tool on agent_audit (tool_name, at desc);
+
+-- Agent_Jobs (R16). Validations, deployments, and promotions are links; retrieve and compare rows are the record.
+create table agent_jobs (
+  id text primary key,
+  kind text not null check (kind in ('retrieve', 'compare', 'validation', 'deployment', 'promotion')),
+  mode text not null check (mode in ('cli', 'sample')),
+  phase text not null check (phase in ('starting', 'tracking', 'done')),
+  owner_id text not null,
+  heartbeat_at integer not null,
+  cancel_requested integer not null default 0 check (cancel_requested in (0, 1)),
+  deployment_id text,
+  validation_job_id text,
+  promotion_id text,
+  project_id text,
+  pipeline_run_id text,
+  approval_id text,
+  step text,
+  progress_done integer,
+  progress_total integer,
+  stored_status text not null check (stored_status in ('running', 'succeeded', 'failed', 'canceled')),
+  result text check (result is null or (json_valid(result) and length(cast(result as blob)) <= 16384)),
+  error_code text,
+  error_message text,
+  client_name text,
+  client_version text,
+  session_id text,
+  created_at text not null,
+  updated_at text not null,
+  finished_at text
+);
+create index agent_jobs_deployment on agent_jobs (deployment_id) where deployment_id is not null;
+create index agent_jobs_approval on agent_jobs (approval_id) where approval_id is not null;
+create index agent_jobs_active on agent_jobs (stored_status, heartbeat_at) where stored_status = 'running';
+
+-- Which Client_Identity created a deployment, promotion, or user story (R25.5, R11.11).
+create table agent_origins (
+  entity text not null check (entity in ('deployment', 'promotion', 'story')),
+  project_id text not null default '',
+  entity_id text not null,
+  client_name text not null,
+  client_version text,
+  session_id text,
+  created_at text not null,
+  primary key (entity, project_id, entity_id)
+);
+
+-- Open MCP_Sessions across processes (R24.6). Rows with an old heartbeat are ignored and swept.
+create table agent_sessions (
+  session_id text primary key,
+  transport text not null check (transport in ('stdio', 'http')),
+  client_name text,
+  client_version text,
+  owner_id text not null,
+  started_at text not null,
+  heartbeat_at integer not null
+);
+`
+
+// Migration 4, change feed (R4.13, R22.4): one row per entity with the latest
+// global sequence number, kept current by triggers on insert and update of
+// each source table so every process that writes the file feeds it. The
+// triggers use an upsert, so a domain write never fails because of the feed.
+const CHANGE_FEED_NEXT_SEQ = '(select coalesce(max(seq), 0) + 1 from change_feed)'
+
+/** A trigger pair (insert, update) that upserts `(entity, entityIdExpr)` into change_feed. */
+function changeFeedTriggers(table: string, entity: string, entityIdExpr: string): string {
+  return (['insert', 'update'] as const)
+    .map(
+      (event) => `create trigger change_feed_${table}_${event[0]} after ${event} on ${table} begin
+  insert into change_feed (entity, entity_id, seq)
+  values ('${entity}', ${entityIdExpr}, ${CHANGE_FEED_NEXT_SEQ})
+  on conflict (entity, entity_id) do update set seq = excluded.seq;
+end;`,
+    )
+    .join('\n')
+}
+
+/** pipeline_stages has no project_id; it is read from the parent pipeline. */
+function pipelineStageFeedTriggers(): string {
+  return (['insert', 'update'] as const)
+    .map(
+      (event) => `create trigger change_feed_pipeline_stages_${event[0]} after ${event} on pipeline_stages begin
+  insert into change_feed (entity, entity_id, seq)
+  select 'project', p.project_id, ${CHANGE_FEED_NEXT_SEQ} from pipelines p where p.id = new.pipeline_id
+  on conflict (entity, entity_id) do update set seq = excluded.seq;
+end;`,
+    )
+    .join('\n')
+}
+
+const MIGRATION_4_CHANGE_FEED_SQL = `
+create table change_feed (
+  entity text not null,
+  entity_id text not null,
+  seq integer not null,
+  primary key (entity, entity_id)
+);
+create index change_feed_seq on change_feed (seq);
+${changeFeedTriggers('deployments', 'deployment', 'new.id')}
+${changeFeedTriggers('approvals', 'approval', 'new.id')}
+${changeFeedTriggers('agent_jobs', 'job', 'new.id')}
+${changeFeedTriggers('pipeline_runs', 'pipeline_run', 'new.id')}
+${changeFeedTriggers('promotions', 'promotion', "new.project_id || ':' || new.id")}
+${changeFeedTriggers('story_stage_status', 'project', 'new.project_id')}
+${changeFeedTriggers('pipelines', 'project', 'new.project_id')}
+${pipelineStageFeedTriggers()}
+`
+
+// Migration 4, cross-process coordination: the Monitor_Lease (R4.3 to R4.7),
+// the database-backed Project_Lock (R4.9 to R4.11), and sample-mode job
+// cancellations (R4.12).
+const MIGRATION_4_COORDINATION_SQL = `
+create table monitor_lease (
+  id integer primary key check (id = 1),
+  owner_id text not null,
+  owner_kind text not null check (owner_kind in ('web', 'mcp-stdio')),
+  pid integer not null,
+  acquired_at integer not null,
+  renewed_at integer not null,
+  expires_at integer not null
+);
+
+-- A row past expires_at counts as free.
+create table project_locks (
+  project_id text primary key,
+  holder_id text not null,
+  operation text not null,
+  acquired_at integer not null,
+  renewed_at integer not null,
+  expires_at integer not null
+);
+
+-- Job ids encode their start time, so only the cancellation is stored.
+create table sample_job_cancellations (
+  job_id text primary key,
+  canceled_at integer not null
+);
+`
+
+const MIGRATION_4_SQL = [
+  MIGRATION_4_AGENT_SQL,
+  MIGRATION_4_CHANGE_FEED_SQL,
+  MIGRATION_4_COORDINATION_SQL,
+].join('\n')
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial_schema', sql: MIGRATION_1_SQL },
   { version: 2, name: 'local_projects', sql: MIGRATION_2_SQL },
   { version: 3, name: 'version_control', sql: MIGRATION_3_SQL },
+  { version: 4, name: 'mcp_server', sql: MIGRATION_4_SQL },
 ]
