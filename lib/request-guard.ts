@@ -1,4 +1,5 @@
 // Local request guard used by `proxy.ts` for every `/api/*` request (Req 1.5, 1.6).
+// For `/mcp` the proxy applies only `checkHost`; see `mcp/http/guard.ts`.
 //
 // - The Host header must be exactly `127.0.0.1:<port>` or `localhost:<port>`.
 //   This blocks DNS rebinding, where a malicious site points its own domain
@@ -27,8 +28,9 @@ export function allowedHosts(port: number): string[] {
   return [`127.0.0.1:${port}`, `localhost:${port}`]
 }
 
-export function checkRequest(input: RequestGuardInput): RequestGuardResult {
-  const { host, origin, port } = input
+// The Host rule on its own. `proxy.ts` applies only this to `/mcp`, whose
+// Origin and token rules live in `mcp/http/guard.ts` (mcp-server R2.4).
+export function checkHost(host: string | null, port: number): RequestGuardResult {
   if (!host || !allowedHosts(port).includes(host)) {
     return {
       ok: false,
@@ -36,6 +38,13 @@ export function checkRequest(input: RequestGuardInput): RequestGuardResult {
       reason: `Requests must be sent to 127.0.0.1:${port} or localhost:${port}.`,
     }
   }
+  return { ok: true }
+}
+
+export function checkRequest(input: RequestGuardInput): RequestGuardResult {
+  const { host, origin, port } = input
+  const hostResult = checkHost(host, port)
+  if (!hostResult.ok) return hostResult
 
   if (SAFE_METHODS.has(input.method.toUpperCase())) return { ok: true }
 

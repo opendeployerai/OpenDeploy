@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { checkRequest, serverPort } from './request-guard'
+import { checkHost, checkRequest, serverPort } from './request-guard'
 
 const port = 3000
+
+describe('checkHost', () => {
+  it('accepts only the two local hosts on the server port', () => {
+    expect(checkHost('127.0.0.1:3000', port)).toEqual({ ok: true })
+    expect(checkHost('localhost:3000', port)).toEqual({ ok: true })
+    for (const host of [null, '', 'evil.example:3000', '127.0.0.1:3001', 'localhost']) {
+      expect(checkHost(host, port)).toMatchObject({ ok: false, status: 403 })
+    }
+  })
+})
 
 describe('checkRequest', () => {
   it('allows both local hosts for GET without an Origin', () => {
