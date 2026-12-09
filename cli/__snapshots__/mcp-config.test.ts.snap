@@ -1,0 +1,447 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`snapshots > claude-code http (darwin) 1`] = `
+{
+  "notes": [
+    "User scope: run \`claude mcp add-json --scope user opendeploy '{"type":"http","url":"http://127.0.0.1:3000/mcp","headers":{"Authorization":"Bearer \${OPENDEPLOY_MCP_TOKEN}"}}'\` instead of editing ~/.claude.json.",
+    "Project configuration file: /work/repo/.mcp.json",
+    "Set the OPENDEPLOY_MCP_TOKEN environment variable to the MCP token before starting the client. Get a token from the Agent access settings screen or with \`opendeploy mcp token rotate\`.",
+    "The HTTP transport needs the OpenDeploy web app running at http://127.0.0.1:3000/mcp with Agent access turned on.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer \${OPENDEPLOY_MCP_TOKEN}"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > claude-code stdio (darwin) 1`] = `
+{
+  "notes": [
+    "User scope: run \`claude mcp add-json --scope user opendeploy '{"type":"stdio","command":"/usr/local/bin/node","args":["/opt/opendeploy/bin/opendeploy.mjs","mcp"],"env":{"OPENDEPLOY_DATA_DIR":"/Users/dev/.opendeploy","OPENDEPLOY_ORG_SOURCE":"cli"}}'\` instead of editing ~/.claude.json.",
+    "Project configuration file: /work/repo/.mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/opt/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/Users/dev/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > claude-code stdio (win32) 1`] = `
+{
+  "notes": [
+    "User scope: run \`claude mcp add-json --scope user opendeploy '{"type":"stdio","command":"C:\\\\Program Files\\\\nodejs\\\\node.exe","args":["C:\\\\tools\\\\opendeploy\\\\bin\\\\opendeploy.mjs","mcp"],"env":{"OPENDEPLOY_DATA_DIR":"C:\\\\Users\\\\dev\\\\.opendeploy","OPENDEPLOY_ORG_SOURCE":"sample"}}'\` instead of editing ~/.claude.json.",
+    "Project configuration file: C:\\work\\repo\\.mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "C:\\\\Program Files\\\\nodejs\\\\node.exe",
+      "args": [
+        "C:\\\\tools\\\\opendeploy\\\\bin\\\\opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "C:\\\\Users\\\\dev\\\\.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "sample"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > claude-desktop http (darwin) 1`] = `
+{
+  "error": "Claude Desktop does not support the HTTP transport in its configuration file. Run \`opendeploy mcp config --client claude-desktop\` without --http to use stdio.",
+}
+`;
+
+exports[`snapshots > claude-desktop stdio (darwin) 1`] = `
+{
+  "notes": [
+    "User configuration file: /Users/dev/Library/Application Support/Claude/claude_desktop_config.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/opt/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/Users/dev/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > claude-desktop stdio (win32) 1`] = `
+{
+  "notes": [
+    "User configuration file: C:\\Users\\dev\\AppData\\Roaming\\Claude\\claude_desktop_config.json",
+    "If you installed Claude Desktop from the Microsoft Store (MSIX), it can read a virtualized copy of this file. When editing the path above has no effect, open the file with Settings > Developer > Edit Config.",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "C:\\\\Program Files\\\\nodejs\\\\node.exe",
+      "args": [
+        "C:\\\\tools\\\\opendeploy\\\\bin\\\\opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "C:\\\\Users\\\\dev\\\\.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "sample"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > cursor http (darwin) 1`] = `
+{
+  "notes": [
+    "User configuration file: /Users/dev/.cursor/mcp.json",
+    "Project configuration file: /work/repo/.cursor/mcp.json",
+    "Set the OPENDEPLOY_MCP_TOKEN environment variable to the MCP token before starting the client. Get a token from the Agent access settings screen or with \`opendeploy mcp token rotate\`.",
+    "The HTTP transport needs the OpenDeploy web app running at http://127.0.0.1:3000/mcp with Agent access turned on.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer \${env:OPENDEPLOY_MCP_TOKEN}"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > cursor stdio (darwin) 1`] = `
+{
+  "notes": [
+    "User configuration file: /Users/dev/.cursor/mcp.json",
+    "Project configuration file: /work/repo/.cursor/mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/opt/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/Users/dev/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > cursor stdio (win32) 1`] = `
+{
+  "notes": [
+    "User configuration file: C:\\Users\\dev\\.cursor\\mcp.json",
+    "Project configuration file: C:\\work\\repo\\.cursor\\mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "C:\\\\Program Files\\\\nodejs\\\\node.exe",
+      "args": [
+        "C:\\\\tools\\\\opendeploy\\\\bin\\\\opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "C:\\\\Users\\\\dev\\\\.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "sample"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > generic http (darwin) 1`] = `
+{
+  "notes": [
+    "Add the "opendeploy" entry to your MCP client's configuration under its servers object.",
+    "Replace <OPENDEPLOY_MCP_TOKEN> with the MCP token. Do not commit the file once it holds the token. Get a token from the Agent access settings screen or with \`opendeploy mcp token rotate\`.",
+    "The HTTP transport needs the OpenDeploy web app running at http://127.0.0.1:3000/mcp with Agent access turned on.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer <OPENDEPLOY_MCP_TOKEN>"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > generic stdio (darwin) 1`] = `
+{
+  "notes": [
+    "Add the "opendeploy" entry to your MCP client's configuration under its servers object.",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/opt/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/Users/dev/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > generic stdio (win32) 1`] = `
+{
+  "notes": [
+    "Add the "opendeploy" entry to your MCP client's configuration under its servers object.",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "C:\\\\Program Files\\\\nodejs\\\\node.exe",
+      "args": [
+        "C:\\\\tools\\\\opendeploy\\\\bin\\\\opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "C:\\\\Users\\\\dev\\\\.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "sample"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > kiro http (darwin) 1`] = `
+{
+  "notes": [
+    "User configuration file: /Users/dev/.kiro/settings/mcp.json",
+    "Workspace configuration file: /work/repo/.kiro/settings/mcp.json",
+    "Replace <OPENDEPLOY_MCP_TOKEN> with the MCP token. Do not commit the file once it holds the token. Get a token from the Agent access settings screen or with \`opendeploy mcp token rotate\`.",
+    "The HTTP transport needs the OpenDeploy web app running at http://127.0.0.1:3000/mcp with Agent access turned on.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer <OPENDEPLOY_MCP_TOKEN>"
+      },
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > kiro stdio (darwin) 1`] = `
+{
+  "notes": [
+    "User configuration file: /Users/dev/.kiro/settings/mcp.json",
+    "Workspace configuration file: /work/repo/.kiro/settings/mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/opt/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/Users/dev/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      },
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > kiro stdio (win32) 1`] = `
+{
+  "notes": [
+    "User configuration file: C:\\Users\\dev\\.kiro\\settings\\mcp.json",
+    "Workspace configuration file: C:\\work\\repo\\.kiro\\settings\\mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "mcpServers": {
+    "opendeploy": {
+      "command": "C:\\\\Program Files\\\\nodejs\\\\node.exe",
+      "args": [
+        "C:\\\\tools\\\\opendeploy\\\\bin\\\\opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "C:\\\\Users\\\\dev\\\\.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "sample"
+      },
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > vscode http (darwin) 1`] = `
+{
+  "notes": [
+    "User configuration: run the command "MCP: Open User Configuration" in VS Code and add the entry there.",
+    "Workspace configuration file: /work/repo/.vscode/mcp.json",
+    "VS Code asks for the MCP token the first time it starts the server and stores it securely. Get a token from the Agent access settings screen or with \`opendeploy mcp token rotate\`.",
+    "The HTTP transport needs the OpenDeploy web app running at http://127.0.0.1:3000/mcp with Agent access turned on.",
+  ],
+  "snippet": "{
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "opendeploy-token",
+      "description": "OpenDeploy MCP token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "opendeploy": {
+      "type": "http",
+      "url": "http://127.0.0.1:3000/mcp",
+      "headers": {
+        "Authorization": "Bearer \${input:opendeploy-token}"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > vscode stdio (darwin) 1`] = `
+{
+  "notes": [
+    "User configuration: run the command "MCP: Open User Configuration" in VS Code and add the entry there.",
+    "Workspace configuration file: /work/repo/.vscode/mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "servers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/opt/opendeploy/bin/opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "/Users/dev/.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "cli"
+      }
+    }
+  }
+}
+",
+}
+`;
+
+exports[`snapshots > vscode stdio (win32) 1`] = `
+{
+  "notes": [
+    "User configuration: run the command "MCP: Open User Configuration" in VS Code and add the entry there.",
+    "Workspace configuration file: C:\\work\\repo\\.vscode\\mcp.json",
+    "This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.",
+  ],
+  "snippet": "{
+  "servers": {
+    "opendeploy": {
+      "type": "stdio",
+      "command": "C:\\\\Program Files\\\\nodejs\\\\node.exe",
+      "args": [
+        "C:\\\\tools\\\\opendeploy\\\\bin\\\\opendeploy.mjs",
+        "mcp"
+      ],
+      "env": {
+        "OPENDEPLOY_DATA_DIR": "C:\\\\Users\\\\dev\\\\.opendeploy",
+        "OPENDEPLOY_ORG_SOURCE": "sample"
+      }
+    }
+  }
+}
+",
+}
+`;
