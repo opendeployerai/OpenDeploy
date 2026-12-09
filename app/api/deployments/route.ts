@@ -3,6 +3,7 @@ import { z } from 'zod'
 
 import { serviceFailureResponse } from '@/lib/api/deployment-errors'
 import { jsonError, parseJsonBody, withApiErrors } from '@/lib/api/errors'
+import { originsFor } from '@/lib/agent/origins'
 import { getConfig } from '@/lib/config'
 import { getDeploymentService, type CreateDeploymentInput } from '@/lib/deployments/service'
 import { toDeploymentResource } from '@/lib/deployments/view'
@@ -33,8 +34,16 @@ const CreateDeploymentBody = z.object({
 /** Deployments created in the current org data source mode (Req 5.4, 5.5). Each carries its `source`. */
 export async function GET() {
   return withApiErrors(async () => {
-    const deployments = await getStorage().deployments.list({ mode: getConfig().orgSource })
-    return NextResponse.json({ deployments: deployments.map(toDeploymentResource) })
+    const storage = getStorage()
+    const [deployments, approvals] = await Promise.all([
+      storage.deployments.list({ mode: getConfig().orgSource }),
+      storage.approvals.list(),
+    ])
+    const origins = await originsFor('deployment', deployments.map((d) => d.id), { storage })
+    // `approval` and the derived `awaiting_approval` display status (R7.4); `startedBy` labels agent work (R25.5).
+    return NextResponse.json({
+      deployments: deployments.map((d) => ({ ...toDeploymentResource(d, approvals), startedBy: origins.get(d.id) ?? null })),
+    })
   })
 }
 
@@ -72,6 +81,7 @@ export async function POST(request: Request) {
   return withApiErrors(async () => {
     const result = await getDeploymentService().create(input)
     if (!result.ok) return serviceFailureResponse(result)
-    return NextResponse.json({ deployment: toDeploymentResource(result.deployment) }, { status: 201 })
+    // Created from the Web_App, so by the Local_User.
+    return NextResponse.json({ deployment: { ...toDeploymentResource(result.deployment), startedBy: null } }, { status: 201 })
   })
 }

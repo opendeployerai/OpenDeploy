@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 
+import { labelOrigins } from '@/lib/agent/origins'
 import { parseJsonBody } from '@/lib/api/errors'
 import { withGitProject } from '@/lib/api/git-errors'
 import { pipelineFailureResponse } from '@/lib/api/pipeline-errors'
@@ -18,7 +19,9 @@ const CreateBody = z.object({ title: z.string().max(10_000), startStageId: z.str
 export async function GET(_request: Request, { params }: RouteContext) {
   const { id } = await params
   return withGitProject(id, null, async (project) => {
-    return NextResponse.json({ stories: await getStoryService().list(project.id) })
+    const stories = await getStoryService().list(project.id)
+    // `startedBy`: the creating Agent, or null for the Local_User (R25.5).
+    return NextResponse.json({ stories: await labelOrigins('story', stories, { projectId: project.id }) })
   })
 }
 
@@ -30,6 +33,7 @@ export async function POST(request: Request, { params }: RouteContext) {
   return withGitProject(id, null, async (project) => {
     const result = await getStoryService().create({ projectId: project.id, ...body.value })
     if (!result.ok) return pipelineFailureResponse(result)
-    return NextResponse.json({ story: result.story }, { status: 201 })
+    // Created from the Web_App, so by the Local_User.
+    return NextResponse.json({ story: { ...result.story, startedBy: null } }, { status: 201 })
   })
 }

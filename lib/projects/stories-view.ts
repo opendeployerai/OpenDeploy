@@ -4,6 +4,8 @@
  */
 
 /** Same limit the story service enforces (R19.2). */
+import type { StartedByView } from '@/lib/agent/origins'
+
 export const STORY_TITLE_MAX_LENGTH = 80
 
 export type StoryRow = {
@@ -11,6 +13,8 @@ export type StoryRow = {
   title: string
   startStageId: string
   changeList: string[]
+  /** The Agent that created the story, or `null` for the Local_User (R25.5). */
+  startedBy?: StartedByView
 }
 
 /** The part of a Local_Change the commit panel needs. */

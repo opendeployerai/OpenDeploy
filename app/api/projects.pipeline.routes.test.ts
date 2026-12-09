@@ -215,10 +215,21 @@ describe('stories', () => {
     expect(res.body.stories.map((s: Json) => s.id)).toEqual(['US-0001', 'US-0002', 'US-0003'])
   }, TIMEOUT)
 
+  it('labels an agent-created story with its Client_Identity and a user-created one with null (R25.5)', async () => {
+    await getStorage().agentOrigins.record('story', projectId, 'US-0002', { name: 'Cursor', version: '0.9' }, 'session-1')
+    const res = await get(storiesRoute.GET, '/stories')
+    const startedBy = Object.fromEntries(res.body.stories.map((s: Json) => [s.id, s.startedBy]))
+    expect(startedBy['US-0002']).toEqual({ kind: 'agent', client: 'Cursor', version: '0.9' })
+    expect(startedBy['US-0001']).toBeNull()
+    // The same story id in another project is not labelled.
+    await getStorage().agentOrigins.record('story', 'other-project', 'US-0003', { name: 'Cursor', version: '0.9' }, 'session-1')
+    expect((await get(storiesRoute.GET, '/stories')).body.stories.find((s: Json) => s.id === 'US-0003').startedBy).toBeNull()
+  }, TIMEOUT)
+
   it('creates a story (201) and rejects bad titles (400)', async () => {
     const created = await post(storiesRoute.POST, '/stories', { title: '  New work  ' })
     expect(created.status).toBe(201)
-    expect(created.body.story).toMatchObject({ id: 'US-0004', title: 'New work', changeList: [] })
+    expect(created.body.story).toMatchObject({ id: 'US-0004', title: 'New work', changeList: [], startedBy: null })
     const empty = await post(storiesRoute.POST, '/stories', { title: '   ' })
     expect(empty.status).toBe(400)
     expect(empty.body).toMatchObject({ code: 'invalid_title', rule: 'empty' })
@@ -302,7 +313,13 @@ describe('promotions', () => {
     const list = await get(promotionsRoute.GET, '/promotions')
     expect(list.status).toBe(200)
     expect(list.body.promotions).toHaveLength(1)
-    expect(list.body.promotions[0]).toMatchObject({ id: promotionId, latestRunId: runId })
+    expect(list.body.promotions[0]).toMatchObject({ id: promotionId, latestRunId: runId, startedBy: null })
+  }, TIMEOUT)
+
+  it('labels an agent-created promotion with its Client_Identity (R25.5)', async () => {
+    await getStorage().agentOrigins.record('promotion', projectId, promotionId, { name: 'Claude Code', version: '1.2.0' }, 'session-2')
+    const list = await get(promotionsRoute.GET, '/promotions')
+    expect(list.body.promotions[0].startedBy).toEqual({ kind: 'agent', client: 'Claude Code', version: '1.2.0' })
   }, TIMEOUT)
 
   it('returns one run with its merge results and log, and 404s an unknown run', async () => {

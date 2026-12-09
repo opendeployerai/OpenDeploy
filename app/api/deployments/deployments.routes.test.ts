@@ -136,6 +136,27 @@ describe('GET /api/deployments', () => {
     const cliList = await (await deploymentsRoute.GET()).json()
     expect(cliList.deployments.map((d: { id: string }) => d.id)).toEqual([cli.id])
   })
+
+  it('labels an agent-created deployment with its Client_Identity and a user-created one with null (R25.5)', async () => {
+    const byAgent = await createDeployment(dev, qa, 'Agent release')
+    const byUser = await createDeployment(dev, qa, 'User release')
+    await storage.agentOrigins.record('deployment', '', byAgent.id, { name: 'Claude Code', version: '1.2.0' }, 'session-1')
+
+    const list = await (await deploymentsRoute.GET()).json()
+    const startedBy = Object.fromEntries(
+      list.deployments.map((d: { id: string; startedBy: unknown }) => [d.id, d.startedBy]),
+    )
+    expect(startedBy[byAgent.id]).toEqual({ kind: 'agent', client: 'Claude Code', version: '1.2.0' })
+    expect(startedBy[byUser.id]).toBeNull()
+    // `approval` stays on each item.
+    expect(list.deployments.every((d: { approval: unknown }) => d.approval === null)).toBe(true)
+
+    const agentDetail = await (await deploymentRoute.GET(new Request(`${BASE}/api/deployments/${byAgent.id}`), ctx(byAgent.id))).json()
+    expect(agentDetail.deployment.startedBy).toEqual({ kind: 'agent', client: 'Claude Code', version: '1.2.0' })
+    expect(agentDetail.deployment.approval).toBeNull()
+    const userDetail = await (await deploymentRoute.GET(new Request(`${BASE}/api/deployments/${byUser.id}`), ctx(byUser.id))).json()
+    expect(userDetail.deployment.startedBy).toBeNull()
+  })
 })
 
 describe('POST /api/deployments', () => {

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 
+import { labelOrigins } from '@/lib/agent/origins'
 import { parseJsonBody } from '@/lib/api/errors'
 import { withGitProject } from '@/lib/api/git-errors'
 import { startPromotionResponse } from '@/lib/api/pipeline-errors'
@@ -23,7 +24,9 @@ const StartBody = z.object({
 export async function GET(_request: Request, { params }: RouteContext) {
   const { id } = await params
   return withGitProject(id, null, async (project) => {
-    return NextResponse.json({ promotions: await createRunRecorder().listPromotions(project.id) })
+    const promotions = await createRunRecorder().listPromotions(project.id)
+    // `startedBy`: the creating Agent, or null for the Local_User (R25.5).
+    return NextResponse.json({ promotions: await labelOrigins('promotion', promotions, { projectId: project.id }) })
   })
 }
 
