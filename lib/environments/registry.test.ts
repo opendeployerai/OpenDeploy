@@ -251,6 +251,31 @@ describe('createOrgRegistry', () => {
     expect((await reg.save({ username: 'dev@example.com', label: 'Dev' })).ok).toBe(true)
   })
 
+  it('gives an Environment saved while Agent_Access is on full-with-approval (R6.5)', async () => {
+    await storage.agentSettings.set({ enabled: true })
+    const saved = await registry().save({ username: 'dev@example.com', label: 'Dev' })
+    if (!saved.ok) throw new Error('save failed')
+    expect(await storage.accessLevels.get('environment', saved.value.id)).toBe('full-with-approval')
+  })
+
+  it('stores no level for an Environment saved while Agent_Access is off', async () => {
+    const saved = await registry().save({ username: 'dev@example.com', label: 'Dev' })
+    if (!saved.ok) throw new Error('save failed')
+    expect(await storage.accessLevels.get('environment', saved.value.id)).toBeNull()
+    expect(await storage.accessLevels.list('environment')).toEqual([])
+  })
+
+  it('removes the level when the Environment is removed (R6.4)', async () => {
+    await storage.agentSettings.set({ enabled: true })
+    const reg = registry()
+    const saved = await reg.save({ username: 'dev@example.com', label: 'Dev' })
+    if (!saved.ok) throw new Error('save failed')
+    await storage.accessLevels.set('environment', saved.value.id, 'read-only')
+
+    expect(await reg.remove(saved.value.id)).toEqual({ ok: true, value: null })
+    expect(await storage.accessLevels.get('environment', saved.value.id)).toBeNull()
+  })
+
   it('marks a saved Environment unavailable when its org disappears or disconnects', async () => {
     const reg = registry()
     await reg.save({ username: 'dev@example.com', label: 'Dev' })

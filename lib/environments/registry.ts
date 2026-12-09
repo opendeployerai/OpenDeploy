@@ -259,8 +259,9 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
         )
       }
 
+      let env: Environment
       try {
-        const env = await storage().environments.create({
+        env = await storage().environments.create({
           username: org.username,
           alias: org.alias,
           label: checked.label,
@@ -268,10 +269,14 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
           instanceUrl: org.instanceUrl,
           mode: mode(),
         })
-        return { ok: true, value: env }
       } catch (error) {
         return storageFailure(error)
       }
+      // R6.5: while Agent_Access is on, a newly saved Environment gets `full-with-approval`.
+      if ((await storage().agentSettings.get()).enabled) {
+        await storage().accessLevels.fillMissing('environment', [env.id])
+      }
+      return { ok: true, value: env }
     },
 
     /** Changes an Environment's label, with the same rules as saving (Req 6.3). */
@@ -326,6 +331,8 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
       } catch (error) {
         return storageFailure(error)
       }
+      // Scope ids are polymorphic, so storage has no cascade: drop the level here (R6.4).
+      await storage().accessLevels.remove('environment', id)
       return { ok: true, value: null }
     },
 
