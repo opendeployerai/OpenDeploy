@@ -47,9 +47,7 @@ export function testLevelChoice(orgType: OrgType): TestLevelChoice {
 }
 
 /** The typed label must match the target label exactly: same case, no trimming (Req 11.4, 11.5). */
-export function canConfirm(typed: string, targetLabel: string): boolean {
-  return typed.length > 0 && typed === targetLabel
-}
+export { canConfirm } from './confirm'
 
 /** Poll while the deployment or its validation is running. */
 export function shouldPoll(
