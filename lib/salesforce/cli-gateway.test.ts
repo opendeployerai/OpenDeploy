@@ -202,7 +202,10 @@ describe('listChanges', () => {
     const listings = (await readLog()).filter((r) => r.argv[2] === 'metadata')
     expect(listings.map((r) => r.argv[4]).sort()).toEqual([...SUPPORTED_METADATA_TYPES].sort())
     for (const r of listings) expect(r.argv.slice(5)).toEqual(['--target-org', 'acme-prod', '--json'])
-    const maxInFlight = Math.max(...listings.map((a) => listings.filter((b) => b.start < a.end && a.start < b.end).length))
+    // Calls in flight at the moment each call starts; the peak is always at some call's start.
+    // (Counting every call that overlaps a call's span would also count calls that ran one
+    // after another inside a long call, which overstates concurrency under CI load.)
+    const maxInFlight = Math.max(...listings.map((a) => listings.filter((b) => b.start <= a.start && a.start < b.end).length))
     expect(maxInFlight).toBeLessThanOrEqual(3)
 
     // The username of the same org shares the cached "untracked" result.
