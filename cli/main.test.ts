@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { MCP_CLIENTS, main, parseCli, type CliCommand } from './main'
+import { MCP_CLIENTS, USAGE, main, parseCli, type CliCommand } from './main'
 
 describe('parseCli', () => {
   it('parses `mcp` as the stdio server', () => {
@@ -36,6 +36,18 @@ describe('parseCli', () => {
     expect(
       parseCli(['mcp', 'install', '--client', 'claude-code', '--scope', 'project', '--http', '--yes']),
     ).toEqual({ kind: 'mcp-install', client: 'claude-code', scope: 'project', http: true, yes: true })
+  })
+
+  it('parses `start` and passes its arguments through unparsed', () => {
+    expect(parseCli(['start'])).toEqual({ kind: 'start', args: [] })
+    expect(parseCli(['start', '--port', 'abc', '--no-open'])).toEqual({
+      kind: 'start',
+      args: ['--port', 'abc', '--no-open'],
+    })
+  })
+
+  it('mentions `opendeploy start` in the top-level usage', () => {
+    expect(USAGE).toContain('opendeploy start [--port <n>] [--no-open]')
   })
 
   it('parses `mcp token rotate`', () => {
@@ -106,6 +118,26 @@ describe('main', () => {
       { kind: 'mcp-install', client: 'cursor', scope: 'user', http: false, yes: true },
       'rotate',
     ])
+  })
+
+  it('dispatches `start` to its handler and returns its exit code', async () => {
+    const calls: CliCommand[] = []
+    const { stderr } = capture()
+    const code = await main(['start', '--no-open'], {
+      handlers: { start: async (cmd) => (calls.push(cmd), 7) },
+      stderr,
+    })
+    expect(code).toBe(7)
+    expect(calls).toEqual([{ kind: 'start', args: ['--no-open'] }])
+  })
+
+  it('exits 2 with start usage for `start --port abc` and 0 for `start --help`', async () => {
+    const a = capture()
+    expect(await main(['start', '--port', 'abc'], { stderr: a.stderr })).toBe(2)
+    expect(a.lines.join('\n')).toContain('invalid --port value "abc"')
+    const b = capture()
+    expect(await main(['start', '--help'], { stderr: b.stderr })).toBe(0)
+    expect(b.lines.join('\n')).toContain('opendeploy start [--port <n>] [--no-open]')
   })
 
   it('exits 2 with the supported list for an unknown client and calls no handler', async () => {

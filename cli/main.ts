@@ -1,6 +1,7 @@
-// OpenDeploy command line: `opendeploy mcp`, `mcp config`, `mcp install`,
-// and `mcp token rotate` (R1.1, R5). Flags are read with `node:util`
-// `parseArgs`; no argument-parsing dependency is added.
+// OpenDeploy command line: `opendeploy start` (R3), `opendeploy mcp`,
+// `mcp config`, `mcp install`, and `mcp token rotate` (R1.1, R5). Flags are
+// read with `node:util` `parseArgs`; no argument-parsing dependency is added.
+// `start` arguments are parsed by `cli/start.ts`, which is loaded lazily.
 //
 // This module does not run anything on import. The launcher calls `main` with
 // `process.argv.slice(2)` and uses the result as the exit code.
@@ -15,6 +16,8 @@ export { MCP_CLIENTS, type McpClientName }
 export type InstallScope = 'user' | 'project'
 
 export type CliCommand =
+  /** `args` are the arguments after `start`; `cli/start.ts` parses them. */
+  | { kind: 'start'; args: string[] }
   | { kind: 'mcp' }
   | { kind: 'mcp-config'; client: McpClientName; http: boolean }
   | {
@@ -31,6 +34,7 @@ export type CliUsage = { kind: 'usage'; message: string; exitCode: 0 | 2 }
 
 export const USAGE = [
   'Usage:',
+  '  opendeploy start [--port <n>] [--no-open]        run OpenDeploy on 127.0.0.1 and open it in the browser',
   '  opendeploy mcp                                   start the MCP server on stdio',
   '  opendeploy mcp config --client <name> [--http]   print a client configuration snippet',
   '  opendeploy mcp install --client <name> [--scope user|project] [--http] [--yes]',
@@ -84,6 +88,7 @@ function parseFlags(
 export function parseCli(argv: readonly string[]): CliCommand | CliUsage {
   if (argv.length === 0) return usage('Missing command.')
   if (HELP_FLAGS.has(argv[0])) return usage(null)
+  if (argv[0] === 'start') return { kind: 'start', args: argv.slice(1) }
   if (argv[0] !== 'mcp') return usage(`Unknown command "${argv[0]}".`)
 
   const sub = argv[1]
@@ -141,6 +146,8 @@ export function parseCli(argv: readonly string[]): CliCommand | CliUsage {
 
 /** Subcommand handlers, each returning an exit code. Later tasks supply them. */
 export type CliHandlers = {
+  /** `opendeploy start` (`cli/start.ts`); handles its own usage errors. */
+  start: (cmd: Extract<CliCommand, { kind: 'start' }>, stderr: (text: string) => void) => Promise<number>
   /** `opendeploy mcp` (task 13.2, `mcp/stdio.ts`). */
   mcp: () => Promise<number>
   /** `opendeploy mcp config` (task 14.1, `cli/mcp-config.ts`). */
@@ -153,6 +160,7 @@ export type CliHandlers = {
 
 /** Handlers wired in so far; `deps.handlers` overrides any of them. */
 export const DEFAULT_HANDLERS: Partial<CliHandlers> = {
+  start: (cmd, stderr) => runStartCommand(cmd.args, stderr),
   mcp: () => runMcpStdio(),
   mcpConfig: (cmd) => runMcpConfig(cmd),
   // Lazy, so jsonc-parser loads only for `mcp install`.
@@ -170,6 +178,26 @@ async function runMcpStdio(): Promise<number> {
   const stdout = protectStdout()
   const { runStdio } = await import('../mcp/stdio')
   return runStdio({ stdout })
+}
+
+/**
+ * `opendeploy start`: parses its arguments with `parseStartRun`, prints usage
+ * on stderr for `--help` (exit 0) or a bad argument (exit 2), and otherwise
+ * runs the server until it stops. The lazy import keeps the supervisor out of
+ * the `mcp` commands and avoids a runtime import cycle (`start.ts` imports
+ * only a type from this module).
+ */
+async function runStartCommand(
+  args: readonly string[],
+  stderr: (text: string) => void,
+): Promise<number> {
+  const { parseStartRun, runStart } = await import('./start')
+  const opts = parseStartRun(args)
+  if ('kind' in opts) {
+    stderr(opts.message)
+    return opts.exitCode
+  }
+  return runStart(opts)
 }
 
 export type MainDeps = {
@@ -199,6 +227,8 @@ export async function main(argv: readonly string[], deps: MainDeps = {}): Promis
 
   try {
     switch (cmd.kind) {
+      case 'start':
+        return handlers.start ? await handlers.start(cmd, stderr) : notAvailable('start')
       case 'mcp':
         return handlers.mcp ? await handlers.mcp() : notAvailable('mcp')
       case 'mcp-config':
