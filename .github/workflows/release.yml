@@ -1,0 +1,611 @@
+# Release_Workflow (design section 9; Requirements 13-17).
+#
+# Started by hand from the Actions tab. It reads the Release_Version from
+# package.json on the selected commit, checks and builds the npm tarball and the
+# Windows Installer, smoke-tests them, and (unless dry_run) publishes in this
+# order: draft GitHub_Release with the Release_Assets, then npm, then the draft
+# is published. If npm fails the release stays a draft; rerunning the workflow
+# on the same commit resumes from the draft and skips npm.
+#
+# Secrets:
+#   CSC_LINK, CSC_KEY_PASSWORD  optional Windows code-signing certificate (base64
+#                               .pfx or URL) and its password. Repository secrets:
+#                               the build-win job is not in the release environment.
+#   NPM_TOKEN                   npm automation token, as a repository secret or a
+#                               secret of the `release` environment. Leave it unset
+#                               when the package uses npm trusted publishing (OIDC).
+#
+# Shared logic lives in scripts/release/ (release.mjs, cli.mjs, release-state.sh).
+# Third-party actions are pinned to full commit SHAs; the tag is in the comment.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and check everything, but publish nothing.
+        type: boolean
+        default: false
+      publish_npm:
+        description: Publish the npm package.
+        type: boolean
+        default: true
+      prerelease:
+        description: Mark the GitHub release as a prerelease and publish npm under the `next` dist-tag.
+        type: boolean
+        default: false
+
+# One release at a time; a later run waits instead of cancelling this one.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+# Every job states its own permissions.
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  preflight:
+    name: Preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Read-only use: GitHub lists draft releases only to tokens with push
+      # access, and the resume decision (R13.6, R16.8) needs to see drafts.
+      # This job only reads releases; it creates and edits nothing.
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      action: ${{ steps.decide.outputs.action }}
+      dist_tag: ${{ steps.decide.outputs.dist_tag }}
+      is_prerelease: ${{ steps.decide.outputs.is_prerelease }}
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15'
+          package-manager-cache: false
+
+      - name: Read and validate the Release_Version
+        id: version
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          if ! node scripts/release/cli.mjs validate-version "$version" 2>"$RUNNER_TEMP/version.err" >/dev/null; then
+            echo "::error title=Invalid Release_Version::$(cat "$RUNNER_TEMP/version.err")"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
+          echo "Release_Version ${version} (tag v${version}) on ${GITHUB_SHA}"
+
+      - name: Decide whether this release may build
+        id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          PUBLISH_NPM: ${{ inputs.publish_npm }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          state="$(bash scripts/release/release-state.sh "$VERSION")"
+          echo "Release state: ${state}"
+          if ! action="$(node scripts/release/cli.mjs preflight "$state" 2>"$RUNNER_TEMP/preflight.err")"; then
+            echo "::error title=Preflight failed::$(cat "$RUNNER_TEMP/preflight.err")"
+            exit 1
+          fi
+          echo "action=${action}" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=$(node scripts/release/cli.mjs dist-tag "$PRERELEASE")" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Preflight: ${action}"
+
+  build:
+    name: Checks and npm tarball
+    needs: preflight
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm (version from packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15'
+          package-manager-cache: false
+
+      - name: Install dependencies (frozen lockfile)
+        run: |
+          set -euo pipefail
+          pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: |
+          set -euo pipefail
+          pnpm lint
+
+      - name: Typecheck
+        run: |
+          set -euo pipefail
+          pnpm typecheck
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          pnpm test
+
+      - name: Build the Server_Bundle and the Npm_Package
+        run: |
+          set -euo pipefail
+          pnpm build
+
+      - name: Pack the npm tarball
+        run: |
+          set -euo pipefail
+          pkg_version="$(node -p "require('./dist/pkg/package.json').version")"
+          if [ "$pkg_version" != "$VERSION" ]; then
+            echo "::error title=Version mismatch::dist/pkg/package.json has version ${pkg_version}, expected ${VERSION}."
+            exit 1
+          fi
+          mkdir -p dist/npm
+          npm pack ./dist/pkg --pack-destination dist/npm --ignore-scripts
+          ls -l dist/npm
+
+      - name: Upload the npm tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tarball
+          path: dist/npm/*.tgz
+          if-no-files-found: error
+
+  build-win:
+    name: Windows Installer
+    needs: [preflight, build]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+    outputs:
+      signed: ${{ steps.signing.outputs.signed }}
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm (version from packageManager)
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15'
+          package-manager-cache: false
+
+      - name: Install dependencies (frozen lockfile)
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          pnpm install --frozen-lockfile
+
+      - name: Build the Server_Bundle
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          pnpm build
+
+      - name: Download and verify the Bundled_Node
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $nodeVersion = node --input-type=module -e "import { BUNDLED_NODE_VERSION } from './scripts/fetch-node.mjs'; process.stdout.write(BUNDLED_NODE_VERSION)"
+          $dir = Join-Path $env:RUNNER_TEMP 'bundled-node'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $base = "https://nodejs.org/dist/v$nodeVersion"
+          curl.exe --fail --silent --show-error --location --retry 3 --output "$dir\SHASUMS256.txt" "$base/SHASUMS256.txt"
+          curl.exe --fail --silent --show-error --location --retry 3 --output "$dir\node.exe" "$base/win-x64/node.exe"
+          # Fails the job unless node.exe matches the win-x64/node.exe hash in SHASUMS256.txt (R14.5, R14.6).
+          node scripts/release/cli.mjs verify-node "$dir\SHASUMS256.txt" "$dir\node.exe" win-x64/node.exe
+          # scripts/fetch-node.mjs copies this verified file instead of downloading again.
+          Add-Content -Path $env:GITHUB_ENV -Value "OPENDEPLOY_BUNDLED_NODE=$dir\node.exe"
+          Write-Output "Bundled_Node v$nodeVersion verified."
+
+      - name: Decide on signing
+        id: signing
+        env:
+          # Only whether the secrets are set reaches this step, not their values.
+          HAS_CSC_LINK: ${{ secrets.CSC_LINK != '' }}
+          HAS_CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD != '' }}
+        run: |
+          if ($env:HAS_CSC_LINK -eq 'true' -and $env:HAS_CSC_KEY_PASSWORD -ne 'true') {
+            Write-Output '::error title=Signing misconfigured::The CSC_LINK secret is set but CSC_KEY_PASSWORD is not.'
+            exit 1
+          }
+          $signed = if ($env:HAS_CSC_LINK -eq 'true') { 'true' } else { 'false' }
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "signed=$signed"
+          if ($signed -eq 'true') {
+            Write-Output 'Signing certificate configured: the Installer will be signed.'
+          } else {
+            Write-Output '::warning title=Installer unsigned::No signing certificate is configured (CSC_LINK). The Installer is built unsigned and Windows SmartScreen may warn users.'
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "> [!WARNING]`n> The Installer for $env:VERSION is unsigned: no CSC_LINK secret is configured.`n"
+          }
+
+      - name: Build the Installer
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+          # electron-builder signs OpenDeploy.exe, the uninstaller and the Installer
+          # with these and an RFC 3161 timestamp (its default rfc3161TimeStampServer).
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:SIGNED -ne 'true') {
+            Remove-Item Env:CSC_LINK, Env:CSC_KEY_PASSWORD -ErrorAction SilentlyContinue
+          }
+          # build:desktop-main, fetch-node (uses OPENDEPLOY_BUNDLED_NODE), stage, electron-builder --publish never.
+          pnpm build:desktop
+
+      - name: Check the Installer files
+        run: |
+          foreach ($file in "OpenDeploy-Setup-$env:VERSION.exe", "OpenDeploy-Setup-$env:VERSION.exe.blockmap", 'latest.yml') {
+            if (-not (Test-Path -LiteralPath "dist/installer/$file")) { throw "dist/installer/$file was not built." }
+          }
+          if (-not (Select-String -LiteralPath dist/installer/latest.yml -SimpleMatch "version: $env:VERSION" -Quiet)) {
+            throw "dist/installer/latest.yml does not name version $env:VERSION."
+          }
+          Get-ChildItem dist/installer -File | Format-Table Name, Length
+
+      - name: Verify signatures
+        if: steps.signing.outputs.signed == 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          function Assert-Signed([string] $file) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file
+            if ($sig.Status -ne 'Valid') { throw "Signature of $file is $($sig.Status): $($sig.StatusMessage)" }
+            if (-not $sig.TimeStamperCertificate) { throw "Signature of $file has no timestamp." }
+            Write-Output "$file signed by $($sig.SignerCertificate.Subject), timestamped by $($sig.TimeStamperCertificate.Subject)"
+          }
+          $installer = (Resolve-Path "dist/installer/OpenDeploy-Setup-$env:VERSION.exe").Path
+          Assert-Signed $installer
+          Assert-Signed 'dist/installer/win-unpacked/OpenDeploy.exe'
+
+          # The uninstaller exists only inside the Installer: install into a temp
+          # folder, check it, and uninstall again.
+          $dir = Join-Path $env:RUNNER_TEMP 'signature-check'
+          $install = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$dir" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Silent install for the signature check exited with $($install.ExitCode)." }
+          $uninstaller = Join-Path $dir 'Uninstall OpenDeploy.exe'
+          Assert-Signed $uninstaller
+          Assert-Signed (Join-Path $dir 'OpenDeploy.exe')
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw "Silent uninstall after the signature check exited with $($uninstall.ExitCode)." }
+          $deadline = (Get-Date).AddSeconds(120)
+          while ((Test-Path -LiteralPath $dir) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path -LiteralPath $dir) { throw "The signature-check install at $dir was not removed." }
+
+      - name: Upload the Installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer
+          path: |
+            dist/installer/OpenDeploy-Setup-${{ needs.preflight.outputs.version }}.exe
+            dist/installer/OpenDeploy-Setup-${{ needs.preflight.outputs.version }}.exe.blockmap
+            dist/installer/latest.yml
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke tests
+    needs: [preflight, build, build-win]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.preflight.outputs.version }}
+      SIGNED: ${{ needs.build-win.outputs.signed }}
+    steps:
+      - name: Check out the selected commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15'
+          package-manager-cache: false
+
+      - name: Download the npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tarball
+          path: dist/npm
+
+      - name: Download the Installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: dist/installer
+
+      # Both smoke scripts use only Node.js built-ins, so no dependencies are installed here.
+      - name: Smoke-test the Installer
+        run: |
+          set -euo pipefail
+          # Silent install into a temp folder, Server_Process started offline with the
+          # Bundled_Node in sample mode and Ready within 120 s, the Desktop_Shell's
+          # quit-after-ready check, then a silent uninstall that keeps the Data_Directory (R14.7).
+          node scripts/smoke-installer.mjs --installer "dist/installer/OpenDeploy-Setup-${VERSION}.exe" --timeout 120
+
+      - name: Smoke-test the npm tarball
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(dist/npm/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error title=npm tarball::Expected one npm tarball, found ${#tarballs[@]}."
+            exit 1
+          fi
+          # Global install into a clean temp prefix, `opendeploy start --no-open` in sample
+          # mode from an unrelated folder, Ready within 120 s (R14.8).
+          node scripts/smoke-npm.mjs --tarball "${tarballs[0]}" --timeout 120
+
+      - name: Write SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(dist/npm/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error title=npm tarball::Expected one npm tarball, found ${#tarballs[@]}."
+            exit 1
+          fi
+          mkdir -p dist/release
+          node scripts/release/cli.mjs checksums "dist/installer/OpenDeploy-Setup-${VERSION}.exe" "${tarballs[0]}" > dist/release/SHA256SUMS.txt
+          cat dist/release/SHA256SUMS.txt
+
+      - name: Upload SHA256SUMS.txt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sha256sums
+          path: dist/release/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Write the dry-run summary
+        if: inputs.dry_run
+        run: |
+          set -euo pipefail
+          input="$(node -p 'JSON.stringify({ version: process.env.VERSION, releaseUrl: null, npmUrl: null, signed: process.env.SIGNED === "true", dryRun: true })')"
+          node scripts/release/cli.mjs summary "$input" >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    name: Publish
+    needs: [preflight, build, build-win, smoke]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Approval rules for publishing are configured on this environment.
+    environment: release
+    permissions:
+      contents: write # create, upload to, and publish the GitHub_Release
+      id-token: write # npm provenance (and trusted publishing)
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.preflight.outputs.version }}
+      TAG: ${{ needs.preflight.outputs.tag }}
+      ACTION: ${{ needs.preflight.outputs.action }}
+      DIST_TAG: ${{ needs.preflight.outputs.dist_tag }}
+      PRERELEASE: ${{ needs.preflight.outputs.is_prerelease }}
+      SIGNED: ${{ needs.build-win.outputs.signed }}
+      INSTALLER: OpenDeploy-Setup-${{ needs.preflight.outputs.version }}.exe
+    # Publishes only the artifacts built and checked above; nothing is built here.
+    steps:
+      - name: Check out the selected commit (for scripts and history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js and the npm registry
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.15'
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Download the npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tarball
+          path: assets/npm
+
+      - name: Download the Installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer
+          path: assets/installer
+
+      - name: Download SHA256SUMS.txt
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sha256sums
+          path: assets/release
+
+      - name: Verify the downloaded artifacts
+        id: files
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          tarballs=(assets/npm/*.tgz)
+          if [ "${#tarballs[@]}" -ne 1 ]; then
+            echo "::error title=npm tarball::Expected one npm tarball, found ${#tarballs[@]}."
+            exit 1
+          fi
+          expected="$(cat assets/release/SHA256SUMS.txt)"
+          actual="$(node scripts/release/cli.mjs checksums "assets/installer/${INSTALLER}" "${tarballs[0]}")"
+          if [ "$expected" != "$actual" ]; then
+            echo "::error title=Checksum mismatch::The downloaded artifacts do not match SHA256SUMS.txt from the smoke job."
+            exit 1
+          fi
+          echo "tarball=${tarballs[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Check the release state again
+        id: state
+        env:
+          DRY_RUN: 'false'
+          PUBLISH_NPM: ${{ inputs.publish_npm }}
+        run: |
+          set -euo pipefail
+          state="$(bash scripts/release/release-state.sh "$VERSION")"
+          echo "Release state: ${state}"
+          if ! action="$(node scripts/release/cli.mjs preflight "$state" 2>"$RUNNER_TEMP/preflight.err")"; then
+            echo "::error title=Release state changed::$(cat "$RUNNER_TEMP/preflight.err")"
+            exit 1
+          fi
+          if [ "$action" != "$ACTION" ]; then
+            echo "::error title=Release state changed::Preflight decided '${ACTION}' but the state now gives '${action}'. Run the workflow again."
+            exit 1
+          fi
+          drafts="$(jq '.draftIds | length' <<<"$state")"
+          if [ "$drafts" -gt 1 ]; then
+            echo "::error title=Several drafts::There are ${drafts} draft releases for ${TAG}. Delete all but one and run the workflow again."
+            exit 1
+          fi
+          echo "draft_id=$(jq -r '.draftIds[0] // ""' <<<"$state")" >> "$GITHUB_OUTPUT"
+
+      - name: Write the release notes
+        if: needs.preflight.outputs.action == 'proceed'
+        run: |
+          set -euo pipefail
+          previous="$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // ""')"
+          if [ -n "$previous" ] && git rev-parse -q --verify "refs/tags/${previous}^{commit}" >/dev/null; then
+            range="${previous}..${GITHUB_SHA}"
+          else
+            previous=""
+            range="${GITHUB_SHA}"
+          fi
+          # Capped so the notes input stays well within the command-line length limit.
+          git log --max-count=500 --format='%H%x09%s' "$range" > "$RUNNER_TEMP/commits.txt"
+          input="$(jq -cn \
+            --arg version "$VERSION" \
+            --arg repo "$GITHUB_REPOSITORY" \
+            --arg installerName "$INSTALLER" \
+            --argjson signed "$SIGNED" \
+            --argjson isPrerelease "$PRERELEASE" \
+            --arg previousTag "$previous" \
+            --rawfile commitsLog "$RUNNER_TEMP/commits.txt" \
+            '{version: $version, repo: $repo, installerName: $installerName, signed: $signed, isPrerelease: $isPrerelease,
+              previousTag: (if $previousTag == "" then null else $previousTag end), commitsLog: $commitsLog}')"
+          node scripts/release/cli.mjs notes "$input" > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Create the draft release with the Release_Assets
+        if: needs.preflight.outputs.action == 'proceed'
+        env:
+          DRAFT_ID: ${{ steps.state.outputs.draft_id }}
+        run: |
+          set -euo pipefail
+          assets=(
+            "assets/installer/${INSTALLER}"
+            "assets/installer/${INSTALLER}.blockmap"
+            "assets/installer/latest.yml"
+            "assets/release/SHA256SUMS.txt"
+          )
+          if [ -z "$DRAFT_ID" ]; then
+            prerelease_flag=()
+            if [ "$PRERELEASE" = "true" ]; then prerelease_flag=(--prerelease); fi
+            # A draft creates no tag; the tag is created on GITHUB_SHA when the draft is published.
+            gh release create "$TAG" "${assets[@]}" --draft --target "$GITHUB_SHA" \
+              --title "OpenDeploy ${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" "${prerelease_flag[@]}"
+          else
+            # A draft left by an earlier run whose npm publish never happened: reuse it.
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${DRAFT_ID}" \
+              -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="OpenDeploy ${VERSION}" \
+              -F body=@"$RUNNER_TEMP/notes.md" -F prerelease="$PRERELEASE" >/dev/null
+            gh release upload "$TAG" "${assets[@]}" --clobber
+          fi
+
+      - name: Check the draft release
+        id: draft
+        run: |
+          set -euo pipefail
+          id="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            --jq ".[] | select(.draft and .tag_name == \"${TAG}\" and .target_commitish == \"${GITHUB_SHA}\") | .id" | sed -n 1p)"
+          if [ -z "$id" ]; then
+            echo "::error title=No draft release::No draft release for ${TAG} on ${GITHUB_SHA} was found."
+            exit 1
+          fi
+          names="$(gh api "repos/${GITHUB_REPOSITORY}/releases/${id}" --jq '.assets[] | select(.state == "uploaded") | .name')"
+          for name in "$INSTALLER" "${INSTALLER}.blockmap" latest.yml SHA256SUMS.txt; do
+            if ! grep -qxF "$name" <<<"$names"; then
+              echo "::error title=Missing Release_Asset::The draft release for ${TAG} has no ${name}."
+              exit 1
+            fi
+          done
+          echo "id=${id}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to npm
+        id: npm
+        if: needs.preflight.outputs.action == 'proceed' && inputs.publish_npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TARBALL: ${{ steps.files.outputs.tarball }}
+        run: |
+          set -euo pipefail
+          if ! npm publish "$TARBALL" --provenance --access public --tag "$DIST_TAG"; then
+            echo "::error title=npm publish failed::Publishing ${TARBALL} to npm failed. The GitHub release ${TAG} is left as a draft; fix the cause and run the workflow again."
+            exit 1
+          fi
+
+      - name: Publish the GitHub release
+        id: release
+        env:
+          RELEASE_ID: ${{ steps.draft.outputs.id }}
+        run: |
+          set -euo pipefail
+          make_latest=true
+          if [ "$PRERELEASE" = "true" ]; then make_latest=false; fi
+          url="$(gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F draft=false -F prerelease="$PRERELEASE" -f make_latest="$make_latest" --jq '.html_url')"
+          echo "url=${url}" >> "$GITHUB_OUTPUT"
+          echo "Published ${url}"
+
+      - name: Write the summary
+        if: always()
+        env:
+          RELEASE_URL: ${{ steps.release.outputs.url }}
+          NPM_ON_REGISTRY: ${{ steps.npm.outcome == 'success' || needs.preflight.outputs.action == 'resume' }}
+        run: |
+          set -euo pipefail
+          npm_url=""
+          if [ "$NPM_ON_REGISTRY" = "true" ]; then
+            npm_url="https://www.npmjs.com/package/$(node --input-type=module -e "import { NPM_PACKAGE_NAME } from './scripts/release/release.mjs'; process.stdout.write(NPM_PACKAGE_NAME)")/v/${VERSION}"
+          fi
+          input="$(jq -cn \
+            --arg version "$VERSION" \
+            --arg releaseUrl "$RELEASE_URL" \
+            --arg npmUrl "$npm_url" \
+            --argjson signed "$SIGNED" \
+            '{version: $version, releaseUrl: (if $releaseUrl == "" then null else $releaseUrl end),
+              npmUrl: (if $npmUrl == "" then null else $npmUrl end), signed: $signed}')"
+          node scripts/release/cli.mjs summary "$input" >> "$GITHUB_STEP_SUMMARY"
