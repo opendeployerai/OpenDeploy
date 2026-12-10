@@ -2,12 +2,29 @@
 
 OpenDeploy is a local web app for moving Salesforce metadata between orgs. It runs on your own machine, uses the Salesforce CLI (`sf`) for every org operation, and stores its data in a SQLite file. There are no accounts, no sign-in, and no hosted services. An AI assistant is available if you configure a model provider.
 
+## Ways to install
+
+| Distribution | For | What you get |
+|---|---|---|
+| [npm package](#npm-package) | Technical users with Node.js | The `opendeploy` command. `opendeploy start` runs the server and opens it in your browser |
+| [Windows desktop app](#windows-desktop-app) | Everyone on Windows 10 or 11 (x64) | A normal Windows app with its own window. Node.js is included |
+| [From a clone](#from-a-clone) | Contributors | The repository build, run with pnpm |
+
+All three run the same server, use the same Data_Directory (`~/.opendeploy` unless `OPENDEPLOY_DATA_DIR` is set), and read the same [configuration](#configuration) variables. Data created by one is visible to the others.
+
 ## Prerequisites
 
-- **Node.js 24.15 or later.** OpenDeploy uses the built-in `node:sqlite` module, so no native build step is needed.
-- **pnpm.** The version is pinned in `package.json` (`packageManager`). Running `corepack enable` installs it.
-- **The Salesforce CLI** (`sf`), installed from <https://developer.salesforce.com/tools/salesforcecli>.
-- **Git** (optional). Needed only for version control, user stories, and pipelines. Org-to-org deployments and local projects without version control work without it. See [Version control](#version-control).
+| Prerequisite | npm package | Desktop app | From a clone |
+|---|---|---|---|
+| Salesforce CLI (`sf`) on `PATH` | Required | Required | Required |
+| Git on `PATH` | Optional | Optional | Optional |
+| Node.js 24.15 or later | Required | Not needed (included) | Required |
+| pnpm | Not needed | Not needed | Required |
+
+- **The Salesforce CLI** (`sf`), installed from <https://developer.salesforce.com/tools/salesforcecli>. No distribution includes it.
+- **Git** (optional). No distribution includes it. Needed only for version control, user stories, and pipelines. Org-to-org deployments and local projects without version control work without it. See [Version control](#version-control).
+- **Node.js 24.15 or later** (npm package and clone only). OpenDeploy uses the built-in `node:sqlite` module, so no native build step is needed.
+- **pnpm** (clone only). The version is pinned in `package.json` (`packageManager`). Running `corepack enable` installs it.
 - **At least one authorized org.** OpenDeploy does not sign in to orgs. Authorize them in a terminal:
 
   ```sh
@@ -22,6 +39,46 @@ OpenDeploy is a local web app for moving Salesforce metadata between orgs. It ru
 
 ## Install and run
 
+### npm package
+
+Install the package globally with Node.js 24.15 or later:
+
+```sh
+npm install -g @opendeployerai/opendeploy
+opendeploy start
+```
+
+Or run it once without installing: `npx @opendeployerai/opendeploy start`. Prerelease versions are published under the npm dist-tag `next`; install one with `npm install -g @opendeployerai/opendeploy@next` or by exact version (`@opendeployerai/opendeploy@<version>`). The package bundles its runtime dependencies, so installing compiles nothing and runs no build step.
+
+`opendeploy start [--port <n>] [--no-open]` starts the server on `127.0.0.1`, prints its address (for example `http://127.0.0.1:3000`) when it is ready, and opens that address in your default browser. Press Ctrl+C to stop the server.
+
+| Option | Effect |
+|---|---|
+| none | Uses port 3000. If port 3000 is busy, it prints a note and uses a free port chosen by the operating system |
+| `--port <n>` | Uses port `<n>` (an integer from 1 to 65535). If that port is busy, it prints a message naming the port and exits with code 1. An invalid value exits with code 2 |
+| `--no-open` | Does not open a browser. Use the printed address |
+| `--help` | Prints the usage |
+
+If the running Node.js is older than 24.15, `opendeploy start` names both versions and exits with code 1. If the server fails during startup, it prints the server's error output and exits with code 1. The server gets the `OPENDEPLOY_*` variables of the shell you start it from, so set [configuration](#configuration) variables there. The same `opendeploy` command runs the [MCP server](#mcp-server) commands (`opendeploy mcp ...`).
+
+### Windows desktop app
+
+1. Download `OpenDeploy-Setup-<version>.exe` from the latest release on [GitHub Releases](https://github.com/opendeployerai/OpenDeploy/releases).
+2. Run it. It installs for your Windows user only, so no administrator rights are needed, into `%LOCALAPPDATA%\Programs\OpenDeploy`. It adds an **OpenDeploy** Start menu shortcut, and a desktop shortcut if you tick that box on the last page.
+3. Open **OpenDeploy** from the Start menu. A small window shows while the server starts, then OpenDeploy opens in its own window. There is no address to type and no browser involved; links to other sites open in your default browser.
+
+**SmartScreen.** Unless a release says it is signed, the installer is unsigned, and Windows SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**. The `SHA256SUMS.txt` file on each release lists the installer's SHA-256 hash; check a download with `Get-FileHash .\OpenDeploy-Setup-<version>.exe`.
+
+The app includes its own Node.js, so you do not install Node.js. You still install the Salesforce CLI, and Git if you want version control (see [Prerequisites](#prerequisites)). The app finds them on `PATH` like the other distributions. To set [configuration](#configuration) variables, such as `OPENDEPLOY_DATA_DIR` or the `OPENDEPLOY_AI_*` variables, add them as Windows user environment variables and restart the app.
+
+- **Menus.** File has Open Logs Folder and Quit. View has Reload and zoom. Help has Check for Updates, Check for Updates Automatically, and About OpenDeploy (which shows the version).
+- **Updates.** The app checks GitHub Releases for a newer version when it opens and every 24 hours after that. A dialog offers **Download and Install**, **Later**, or **Skip This Version**. A downloaded installer is verified against the release's SHA-512 hash before it runs, and **Restart and Update** stops the server first. Turn automatic checks off with Help → Check for Updates Automatically. Help → Check for Updates checks right away, including skipped versions. A stable install ignores prereleases.
+- **Logs.** Server output goes to `<Data_Directory>/logs/desktop-server.log` (renamed to `desktop-server.1.log` once it passes 5 MB), and update checks to `desktop-updater.log` in the same folder. File → Open Logs Folder opens it. If the server cannot start, a window shows the last lines of its error output, the log path, and Retry, Open Logs Folder, and Quit.
+- **Quitting.** Closing the window or choosing Quit stops the server. If a deployment is still queued or running, the app asks first; the deployment continues in Salesforce, and OpenDeploy resumes tracking it on the next start. Opening the app again while it runs brings back the existing window.
+- **Uninstall.** Use Windows Settings → Apps → Installed apps → OpenDeploy → Uninstall. This removes the program files and shortcuts. It keeps the Data_Directory (`~/.opendeploy`, or the folder in `OPENDEPLOY_DATA_DIR`) with your database and logs, and the app's window and update settings in `%APPDATA%\OpenDeploy`. Delete those folders yourself if you want them gone. Close the app before installing a new version or uninstalling; the installer asks you to.
+
+### From a clone
+
 ```sh
 pnpm install
 pnpm build
@@ -30,7 +87,7 @@ pnpm start
 
 Open <http://127.0.0.1:3000>. For development with hot reload, run `pnpm dev` instead of `pnpm build` and `pnpm start`.
 
-Both `pnpm dev` and `pnpm start` bind the server to `127.0.0.1`, so it is not reachable from other machines. API routes also reject requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`, and state-changing requests from another origin, with status 403.
+Every distribution binds the server to `127.0.0.1`, so it is not reachable from other machines. API routes also reject requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`, and state-changing requests from another origin, with status 403.
 
 On first start, OpenDeploy creates the Data_Directory, creates the database, and applies its schema migrations. If startup fails (an invalid environment variable, a failed migration, or a database created by a newer OpenDeploy version), the server prints a message naming the cause and exits.
 
@@ -51,6 +108,7 @@ All local data lives in one folder, `~/.opendeploy` by default (for example `C:\
 | `staging/` | Temporary Salesforce DX projects used to compare and deploy components. Each is deleted when its comparison or deployment finishes; folders older than 24 hours that belong to no running deployment are deleted at startup |
 | `worktrees/<projectId>/<promotionId>/` | Internal Git worktrees where promotions are merged and validated. See [Pipelines and promotions](#pipelines-and-promotions). Removed when the promotion finishes; leftovers with no live promotion are pruned |
 | `sample-git/` | The sample-mode Git repository and its bare remote. See [Sample mode and Git](#sample-mode-and-git) |
+| `logs/` | Desktop app only: `desktop-server.log` (server output) and `desktop-updater.log` (update checks). See [Windows desktop app](#windows-desktop-app) |
 
 **Backups.** Stop the server, then copy `opendeploy.db` together with any `-wal` and `-shm` files next to it. Copying only `opendeploy.db` while the server runs can miss recent writes. The `staging/` folder does not need a backup.
 
@@ -172,7 +230,7 @@ Agent access is **off** after installation. Turn it on first in **Settings → A
 
 ### Commands
 
-Build the CLI once with `pnpm build:cli` (or run any command through `pnpm opendeploy`, which builds first). The entry script is `bin/opendeploy.mjs`.
+With the [npm package](#npm-package), the `opendeploy` command is ready after install. In a clone, build the CLI once with `pnpm build:cli` (or run any command through `pnpm opendeploy`, which builds first); the entry script is `bin/opendeploy.mjs`. The [desktop app](#windows-desktop-app) adds no `opendeploy` command to `PATH`. Copy its client configuration from **Connect a client** in Settings → Agent access, which names the app's own Node.js and its copy of `bin/opendeploy.mjs` (both keep their paths across updates) and the port the app is using.
 
 | Command | What it does |
 | --- | --- |
@@ -585,6 +643,68 @@ Property-based tests use [fast-check](https://fast-check.dev/) and run at least 
 
 All persistence goes through the storage interface in `lib/storage/index.ts`. ESLint blocks `node:sqlite` outside `lib/storage/sqlite/`, and blocks importing the storage implementations directly outside `lib/storage/index.ts` and tests.
 
+### Building the distributions locally
+
+```sh
+pnpm build          # Next.js build, CLI bundle (dist/cli), server bundle (dist/server), npm package folder (dist/pkg)
+pnpm build:desktop  # Windows installer in dist/installer. Run pnpm build first
+pnpm desktop:dev    # Runs the desktop shell against dist/server without packaging. Run pnpm build first
+```
+
+`pnpm build:desktop` downloads the Node.js runtime the app ships and checks it against that Node.js version's `SHASUMS256.txt`. It builds an unsigned installer unless `CSC_LINK` and `CSC_KEY_PASSWORD` are set. To try the npm package, run `npm pack ./dist/pkg`.
+
+The smoke scripts check a built artifact end to end in sample mode, with a temporary Data_Directory:
+
+```sh
+# Installs the tarball into a clean global prefix and runs `opendeploy start --no-open`
+node scripts/smoke-npm.mjs --tarball <file.tgz> [--timeout <seconds>]
+
+# Windows only: silent install, server start with the bundled Node.js, silent uninstall
+node scripts/smoke-installer.mjs [--installer <file.exe>] [--timeout <seconds>] [--skip-shell]
+```
+
+`smoke-installer.mjs` refuses to run if OpenDeploy is already installed for your Windows user.
+
+## Releasing
+
+Releases are built and published by the **Release** workflow ([`.github/workflows/release.yml`](https://github.com/opendeployerai/OpenDeploy/blob/main/.github/workflows/release.yml)). It runs only when a maintainer starts it by hand. It publishes the npm package `@opendeployerai/opendeploy` and a GitHub release with the Windows installer, which the desktop app's update check reads.
+
+1. Bump `version` in `package.json` (semantic version, for example `1.2.0` or `1.3.0-beta.1`) and merge it. The workflow reads the version from `package.json` on the commit it runs on; the tag is `v<version>`.
+2. Open **Actions → Release → Run workflow**, pick the branch or tag, set the inputs, and run it.
+3. If the `release` environment requires approval, approve the **Publish** job when it waits.
+
+| Input | Default | Effect |
+|---|---|---|
+| `dry_run` | `false` | Builds and checks everything and uploads the artifacts, but creates no tag, no GitHub release, and no npm publish. Use it to try a release |
+| `publish_npm` | `true` | Publishes the npm package. Set it to `false` to publish only the GitHub release |
+| `prerelease` | `false` | Marks the GitHub release as a prerelease and publishes npm under the dist-tag `next` instead of `latest`. Required for a version with a suffix such as `-beta.1` |
+
+**What a run does.** Preflight validates the version and stops before building if it is not a valid semantic version, has a prerelease suffix without `prerelease`, already has a published GitHub release, or is already on npm with no draft to resume (the last two are not checked in a dry run). The build job installs with the frozen lockfile and runs `pnpm lint`, `pnpm typecheck`, `pnpm test`, and `pnpm build`, then packs the npm tarball. A Windows job builds the installer with a hash-checked Node.js. The smoke job runs both smoke scripts and writes `SHA256SUMS.txt`. Unless `dry_run` is set, the **Publish** job then creates a draft GitHub release with the assets, publishes the same npm tarball with provenance, and publishes the draft. Nothing is rebuilt for publishing.
+
+**Artifacts.** Every run, including a dry run, uploads `npm-tarball` (the `.tgz`), `installer` (`OpenDeploy-Setup-<version>.exe`, its `.blockmap`, and `latest.yml`, the update metadata), and `sha256sums` (`SHA256SUMS.txt` with the hashes of the installer and the tarball). The GitHub release gets the installer, the block map, `latest.yml`, and `SHA256SUMS.txt`. Its notes list the commits since the previous release, the npm install command, the download, and the prerequisites.
+
+**Secrets and environment.**
+
+| Name | Where | Needed |
+|---|---|---|
+| `release` environment | Settings → Environments | The Publish job runs in it. Add required reviewers there to approve each publish |
+| `NPM_TOKEN` | Repository secret, or a secret of the `release` environment | An npm automation token that can publish `@opendeployerai/opendeploy`. Leave it unset if the package uses npm trusted publishing for this workflow |
+| `CSC_LINK`, `CSC_KEY_PASSWORD` | Repository secrets (the Windows build job is not in the `release` environment) | Optional. A Windows code-signing certificate (base64 `.pfx` or URL) and its password. When set, the app, uninstaller, and installer are signed with a timestamp and the signatures are checked. When unset, the installer is unsigned, the run summary warns about it, and the release notes mention SmartScreen. Setting `CSC_LINK` without `CSC_KEY_PASSWORD` fails the run |
+
+**Resuming a draft.** If the npm publish fails, the GitHub release stays a draft and the run fails naming the step. Fix the cause and run the workflow again on the same commit with the same version: it reuses the draft and publishes npm, then the release. If npm was published but the release is still a draft (for example, the last step failed), run it again the same way: it skips npm and publishes the draft. If the run reports several drafts for the tag, delete all but one and run it again.
+
+**Concurrency.** Only one release runs at a time. A second run waits for the first instead of cancelling it. The run summary shows the version, the release and npm links, and whether the installer is signed.
+
 ## Upgrading from the Supabase version
 
 Earlier versions used Supabase for sign-in and storage. That code is gone, and existing Supabase data is not migrated. Any Supabase variables left in your `.env` (`NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, or `NEXT_PUBLIC_SUPABASE_ANON_KEY` in older setups) are no longer read and can be deleted.
+
+## License
+
+Copyright (C) 2026 opendeployer.dev
+
+OpenDeploy is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`AGPL-3.0-or-later`). See [LICENSE](https://github.com/opendeployerai/OpenDeploy/blob/main/LICENSE) for the full text.
+
+This license applies to all of OpenDeploy's source code, including every earlier commit in this repository.
+
+You may use, change and redistribute it. If you distribute a changed version, or let other people use a changed version over a network, you must make that version's complete source code available to them under the same license.
