@@ -1,0 +1,86 @@
+# electron-builder config for the Desktop_App's Windows Installer (design section 8; R11, R14.10).
+# Built by `pnpm build:desktop`. Output: dist/installer/OpenDeploy-Setup-<version>.exe,
+# its .blockmap, latest.yml (read by electron-updater), and win-unpacked/.
+#
+# Signing: unsigned unless CSC_LINK / CSC_KEY_PASSWORD (or WIN_CSC_LINK) are set,
+# in which case electron-builder signs the executable, uninstaller, and installer.
+appId: com.opendeployerai.opendeploy
+productName: OpenDeploy
+copyright: Copyright © 2026 opendeployerai
+
+directories:
+  # Staged by scripts/stage-desktop-app.mjs: main.cjs, preload.cjs, and a package.json
+  # with no dependencies, so the repository's node_modules never reach app.asar.
+  # Its `version` is the Release_Version for the file name, About, and file properties.
+  app: dist/desktop-app
+  output: dist/installer
+  buildResources: build
+
+files:
+  - main.cjs
+  - preload.cjs
+  - package.json
+  # The staged app has no dependencies, but electron-builder's pnpm lookup falls
+  # back to the workspace root and would pack the web app's node_modules.
+  - "!**/node_modules{,/**/*}"
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+
+# Next to app.asar, at the same paths in every version, so MCP client configuration
+# naming Bundled_Node and the CLI_Bundle keeps working after updates (R10.3).
+extraResources:
+  # Server_Bundle (dist/server, with its flattened node_modules and the CLI_Bundle).
+  - from: dist/server
+    to: server
+    filter:
+      - "**/*"
+  # electron-builder always drops a node_modules folder at the root of a copied
+  # `from`, so the Server_Bundle's runtime packages are copied as their own entry.
+  - from: dist/server/node_modules
+    to: server/node_modules
+    filter:
+      - "**/*"
+  # Bundled_Node, from scripts/fetch-node.mjs.
+  - from: build/node/node.exe
+    to: node/node.exe
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  # rcedit writes the version into FileVersion/ProductVersion of OpenDeploy.exe (R14.10).
+  signAndEditExecutable: true
+
+nsis:
+  artifactName: OpenDeploy-Setup-${version}.${ext}
+  # Assisted, per-user installer: no admin rights (R11.1). desktop/installer.nsh
+  # also skips the "all users" choice.
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  # elevate.exe is only for per-machine installs and updates.
+  packElevateHelper: false
+  # A fixed install folder (%LOCALAPPDATA%\Programs\OpenDeploy) keeps
+  # resources\node\node.exe and resources\server stable across updates (R10.3).
+  allowToChangeInstallationDirectory: false
+  shortcutName: OpenDeploy
+  createStartMenuShortcut: true
+  # The desktop shortcut is an opt-in checkbox on the finish page, added by
+  # desktop/installer.nsh (R11.4), which also removes it on uninstall.
+  createDesktopShortcut: false
+  # "Run OpenDeploy" checkbox on the finish page (R11.5).
+  runAfterFinish: true
+  # Installed apps entry: name and version; publisher is the staged package.json author (R11.6).
+  uninstallDisplayName: ${productName}
+  # Keep Electron userData (Desktop_Settings). The Data_Directory (~/.opendeploy or
+  # OPENDEPLOY_DATA_DIR) is outside the install folder and never touched (R11.8).
+  deleteAppDataOnUninstall: false
+  include: desktop/installer.nsh
+
+publish:
+  provider: github
+  owner: opendeployerai
+  repo: OpenDeploy
+  releaseType: draft

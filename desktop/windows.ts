@@ -1,0 +1,162 @@
+/**
+ * Desktop_Shell windows (design section 5).
+ *
+ * - Splash_Window (R5.1): a small frameless window shown while the
+ *   Server_Process starts. Its content is a static `data:` page.
+ * - App_Window (R5.5, R6.1, R6.2): shows the Web_App at the Server_Origin.
+ *   Navigation isolation and the deny-all permission handler (R6.3-R6.6) come
+ *   from `isolation.ts`. It opens with the restored placement from
+ *   `window-state.ts` (R6.8, R6.9) and shows the application menu (R6.7).
+ *
+ * Every window runs web content with Node.js integration off, context
+ * isolation on, and the renderer sandbox on.
+ */
+import path from 'node:path'
+import { BrowserWindow, shell, type WebPreferences } from 'electron'
+import { denyAllPermissions, isolateNavigation, lockNavigation } from './isolation'
+import { compensateBounds, DEFAULT_APP_WINDOW_SIZE, type WindowPlacement } from './window-state'
+
+export const APP_TITLE = 'OpenDeploy'
+
+export function secureWebPreferences(preload?: string): WebPreferences {
+  return {
+    nodeIntegration: false,
+    contextIsolation: true,
+    sandbox: true,
+    ...(preload ? { preload } : {}),
+  }
+}
+
+/** Static Splash_Window page. No scripts. */
+export function splashHtml(): string {
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    `<title>${APP_TITLE}</title>`,
+    "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\">",
+    '<style>',
+    'html,body{margin:0;height:100%;font-family:"Segoe UI",system-ui,sans-serif;background:#0f172a;color:#e2e8f0;}',
+    'body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;-webkit-app-region:drag;user-select:none;}',
+    'h1{margin:0;font-size:22px;font-weight:600;letter-spacing:.2px;}',
+    'p{margin:0;font-size:13px;color:#94a3b8;}',
+    '.bar{width:160px;height:3px;border-radius:2px;background:#1e293b;overflow:hidden;}',
+    '.bar i{display:block;width:40%;height:100%;background:#38bdf8;animation:s 1.2s ease-in-out infinite;}',
+    '@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}',
+    '</style></head><body>',
+    `<h1>${APP_TITLE}</h1><div class="bar"><i></i></div><p>Starting OpenDeploy\u2026</p>`,
+    '</body></html>',
+  ].join('')
+}
+
+export function dataUrl(html: string): string {
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+}
+
+export function createSplashWindow(): BrowserWindow {
+  const win = new BrowserWindow({
+    title: APP_TITLE,
+    width: 360,
+    height: 200,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    center: true,
+    show: false,
+    backgroundColor: '#0f172a',
+    webPreferences: secureWebPreferences(),
+  })
+  win.once('ready-to-show', () => win.show())
+  void win.loadURL(dataUrl(splashHtml()))
+  return win
+}
+
+export interface AppWindowOptions {
+  /** Server_Origin the Web_App is served from. */
+  origin: string
+  /** Folder holding `preload.cjs` (the built main bundle's folder). */
+  mainDir: string
+  /** Optional diagnostic sink (the Server_Log) for blocked navigations. */
+  note?: (message: string) => void
+  /** Restored size, position, and maximized state (R6.8, R6.9); see `initialWindowPlacement`. */
+  placement?: WindowPlacement
+}
+
+/**
+ * The App_Window keeps the OS title bar, window controls, and the application
+ * menu bar (R6.7); Electron windows have no address bar or other browser
+ * chrome, which is what R6.1 asks for.
+ */
+export function createAppWindow({ origin, mainDir, note, placement }: AppWindowOptions): BrowserWindow {
+  const bounds = placement?.bounds ?? null
+  const win = new BrowserWindow({
+    title: APP_TITLE,
+    ...(bounds ?? DEFAULT_APP_WINDOW_SIZE),
+    ...(bounds ? {} : { center: true }),
+    minWidth: 800,
+    minHeight: 560,
+    show: false,
+    webPreferences: secureWebPreferences(path.join(mainDir, 'preload.cjs')),
+  })
+  // With display scaling the size can come out a few pixels off; set it again
+  // so the restored size does not drift between launches (`compensateBounds`).
+  if (bounds) {
+    win.setBounds(bounds)
+    const actual = win.getBounds()
+    if (actual.width !== bounds.width || actual.height !== bounds.height) win.setBounds(compensateBounds(bounds, actual))
+  }
+  // Keep "OpenDeploy" as the title instead of the page's <title> (R6.1).
+  win.on('page-title-updated', (event) => event.preventDefault())
+  // Navigation, new-window, webview, and permission isolation (R6.3-R6.6).
+  denyAllPermissions(win.webContents.session)
+  isolateNavigation(win.webContents, { origin, openExternal: (url) => shell.openExternal(url), note })
+  win.once('ready-to-show', () => {
+    // `maximize` also shows the window; the normal bounds stay the restored ones.
+    if (placement?.maximized) win.maximize()
+    else win.show()
+  })
+  void win.loadURL(`${origin}/`)
+  return win
+}
+
+export interface StartupErrorWindowOptions {
+  /** Page from `renderErrorPage`. */
+  html: string
+  /** Folder holding `preload.cjs`; the preload exposes the error actions on `data:` pages. */
+  mainDir: string
+  note?: (message: string) => void
+}
+
+/** Startup_Error_Window (R7.1, R7.2, R7.6): a local page with Retry, Open Logs Folder, and Quit. */
+export function createStartupErrorWindow({ html, mainDir, note }: StartupErrorWindowOptions): BrowserWindow {
+  const win = new BrowserWindow({
+    title: APP_TITLE,
+    width: 760,
+    height: 620,
+    minWidth: 520,
+    minHeight: 420,
+    show: false,
+    center: true,
+    autoHideMenuBar: true,
+    minimizable: true,
+    maximizable: true,
+    backgroundColor: '#0f172a',
+    webPreferences: secureWebPreferences(path.join(mainDir, 'preload.cjs')),
+  })
+  win.on('page-title-updated', (event) => event.preventDefault())
+  denyAllPermissions(win.webContents.session)
+  lockNavigation(win.webContents, note)
+  win.once('ready-to-show', () => win.show())
+  void win.loadURL(dataUrl(html))
+  return win
+}
+
+/**
+ * Replaces the App_Window content with the error page (R7.5). The load is
+ * started by the main process, so the App_Window's navigation isolation does
+ * not apply to it (see `lockNavigation`).
+ */
+export function showErrorPageIn(win: BrowserWindow, html: string): void {
+  void win.loadURL(dataUrl(html)).catch(() => undefined)
+  if (!win.isVisible()) win.show()
+}
