@@ -6,7 +6,7 @@
 # in which case electron-builder signs the executable, uninstaller, and installer.
 appId: com.opendeployerai.opendeploy
 productName: OpenDeploy
-copyright: Copyright © 2026 opendeployerai
+copyright: Copyright © 2026 opendeployer.dev
 
 directories:
   # Staged by scripts/stage-desktop-app.mjs: main.cjs, preload.cjs, and a package.json

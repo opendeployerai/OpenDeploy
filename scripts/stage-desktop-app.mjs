@@ -29,7 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Publisher shown in Windows "Installed apps" and the executable's CompanyName (R11.6). */
-export const DESKTOP_PUBLISHER = 'opendeployerai'
+export const DESKTOP_PUBLISHER = 'opendeployer.dev'
 /** Files copied from `dist/desktop/` into the staged app. */
 export const DESKTOP_APP_FILES = ['main.cjs', 'preload.cjs']
 /** Files that must exist before electron-builder runs, relative to the root. */
