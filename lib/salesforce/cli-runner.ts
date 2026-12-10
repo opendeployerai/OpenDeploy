@@ -10,6 +10,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { killTree, trackChild } from '@/lib/desktop/server-children'
 import { getSfLocation, type SfLocation } from './cli-locate'
 import { redact, redactText } from './redact'
 
@@ -73,31 +74,6 @@ function notInstalled(message: string): CliResult<never> {
       name: 'SfNotInstalled',
       message: redactText(`${message} Install it from ${CLI_INSTALL_URL}.`),
     },
-  }
-}
-
-/** Kills the process and its children: taskkill /T /F on Windows, SIGKILL to the group elsewhere. */
-function killTree(pid: number | undefined, fallback: () => void): void {
-  if (pid === undefined) {
-    fallback()
-    return
-  }
-  if (process.platform === 'win32') {
-    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
-      shell: false,
-      windowsHide: true,
-      stdio: 'ignore',
-    })
-    killer.on('error', fallback)
-    killer.on('exit', (code) => {
-      if (code !== 0) fallback()
-    })
-    return
-  }
-  try {
-    process.kill(-pid, 'SIGKILL') // the child leads its own process group (detached)
-  } catch {
-    fallback()
   }
 }
 
@@ -198,6 +174,7 @@ function spawnSf<T>(location: SfLocation, command: CliCommand): Promise<CliResul
       resolve(notInstalled(`The Salesforce CLI could not be started: ${(error as Error).message}.`))
       return
     }
+    trackChild(child) // stopped on Server_Process shutdown (R8.7)
 
     let stdout = ''
     let stderr = ''

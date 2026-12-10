@@ -21,6 +21,7 @@ import { spawn } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import path from 'node:path'
 import { getConfig } from '@/lib/config'
+import { killTree, trackChild } from '@/lib/desktop/server-children'
 import { isSafeWorktreeSegment, projectWorktreesDir } from '@/lib/pipeline/worktree-paths'
 import { resolveProjectPath } from '@/lib/projects/path'
 import { getStorage } from '@/lib/storage'
@@ -214,34 +215,6 @@ function notInstalled(message: string): GitRunResult {
   return failure('not_installed', `${message} Install it from ${GIT_INSTALL_URL}.`)
 }
 
-/**
- * Kills the process and its children: taskkill /T /F on Windows, SIGKILL to the
- * group elsewhere. The same approach as the CLI_Runner's process-tree kill.
- */
-function killTree(pid: number | undefined, fallback: () => void): void {
-  if (pid === undefined) {
-    fallback()
-    return
-  }
-  if (process.platform === 'win32') {
-    const killer = spawn('taskkill', ['/PID', String(pid), '/T', '/F'], {
-      shell: false,
-      windowsHide: true,
-      stdio: 'ignore',
-    })
-    killer.on('error', fallback)
-    killer.on('exit', (code) => {
-      if (code !== 0) fallback()
-    })
-    return
-  }
-  try {
-    process.kill(-pid, 'SIGKILL') // the child leads its own process group (detached)
-  } catch {
-    fallback()
-  }
-}
-
 function lines(text: string): string[] {
   return text
     .split(/\r?\n/)
@@ -305,6 +278,7 @@ function spawnGit(location: GitLocation, command: GitCommand, cwd: string, timeo
       resolve(notInstalled(`Git could not be started: ${(error as Error).message}.`))
       return
     }
+    trackChild(child) // stopped on Server_Process shutdown (R8.7)
 
     let stdout = ''
     let stderr = ''

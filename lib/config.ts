@@ -53,11 +53,17 @@ function read(env: Env, name: string): string | null {
   return value ? value : null
 }
 
-function resolveDataDir(raw: string | null): string {
+/** Data_Directory for a raw `OPENDEPLOY_DATA_DIR` value (null when unset): `~/.opendeploy` by default. */
+export function resolveDataDir(raw: string | null): string {
   if (raw === null) return path.join(homedir(), '.opendeploy')
   if (raw === '~') return homedir()
   if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(homedir(), raw.slice(2))
   return path.resolve(raw)
+}
+
+/** Data_Directory the Server_Process would use with `env` (shared with the Desktop_Shell's log folder). */
+export function dataDirFromEnv(env: Env): string {
+  return resolveDataDir(read(env, 'OPENDEPLOY_DATA_DIR'))
 }
 
 function parseAi(env: Env): AiSettings | null {
