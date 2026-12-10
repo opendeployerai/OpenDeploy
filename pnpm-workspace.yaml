@@ -1,8 +1,8 @@
 pmOnFail: ignore
-
 minimumReleaseAgeExclude:
   - '@next/*'
   - next
-
 allowBuilds:
+  # Squirrel.Windows support for electron-builder; the NSIS target does not need it.
+  electron-winstaller: false
   esbuild: false

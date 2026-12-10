@@ -2,6 +2,7 @@
   "name": "my-project",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "packageManager": "pnpm@12.3.4",
   "engines": {
     "node": ">=24.15"
@@ -11,11 +12,16 @@
   },
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
-    "build": "next build && pnpm build:cli",
+    "build": "next build && pnpm build:cli && pnpm build:server && pnpm build:npm",
     "build:cli": "node scripts/build-cli.mjs",
+    "build:server": "node scripts/build-server.mjs",
+    "build:npm": "node scripts/build-npm.mjs",
+    "build:desktop-main": "node scripts/build-desktop-main.mjs",
+    "build:desktop": "pnpm build:desktop-main && node scripts/fetch-node.mjs && node scripts/stage-desktop-app.mjs && electron-builder --config electron-builder.yml --win --x64 --publish never",
+    "desktop:dev": "pnpm build:desktop-main && electron dist/desktop/main.cjs",
     "docs:mcp": "node scripts/gen-mcp-docs.mjs",
     "opendeploy": "pnpm build:cli && node bin/opendeploy.mjs",
-    "start": "next start -H 127.0.0.1",
+    "start": "node scripts/start-standalone.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -50,6 +56,9 @@
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "electron": "^45.6.2",
+    "electron-builder": "^26.18.0",
+    "electron-updater": "^6.8.11",
     "esbuild": "0.28.2",
     "eslint": "^10.16.0",
     "eslint-config-next": "16.4.6",
@@ -57,6 +66,7 @@
     "postcss": "^8.5",
     "tailwindcss": "^4.3.3",
     "typescript": "5.7.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
   }
 }
