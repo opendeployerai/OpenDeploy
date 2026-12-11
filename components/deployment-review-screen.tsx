@@ -46,7 +46,7 @@ import { NO_VERSION_HISTORY_NOTICE } from './metadata-source-dialog'
 import { StatusIndicator } from './status-indicator'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
-const DASHBOARD_PATH = '/dashboard'
+const DEPLOYMENTS_PATH = '/deployments'
 const STEP_STATE_LABEL = {
   pending: 'Pending',
   active: 'Running',
@@ -342,7 +342,7 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Link
-              href={DASHBOARD_PATH}
+              href={DEPLOYMENTS_PATH}
               className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             >
               ← All deployments

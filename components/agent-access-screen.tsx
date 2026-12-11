@@ -42,7 +42,6 @@ const SETTINGS_ENDPOINT = '/api/agent/settings'
 const ACCESS_ENDPOINT = '/api/agent/access'
 const SESSIONS_ENDPOINT = '/api/agent/sessions'
 const ROTATE_ENDPOINT = '/api/agent/token/rotate'
-const DASHBOARD_PATH = '/dashboard'
 
 const INPUT_CLASS =
   'h-8 rounded-md border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive'
@@ -147,12 +146,6 @@ export function AgentAccessScreen() {
     <div className="flex min-h-screen flex-col">
       <header className="border-b">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
-          <Link
-            href={DASHBOARD_PATH}
-            className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
-            ← All deployments
-          </Link>
           <div className="flex flex-col gap-1">
             <h1 className="text-xl font-semibold tracking-tight">Agent access</h1>
             <p className="text-sm text-muted-foreground">
