@@ -322,6 +322,19 @@ function checkStored(row: AuditEntry): void {
   expect(() => JSON.parse(row.argumentsJson)).not.toThrow()
 }
 
+/**
+ * A scenario that always takes the `replayed` path: a successful keyed mutating call,
+ * then the same call again. It runs before the random scenarios, so the path check
+ * below does not depend on the random draw reaching a replay.
+ */
+const REPLAY_EXAMPLE: Scenario = {
+  tools: [{ kind: 'mutating', category: 'write-local', needsGit: false, behavior: 'ok' }],
+  sessions: [{ transport: 'stdio', client: null }],
+  enabled: true,
+  level: 'full-with-approval',
+  steps: [{ kind: 'call', call: { session: 0, tool: 0, args: { env: 'Dev', idempotencyKey: 'key-a' } } }, { kind: 'repeat' }],
+}
+
 // --- Property ------------------------------------------------------------------------
 
 describe('Property 42: every tool call is recorded exactly once', () => {
@@ -389,7 +402,7 @@ describe('Property 42: every tool call is recorded exactly once', () => {
 
         expect(await allRows(h.storage)).toHaveLength(totalCalls)
       }),
-      { numRuns: 200 },
+      { numRuns: 200, examples: [[REPLAY_EXAMPLE]] },
     )
 
     for (const path of [
