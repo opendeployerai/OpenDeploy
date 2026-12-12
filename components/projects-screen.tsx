@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useId, useState, type FormEvent } from 'react'
 import useSWR from 'swr'
 import { Plus } from 'lucide-react'
+import { ApprovalsLink } from '@/components/approvals-link'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -25,6 +26,7 @@ import type { LocalProjectView } from '@/lib/projects/registry'
 import { cn } from '@/lib/utils'
 
 const PROJECTS_ENDPOINT = '/api/projects'
+const DASHBOARD_PATH = '/dashboard'
 
 const INPUT_CLASS =
   'h-8 w-full rounded-md border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive'
@@ -66,6 +68,12 @@ export function ProjectsScreen() {
     <div className="flex min-h-screen flex-col">
       <header className="border-b">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
+          <Link
+            href={DASHBOARD_PATH}
+            className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            ← All deployments
+          </Link>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-col gap-1">
               <h1 className="text-xl font-semibold tracking-tight">Projects</h1>
@@ -74,6 +82,7 @@ export function ProjectsScreen() {
               </p>
             </div>
             <div className="flex items-center gap-3">
+              <ApprovalsLink />
               <Button size="sm" onClick={() => setAdding(true)}>
                 <Plus aria-hidden />
                 Add project

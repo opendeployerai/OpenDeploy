@@ -32,7 +32,7 @@ import { ChangeFilterBar } from './change-filter-bar'
 import { MetadataSourceDialog } from './metadata-source-dialog'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
-const DEPLOYMENTS_PATH = '/deployments'
+const DASHBOARD_PATH = '/dashboard'
 const PAGE_SIZE = 50
 
 type DeploymentResponse = {
@@ -186,7 +186,7 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
       }
 
       await Promise.all([mutate(DEPLOYMENTS_ENDPOINT), mutate(deploymentKey)])
-      router.push(destination === 'review' ? reviewPath : DEPLOYMENTS_PATH)
+      router.push(destination === 'review' ? reviewPath : DASHBOARD_PATH)
     } finally {
       setIsSubmitting(false)
     }
@@ -198,7 +198,7 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
           <div className="flex items-center justify-between gap-3">
             <Link
-              href={DEPLOYMENTS_PATH}
+              href={DASHBOARD_PATH}
               className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
             >
               ← All deployments

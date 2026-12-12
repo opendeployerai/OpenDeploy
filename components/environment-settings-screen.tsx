@@ -1,8 +1,10 @@
 'use client'
 
+import Link from 'next/link'
 import { useId, useState, type FormEvent } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import { ArrowDown, ArrowUp, Check, Copy, RefreshCw } from 'lucide-react'
+import { ApprovalsLink } from '@/components/approvals-link'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -33,6 +35,7 @@ import { cn } from '@/lib/utils'
 const ORGS_ENDPOINT = '/api/orgs'
 const ENVIRONMENTS_ENDPOINT = '/api/environments'
 const SETTINGS_ENDPOINT = '/api/settings'
+const DASHBOARD_PATH = '/dashboard'
 const CONNECTED = 'Connected'
 
 const INPUT_CLASS =
@@ -127,6 +130,12 @@ export function EnvironmentSettingsScreen() {
     <div className="flex min-h-screen flex-col">
       <header className="border-b">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
+          <Link
+            href={DASHBOARD_PATH}
+            className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            ← All deployments
+          </Link>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex flex-col gap-1">
               <h1 className="text-xl font-semibold tracking-tight">Environment settings</h1>
@@ -135,6 +144,7 @@ export function EnvironmentSettingsScreen() {
               </p>
             </div>
             <div className="flex items-center gap-3">
+              <ApprovalsLink />
               {data ? (
                 <span className="text-xs text-muted-foreground">
                   Org list read <time dateTime={data.fetchedAt}>{formatTimestamp(data.fetchedAt)}</time>

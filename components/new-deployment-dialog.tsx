@@ -3,7 +3,6 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useId, useState } from 'react'
-import { Rocket } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -87,10 +86,7 @@ export function NewDeploymentDialog() {
 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-      <DialogTrigger render={<Button />}>
-        <Rocket aria-hidden />
-        New deployment
-      </DialogTrigger>
+      <DialogTrigger render={<Button />}>New deployment</DialogTrigger>
 
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>

@@ -16,6 +16,7 @@ import {
 import type { ApprovalView } from '@/lib/approvals/view'
 import { requestJson } from '@/lib/environments/settings-view'
 
+const DASHBOARD_PATH = '/dashboard'
 
 type ListResponse = { approvals: ApprovalView[] }
 
@@ -60,6 +61,12 @@ export function ApprovalsInbox() {
     <div className="flex min-h-screen flex-col">
       <header className="border-b">
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
+          <Link
+            href={DASHBOARD_PATH}
+            className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+          >
+            ← All deployments
+          </Link>
           <div className="flex flex-col gap-1">
             <h1 className="text-xl font-semibold tracking-tight">Approvals</h1>
             <p className="text-sm text-muted-foreground">
