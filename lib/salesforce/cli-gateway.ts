@@ -7,14 +7,17 @@
  * Salesforce ids, and folders must sit inside a Staging_Project.
  */
 
-import { stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { getConfig } from '@/lib/config'
 import { ProjectPathError, resolveProjectPath } from '@/lib/projects/path'
 import { filterRecent } from '../changes/filter'
 import type { ComponentError, OrgSourceMode, TestFailure, TestLevel } from '../storage/types'
 import { assertKnownOrg, formatChangeId, isValidMetadataId, parseChangeId, UnknownOrgError } from './args'
+import { getSfLocation, type SfLocation } from './cli-locate'
 import { runSf, type CliError, type CliResult } from './cli-runner'
+import { fitsCommandLine } from './command-line'
 import {
   OrgGatewayError,
   type AuthorizedOrg,
@@ -31,7 +34,8 @@ import {
   type RetrieveResult,
 } from './gateway'
 import { isSupportedMetadataType, SUPPORTED_METADATA_TYPES } from './metadata-types'
-import { isStagingName, stagingRoot } from './staging'
+import { writeManifest } from './manifest'
+import { createStagingProject, isStagingName, stagingRoot } from './staging'
 
 /** Per-command timeouts from the design's CLI_Runner section. */
 export const TIMEOUTS = {
@@ -78,6 +82,10 @@ export class InvalidGatewayArgumentError extends Error {
 export type CliOrgGatewayOptions = {
   /** Root of the Staging_Projects. Defaults to `<dataDir>/staging`. */
   stagingRoot?: string
+  /** Platform whose Command_Line_Budget applies. Defaults to `process.platform`. */
+  platform?: NodeJS.Platform
+  /** How the CLI is started, used to measure the command line. Defaults to `getSfLocation()`. */
+  sfLocation?: SfLocation | null
 }
 
 /* ----------------------------------------------------------------- helpers */
@@ -411,9 +419,41 @@ export class CliOrgGateway implements OrgGateway {
   /** Orgs whose SourceMember query was rejected; kept for the server's lifetime. */
   private readonly untracked = new Set<string>()
   private readonly stagingRootOverride: string | undefined
+  private readonly platform: NodeJS.Platform
+  private readonly sfLocationOverride: SfLocation | null | undefined
 
   constructor(options: CliOrgGatewayOptions = {}) {
     this.stagingRootOverride = options.stagingRoot
+    this.platform = options.platform ?? process.platform
+    this.sfLocationOverride = options.sfLocation
+  }
+
+  /**
+   * The CLI start parts counted toward the command line. When the CLI cannot be located, `runSf`
+   * reports it as not installed anyway, so a conservative placeholder (a long Windows path) is
+   * enough to decide between `--metadata` and the Manifest_Fallback.
+   */
+  private sfStartParts(): string[] {
+    const location = this.sfLocationOverride === undefined ? getSfLocation() : this.sfLocationOverride
+    if (location === null) return ['x'.repeat(260)]
+    return [location.executable, ...location.prefixArgs]
+  }
+
+  /**
+   * Selection arguments for a retrieve of `ids` (already validated and deduplicated). Returns the
+   * `--metadata` form when it fits the Command_Line_Budget (R3.1); otherwise writes a manifest in
+   * `manifestHome()` and returns the `--manifest` form (R2.1, R2.2).
+   */
+  private async changeSelectionArgs(
+    base: string[],
+    ids: string[],
+    tail: string[],
+    manifestHome: () => Promise<string>,
+  ): Promise<string[]> {
+    const candidate = [...base, ...ids.flatMap((id) => ['--metadata', id]), ...tail]
+    if (fitsCommandLine([...this.sfStartParts(), ...candidate, '--json'], this.platform)) return candidate
+    const manifestPath = await writeManifest(await manifestHome(), ids)
+    return [...base, '--manifest', manifestPath, ...tail]
   }
 
   private get stagingRoot(): string {
@@ -475,18 +515,16 @@ export class CliOrgGateway implements OrgGateway {
     const { project, dir } = this.stagingFolder(outputDir, 'outputDir')
     const target = await this.knownOrg(org)
     const ids = [...new Set(changeIds)]
+    // An oversized selection goes in `<Staging_Project>/manifests/`, deleted with the project (R3.6).
+    const args = await this.changeSelectionArgs(
+      ['project', 'retrieve', 'start', '--target-org', target],
+      ids,
+      ['--output-dir', dir],
+      async () => project,
+    )
     const result = unwrap(
       await runSf<unknown>({
-        args: [
-          'project',
-          'retrieve',
-          'start',
-          '--target-org',
-          target,
-          ...ids.flatMap((id) => ['--metadata', id]),
-          '--output-dir',
-          dir,
-        ],
+        args,
         timeoutMs: TIMEOUTS.retrieve,
         cwd: project,
       }),
@@ -530,14 +568,29 @@ export class CliOrgGateway implements OrgGateway {
         throw new InvalidGatewayArgumentError('selection', 'Choose changes, metadata types, or a manifest to retrieve.')
     }
     const target = await this.knownOrg(input.org)
-    const result = unwrap(
-      await runSf<unknown>({
-        args: buildProjectRetrieveArgs(target, selection, manifest),
-        timeoutMs: TIMEOUTS.retrieve,
-        cwd: root,
-      }),
-    )
-    return parseRetrieveResult(result, requested, root)
+    // A generated manifest never goes in the Project_Root (R3.5): it lives in a temporary
+    // Staging_Project, created only when the Manifest_Fallback is needed and removed afterwards.
+    // Typed via `as` so the assignment inside the callback is not narrowed away.
+    let tempProject = null as string | null
+    try {
+      const args =
+        selection.kind === 'changes' && requested !== null
+          ? await this.changeSelectionArgs(['project', 'retrieve', 'start', '--target-org', target], requested, [], async () => {
+              tempProject = await createStagingProject(this.stagingRoot, randomUUID())
+              return tempProject
+            })
+          : buildProjectRetrieveArgs(target, selection, manifest)
+      const result = unwrap(
+        await runSf<unknown>({
+          args,
+          timeoutMs: TIMEOUTS.retrieve,
+          cwd: root,
+        }),
+      )
+      return parseRetrieveResult(result, requested, root)
+    } finally {
+      if (tempProject !== null) await rm(tempProject, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
   }
 
   /** An absolute Project_Root that is not inside the staging folder. */

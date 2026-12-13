@@ -1,0 +1,381 @@
+{
+  "pbtResults": {
+    "2.1 Write property test for unchanged short selections": {
+      "status": "passed",
+      "lastRunTimestamp": 1797164701737
+    },
+    "2.2 Write property test for invalid ids rejected first": {
+      "status": "passed",
+      "lastRunTimestamp": 1797164702133
+    },
+    "2.3 Write property test for an untouched Project_Root": {
+      "status": "passed",
+      "lastRunTimestamp": 1797164700418
+    },
+    "4.2 Write property test for spawn error classification": {
+      "status": "passed",
+      "lastRunTimestamp": 1797164032399
+    },
+    "4.5 Write property test for the manifest round trip": {
+      "status": "passed",
+      "lastRunTimestamp": 1797164483598
+    },
+    "4.7 Write property test for the command line budget": {
+      "status": "passed",
+      "lastRunTimestamp": 1797164853922
+    }
+  },
+  "executionHistory": {
+    "1.1 Long selection on Windows uses a manifest": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158632501
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158652414
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158859656
+      }
+    ],
+    "1.2 Synchronous spawn errors are not \"not installed\"": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158632684
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158870353
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158943378
+      }
+    ],
+    "1.3 Staging projects contain their package directory": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158632851
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158952507
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159000078
+      }
+    ],
+    "2.1 Write property test for unchanged short selections": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158633015
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159012353
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159128092
+      }
+    ],
+    "2.2 Write property test for invalid ids rejected first": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158633193
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159141522
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159230828
+      }
+    ],
+    "2.3 Write property test for an untouched Project_Root": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158633399
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159245182
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159369557
+      }
+    ],
+    "2.4 Add example tests for `ENOENT` and `EACCES` still reporting \"not installed\"": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158633589
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159380022
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159435559
+      }
+    ],
+    "3. Checkpoint: run `pnpm test` and confirm the task 1 tests fail for the stated reasons and the task 2 tests pass. Ask the user if questions arise.": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158633754
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159446590
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797163860863
+      }
+    ],
+    "4.1 Classify spawn errors by code": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158633898
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797163874513
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797163963986
+      }
+    ],
+    "4.2 Write property test for spawn error classification": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158634082
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797163975095
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164047137
+      }
+    ],
+    "4.3 Create package directories in Staging_Projects": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158634199
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164057936
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164252722
+      }
+    ],
+    "4.4 Add the command line budget and manifest builder": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158634298
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164266354
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164394621
+      }
+    ],
+    "4.5 Write property test for the manifest round trip": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158634388
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164405885
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164516942
+      }
+    ],
+    "4.6 Use the Manifest_Fallback in the gateway": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158634450
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164534771
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164722812
+      }
+    ],
+    "4.7 Write property test for the command line budget": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158634564
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164735082
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164873997
+      }
+    ],
+    "5.1 Re-run the exploration tests from task 1 and confirm they pass": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158634782
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164882522
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164921737
+      }
+    ],
+    "5.2 Add integration tests": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158635033
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164935727
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797165221829
+      }
+    ],
+    "5.3 Confirm the existing `cli-gateway.test.ts`, `staging` property tests, and `compare` tests pass without changes to their expectations": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158635229
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797165230135
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797165270012
+      }
+    ],
+    "6. Final checkpoint: run `pnpm test`, `pnpm typecheck`, and `pnpm lint`, and make sure all checks pass. Ask the user if questions arise.": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797158635350
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797165280840
+      },
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797166467425
+      }
+    ],
+    "1. Write exploration tests that fail on the unfixed code": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159000284
+      }
+    ],
+    "2. Write preservation tests that pass on the unfixed code": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797159435718
+      }
+    ],
+    "4. Implement the fix": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797164874108
+      }
+    ],
+    "5. Verify the fix and guard against regressions": [
+      {
+        "executionId": "3fb1a54d-17bc-485f-8fdb-5ad483087765",
+        "chatSessionId": "sess_9918f83b-35da-4002-b8ea-d624e4d082e6",
+        "timestamp": 1797165270132
+      }
+    ]
+  }
+}

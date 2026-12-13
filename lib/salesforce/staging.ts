@@ -46,18 +46,26 @@ export function resolveStagingPath(root: string, name: string): string {
   return resolved
 }
 
-/** Creates `<root>/<name>` with a minimal `sfdx-project.json` and returns its path. */
+/**
+ * Creates `<root>/<name>` with a minimal `sfdx-project.json` and every package directory it
+ * declares, and returns its path. Current Salesforce CLI versions fail a retrieve when a declared
+ * package directory is missing.
+ */
 export async function createStagingProject(root: string, name: string): Promise<string> {
   const dir = resolveStagingPath(root, name)
   await mkdir(dir, { recursive: true })
   await writeFile(path.join(dir, 'sfdx-project.json'), JSON.stringify(SFDX_PROJECT_JSON), 'utf8')
+  for (const pkg of SFDX_PROJECT_JSON.packageDirectories) {
+    await mkdir(path.join(dir, pkg.path), { recursive: true })
+  }
   return dir
 }
 
 /** Deletes `<root>/<name>` and everything in it. Missing folders are ignored. */
 export async function removeStagingProject(root: string, name: string): Promise<void> {
   const dir = resolveStagingPath(root, name)
-  await rm(dir, { recursive: true, force: true })
+  // Windows can briefly report ENOTEMPTY/EBUSY while files are still being released; retry.
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 }
 
 /** Names of folders older than 24 hours that belong to no running deployment (Req 15.5). */

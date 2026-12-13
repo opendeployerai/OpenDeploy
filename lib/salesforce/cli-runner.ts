@@ -77,6 +77,28 @@ function notInstalled(message: string): CliResult<never> {
   }
 }
 
+/** Spawn error codes that mean the command line exceeded the OS limit. */
+const TOO_LONG_CODES = new Set(['ENAMETOOLONG', 'E2BIG'])
+
+/**
+ * Classifies an error from starting the CLI process (Bugfix 2.3, 3.4).
+ * Only ENOENT and EACCES mean the CLI is missing or not executable; every
+ * other code is a command failure that names the code, without an install hint.
+ */
+export function classifySpawnError(error: NodeJS.ErrnoException): CliResult<never> {
+  const code = typeof error.code === 'string' && error.code !== '' ? error.code : 'UNKNOWN'
+  if (code === 'ENOENT' || code === 'EACCES') {
+    return notInstalled(`The Salesforce CLI could not be started (${code}).`)
+  }
+  const detail = (error.message ?? '').trim().replace(/\.+$/, '')
+  let message = `The Salesforce CLI command could not be started (${code}): ${detail}.`
+  if (TOO_LONG_CODES.has(code)) message += ' The command line was too long.'
+  return {
+    ok: false,
+    error: { kind: 'command_failed', name: 'SfSpawnError', message: redactText(message) },
+  }
+}
+
 function parseJson(text: string): unknown {
   const trimmed = text.trim()
   if (trimmed === '') return undefined
@@ -155,12 +177,19 @@ export function interpretOutput<T>(exitCode: number | null, stdout: string, stde
 
 /* ------------------------------------------------------------------ runner */
 
-function spawnSf<T>(location: SfLocation, command: CliCommand): Promise<CliResult<T>> {
+export type SpawnFn = typeof spawn
+
+/** Optional dependencies for runSf; tests may inject a fake `spawn`. */
+export type RunSfOptions = {
+  spawn?: SpawnFn
+}
+
+function spawnSf<T>(location: SfLocation, command: CliCommand, spawnFn: SpawnFn): Promise<CliResult<T>> {
   return new Promise((resolve) => {
     const isWindows = process.platform === 'win32'
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(location.executable, [...location.prefixArgs, ...command.args, '--json'], {
+      child = spawnFn(location.executable, [...location.prefixArgs, ...command.args, '--json'], {
         shell: false,
         windowsHide: true,
         // A separate process group lets the timeout kill grandchildren too. On
@@ -171,7 +200,7 @@ function spawnSf<T>(location: SfLocation, command: CliCommand): Promise<CliResul
         stdio: ['ignore', 'pipe', 'pipe'],
       })
     } catch (error) {
-      resolve(notInstalled(`The Salesforce CLI could not be started: ${(error as Error).message}.`))
+      resolve(classifySpawnError(error as NodeJS.ErrnoException))
       return
     }
     trackChild(child) // stopped on Server_Process shutdown (R8.7)
@@ -198,14 +227,7 @@ function spawnSf<T>(location: SfLocation, command: CliCommand): Promise<CliResul
     }, command.timeoutMs)
 
     child.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT' || error.code === 'EACCES') {
-        finish(notInstalled(`The Salesforce CLI could not be started (${error.code}).`))
-      } else {
-        finish({
-          ok: false,
-          error: { kind: 'command_failed', name: 'SfSpawnError', message: redactText(error.message) },
-        })
-      }
+      finish(classifySpawnError(error))
     })
 
     child.on('close', (code) => {
@@ -226,13 +248,14 @@ function spawnSf<T>(location: SfLocation, command: CliCommand): Promise<CliResul
 }
 
 /** Runs one `sf` command. Never throws; every failure is a CliError. */
-export async function runSf<T>(command: CliCommand): Promise<CliResult<T>> {
+export async function runSf<T>(command: CliCommand, options: RunSfOptions = {}): Promise<CliResult<T>> {
   const location = getSfLocation()
   if (location === null) return notInstalled('The Salesforce CLI (sf) is not installed or was not found.')
 
   await acquire()
   try {
-    return await spawnSf<T>(location, command)
+    // Resolved per call so module mocks of node:child_process still apply.
+    return await spawnSf<T>(location, command, options.spawn ?? spawn)
   } finally {
     release()
   }
