@@ -50,7 +50,8 @@ export async function guideAccess(storage: Storage, mode: OrgSource, withStages:
     for (const project of access.projects) {
       if (project.level === 'off') continue
       const pipeline = await storage.pipelines.get(project.id)
-      const last = pipeline?.stages.reduce<(typeof pipeline.stages)[number] | null>((a, b) => (!a || b.position > a.position ? b : a), null)
+      // The Production_Stage is the stage without a destination (R2.1).
+      const last = pipeline?.stages.find((s) => s.destinationStageId === null)
       const env = last ? envById.get(last.environmentId) : undefined
       if (!env) continue
       productionStages.push({ project: project.label, stage: env.label, level: lowest([project.level, env.level]) })

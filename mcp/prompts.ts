@@ -464,15 +464,15 @@ type StageView = { stage: PipelineStage; name: string; visible: boolean; product
 function stageViews(pipeline: Pipeline, envs: Visible['environments']): StageView[] {
   const ordered = orderedStages(pipeline)
   const visibleById = new Map(envs.map((e) => [e.id, e] as const))
-  return ordered.map((stage, index) => {
+  return ordered.map((stage) => {
     const env = visibleById.get(stage.environmentId)
     return {
       stage,
       name: env?.label ?? stage.envBranch,
       // A stage whose Environment is at `off` or removed is hidden (R6.7).
       visible: env !== undefined,
-      // The last stage in pipeline order is the Production_Stage.
-      production: index === ordered.length - 1,
+      // The Production_Stage is the stage without a destination (R2.1).
+      production: stage.destinationStageId === null,
     }
   })
 }

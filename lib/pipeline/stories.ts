@@ -78,9 +78,21 @@ import { readSfdxProject, type PackageDirectory } from '@/lib/projects/sfdx-proj
 import { componentOf, listPackageFiles, type LocalChange } from '@/lib/projects/snapshot'
 import type { LocalProject } from '@/lib/projects/types'
 import { getStorage, type Storage } from '@/lib/storage'
-import type { Pipeline, StoryChangeId, UserStory } from './types'
+import type { Pipeline, PipelineStage, StoryChangeId, UserStory } from './types'
 
 export type { StoryChangeId, UserStory } from './types'
+
+/**
+ * The stages a new User_Story can start in: every stage except the
+ * Production_Stage, in pipeline order (pipeline-project-ux-and-org-tracking
+ * R2.9). In a branching pipeline this includes side lanes such as a hotfix
+ * stage; the first one is the default (R19.1).
+ */
+export function startingStages(pipeline: Pipeline): PipelineStage[] {
+  return [...pipeline.stages]
+    .filter((s) => s.destinationStageId !== null)
+    .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+}
 
 /* ------------------------------------------------------------------ types */
 
@@ -630,10 +642,11 @@ export function createStoryService(deps: StoryServiceDeps = {}): StoryService {
         return fail('no_pipeline', 'Set up a pipeline for this project before creating user stories.')
       }
 
-      // R19.1: the start stage defaults to the first Pipeline_Stage.
-      const stages = [...pipeline.stages].sort((a, b) => a.position - b.position)
-      const startStageId = input.startStageId ?? stages[0].id
-      if (!stages.some((s) => s.id === startStageId)) {
+      // R19.1, R2.9: the default start stage is the first offered starting
+      // stage (`startingStages`). An explicit start stage may be any stage of
+      // the pipeline, as before.
+      const startStageId = input.startStageId ?? startingStages(pipeline)[0]?.id ?? pipeline.stages[0].id
+      if (!pipeline.stages.some((s) => s.id === startStageId)) {
         return fail('invalid_stage', 'The starting stage is not a stage of this project’s pipeline.')
       }
 

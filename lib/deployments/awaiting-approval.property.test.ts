@@ -160,8 +160,8 @@ describe('Property 23: awaiting_approval is shown exactly when a bound request i
       mainBranch: 'main',
       autoValidate: false,
       stages: [
-        { id: 'S1', pipelineId: 'PL1', position: 0, environmentId: 'dev', envBranch: 'dev', autoValidate: false },
-        { id: 'S2', pipelineId: 'PL1', position: 1, environmentId: 'prod', envBranch: 'main', autoValidate: false },
+        { id: 'S1', pipelineId: 'PL1', position: 0, environmentId: 'dev', envBranch: 'dev', autoValidate: false, stageType: 'build', destinationStageId: 'S2' },
+        { id: 'S2', pipelineId: 'PL1', position: 1, environmentId: 'prod', envBranch: 'main', autoValidate: false, stageType: 'production', destinationStageId: null },
       ],
     }
     fc.assert(

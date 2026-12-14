@@ -21,7 +21,7 @@ const stage = (id: string, position: number, runnable = true): StageSummary => (
 })
 
 const column = (id: string, position: number, storyIds: string[]): BoardColumn => ({
-  stage: { id, pipelineId: 'pl', position, environmentId: 'e', envBranch: id, autoValidate: false },
+  stage: { id, pipelineId: 'pl', position, environmentId: 'e', envBranch: id, autoValidate: false, stageType: 'test', destinationStageId: null },
   cards: storyIds.map((sid) => ({
     story: { id: sid, projectId: 'p', title: sid, startStageId: 'dev', changeList: [], createdAt: '' },
     statusHere: 'deployed' as const,

@@ -678,7 +678,7 @@ function createTools(actions: AssistantActions) {
       inputSchema: z.object({
         project: z.string().describe('Label of the project'),
         title: z.string().describe('Story title, 1 to 80 characters'),
-        startStageId: z.string().optional().describe('Stage id to start in; defaults to the first stage'),
+        startStageId: z.string().optional().describe('Stage id to start in; defaults to the first non-production stage'),
       }),
       execute: (input) => actions.createUserStory(input),
     }),

@@ -6,6 +6,7 @@
  * |------------------------------------------------------------------------------------------|--------|
  * | `invalid_title`, `too_few_stages`, `duplicate_environment`, `duplicate_branch`,          | 400    |
  * |   `reserved_prefix`, `invalid_branch`, `environment_unknown`, `last_stage_not_main`,     |        |
+ * |   `pipeline_invalid` (with `issues`),                                                    |        |
  * |   `reorder_invalid`, `invalid_stage`, `empty_message`, `nothing_selected`,               |        |
  * |   `deleted_selected`, `no_stories`, `story_empty`, `story_not_in_source`,                |        |
  * |   `story_already_present`, `story_not_missing`, `confirmation_mismatch`                  |        |
@@ -13,7 +14,7 @@
  * |   `stage_unknown`                                                                        |        |
  * | `vc_off`, `no_pipeline`, `main_missing_commit`, `branch_exists`, `dirty_conflict`,       | 409    |
  * |   `identity_required`, `project_unavailable`, `project_busy`, `stage_not_runnable`,      |        |
- * |   `promotion_active`, `dirty_tree`, `feature_branch_missing`, `wrong_state`,             |        |
+ * |   `promotion_active`, `promotion_in_progress`, `dirty_tree`, `feature_branch_missing`, `wrong_state`,             |        |
  * |   `start_blocked`, `retrieve_failed`, `branch_missing`, `branch_not_checked_out`,        |        |
  * |   `no_components`, `merge_conflict`, `branches_diverged`, `blocked_merge`                |        |
  * | `git_error`, `git_failed`                                                                | by Git error kind (see git-errors.ts) |
@@ -42,6 +43,7 @@ const BAD_REQUEST = new Set([
   'invalid_branch',
   'environment_unknown',
   'last_stage_not_main',
+  'pipeline_invalid',
   'reorder_invalid',
   'invalid_stage',
   'empty_message',
@@ -64,6 +66,7 @@ const CONFLICT = new Set([
   'dirty_conflict',
   'stage_not_runnable',
   'promotion_active',
+  'promotion_in_progress',
   'dirty_tree',
   'feature_branch_missing',
   'wrong_state',
@@ -78,7 +81,7 @@ const CONFLICT = new Set([
 ])
 
 /** Fields of a failure that are copied to the body; everything else (Git error objects) stays server-side. */
-const EXTRA_KEYS = ['rule', 'stageIndex', 'files', 'ids', 'missing', 'storyId', 'stageId', 'promotionId', 'state', 'retrieveReason', 'deploymentId']
+const EXTRA_KEYS = ['rule', 'stageIndex', 'issues', 'files', 'ids', 'missing', 'storyId', 'stageId', 'promotionId', 'state', 'retrieveReason', 'deploymentId']
 
 function extrasOf(failure: ServiceFailure): Record<string, unknown> {
   const fields = failure as Record<string, unknown>

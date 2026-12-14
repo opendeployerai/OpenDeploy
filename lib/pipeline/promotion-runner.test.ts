@@ -368,3 +368,78 @@ describe('start: rejections create nothing', () => {
     await expectNothingCreated(s)
   })
 })
+
+describe('start: branching pipelines (pipeline-project-ux-and-org-tracking R2.7, R2.8)', () => {
+  /** qa -> uat -> main, with a hotfix lane that also promotes into main. */
+  async function newBranchingSetup(): Promise<Setup & { stage: Record<'qa' | 'uat' | 'hotfix' | 'prod', string> }> {
+    const s = await newSetup()
+    await g(s.project.root, ['branch', 'hotfix'])
+    const envs = await storage.environments.list()
+    const envId = (label: string) => envs.find((e) => e.label === label)!.id
+    const hotfix = await storage.environments.create({
+      username: `sample-hotfix-${counter}@opendeploy.sample`,
+      alias: `sample-hotfix-${counter}`,
+      label: 'HOTFIX',
+      orgType: 'sandbox',
+      instanceUrl: null,
+      mode: 'cli',
+    })
+    const pipeline = await storage.pipelines.save({
+      projectId: s.project.id,
+      mainBranch: 'main',
+      stages: [
+        { environmentId: envId('QA'), envBranch: 'qa' },
+        { environmentId: envId('UAT'), envBranch: 'uat', destinationEnvironmentId: envId('PROD') },
+        { environmentId: hotfix.id, envBranch: 'hotfix', destinationEnvironmentId: envId('PROD') },
+        { environmentId: envId('PROD'), envBranch: 'main' },
+      ],
+    })
+    const byBranch = (b: string) => pipeline.stages.find((x) => x.envBranch === b)!.id
+    return { ...s, pipeline, stage: { qa: byBranch('qa'), uat: byBranch('uat'), hotfix: byBranch('hotfix'), prod: byBranch('main') } }
+  }
+
+  async function storyIn(s: Setup, startStageId: string): Promise<string> {
+    const story = await storage.userStories.create({ projectId: s.project.id, title: 'Fix', startStageId })
+    const branch = `feature/${story.id}`
+    await g(s.project.root, ['branch', branch, 'main'])
+    const tmp = path.join(base, `tmp-${++tmpCounter}`)
+    await g(s.project.root, ['worktree', 'add', '--', tmp, branch])
+    await writeFile(path.join(tmp, 'force-app', 'A.cls'), 'public class A { /* hotfix */ }\n')
+    await g(tmp, ['add', '--all'])
+    await g(tmp, ['commit', `--message=${story.id}: Fix`])
+    await g(s.project.root, ['worktree', 'remove', '--', tmp])
+    await storage.userStories.addChanges(s.project.id, story.id, ['ApexClass:A'])
+    return story.id
+  }
+
+  it('promotes a hotfix story into its destination, the production stage, when no destination is named', async () => {
+    const s = await newBranchingSetup()
+    const id = await storyIn(s, s.stage.hotfix)
+    const result = await runner.start({ projectId: s.project.id, sourceStageId: s.stage.hotfix, storyIds: [id] })
+    expect(result).toMatchObject({ ok: true, outcome: 'merged' })
+    if (!result.ok) return
+    expect(result.promotion).toMatchObject({ destStageId: s.stage.prod, branch: 'promotion/P0001-main', storyIds: [id] })
+  })
+
+  it('refuses stages that are not the destination or are not reachable', async () => {
+    const s = await newBranchingSetup()
+    const hot = await storyIn(s, s.stage.hotfix)
+    const qa = await storyIn(s, s.stage.qa)
+    // uat has a higher position than hotfix's neighbours but is not reachable from hotfix.
+    expect(await runner.start({ projectId: s.project.id, sourceStageId: s.stage.hotfix, destStageId: s.stage.uat, storyIds: [hot] })).toMatchObject({
+      ok: false,
+      reason: 'invalid_stage',
+    })
+    // main is reachable from qa, but qa promotes into uat.
+    expect(await runner.start({ projectId: s.project.id, sourceStageId: s.stage.qa, destStageId: s.stage.prod, storyIds: [qa] })).toMatchObject({
+      ok: false,
+      reason: 'invalid_stage',
+      stageId: s.stage.prod,
+    })
+    // A back-promotion goes only into a Lower_Stage: qa does not reach hotfix.
+    expect(
+      await runner.start({ projectId: s.project.id, sourceStageId: s.stage.hotfix, destStageId: s.stage.qa, storyIds: [hot], backPromotion: true }),
+    ).toMatchObject({ ok: false, reason: 'invalid_stage' })
+    expect(await storage.promotions.list(s.project.id)).toEqual([])
+  })
+})

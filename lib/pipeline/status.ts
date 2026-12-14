@@ -12,6 +12,7 @@
 // - restorePrior: a failed or canceled run puts back the remembered value.
 
 import { getStorage, type Storage } from '@/lib/storage'
+import { higherStages } from './graph'
 import { promotionsAwaitingApproval } from './runs'
 import type {
   Pipeline,
@@ -53,15 +54,21 @@ export function orderedStages(pipeline: Pipeline): PipelineStage[] {
 }
 
 /**
- * A story's current stage is the last stage, in pipeline order, where it is
- * present (R23.5). A story present nowhere (its start stage was removed from
- * the pipeline) falls back to the first stage.
+ * A story's current stage is a stage where it is present and none of whose
+ * Higher_Stages (by destination links, pipeline-project-ux-and-org-tracking
+ * R2.8) has it (R23.5). When several branches qualify, the one at the latest
+ * position wins, so on a linear pipeline this is the last stage, in pipeline
+ * order, where the story is present. A story present nowhere (its start stage
+ * was removed from the pipeline) falls back to the first stage.
  */
 export function currentStage(pipeline: Pipeline, statuses: StoryStageStatus[], story: UserStory): PipelineStage {
   const stages = orderedStages(pipeline)
   if (stages.length === 0) throw new Error(`Pipeline ${pipeline.id} has no stages.`)
+  const present = new Set(stages.filter((s) => isPresent(story, s.id, statuses)).map((s) => s.id))
   for (let i = stages.length - 1; i >= 0; i--) {
-    if (isPresent(story, stages[i].id, statuses)) return stages[i]
+    if (!present.has(stages[i].id)) continue
+    const higher = higherStages(stages, stages[i].id)
+    if (![...higher].some((id) => present.has(id))) return stages[i]
   }
   return stages[0]
 }
@@ -130,6 +137,7 @@ export function buildBoard(
   const sorted = [...stories].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const columns: BoardColumn[] = stages.map((stage) => ({ stage, cards: [], missing: [] }))
   const indexOf = new Map(stages.map((s, i) => [s.id, i]))
+  const higherStageSets = new Map(stages.map((s) => [s.id, higherStages(stages, s.id)]))
 
   for (const story of sorted) {
     const byStage = stages.map((stage) => {
@@ -150,12 +158,12 @@ export function buildBoard(
       displayHere: stageDisplayValue(here, awaitingApproval),
       byStage,
     })
-    // Missing in stage i: not present there, present in some stage above it.
-    let presentHigher = false
-    for (let i = stages.length - 1; i >= 0; i--) {
-      if (byStage[i].present) presentHigher = true
-      else if (presentHigher) columns[i].missing.push(story)
-    }
+    // Missing in stage i: not present there, present in one of its Higher_Stages (R2.8).
+    const presentIds = new Set(byStage.filter((cell) => cell.present).map((cell) => cell.stageId))
+    stages.forEach((stage, i) => {
+      if (byStage[i].present) return
+      if ([...higherStageSets.get(stage.id)!].some((id) => presentIds.has(id))) columns[i].missing.push(story)
+    })
   }
   return columns
 }

@@ -106,7 +106,7 @@ class FakeRunner implements PromotionRunner {
     let promotion = await storage.promotions.create({
       projectId: input.projectId,
       sourceStageId: input.sourceStageId,
-      destStageId: input.destStageId,
+      destStageId: dest.id,
       storyIds: input.storyIds,
       isBackPromotion: input.backPromotion === true,
       destEnvBranch: dest.envBranch,

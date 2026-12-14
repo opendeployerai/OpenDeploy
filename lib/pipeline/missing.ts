@@ -20,8 +20,9 @@
 // the Git_Runner.
 
 import { runGit } from '@/lib/git/runner'
+import { higherStages } from './graph'
 import { isPresent, orderedStages } from './status'
-import type { Pipeline, StoryStageStatus, UserStory } from './types'
+import type { Pipeline, PipelineStage, StoryStageStatus, UserStory } from './types'
 
 /**
  * True when `featureBranch` is an ancestor of `envBranch`. Rejects when Git
@@ -34,11 +35,16 @@ export function featureBranchFor(storyId: string): string {
   return `feature/${storyId}`
 }
 
-function stageIndex(pipeline: Pipeline, stageId: string) {
+/**
+ * The Higher_Stages of `stageId` in pipeline order: the stages reached by
+ * following destination links from it (pipeline-project-ux-and-org-tracking
+ * R2.8). Throws when `stageId` is not a stage of `pipeline`.
+ */
+function higherOf(pipeline: Pipeline, stageId: string): PipelineStage[] {
   const stages = orderedStages(pipeline)
-  const index = stages.findIndex((s) => s.id === stageId)
-  if (index < 0) throw new Error(`Stage ${stageId} is not part of pipeline ${pipeline.id}.`)
-  return { stages, index }
+  if (!stages.some((s) => s.id === stageId)) throw new Error(`Stage ${stageId} is not part of pipeline ${pipeline.id}.`)
+  const reach = higherStages(stages, stageId)
+  return stages.filter((s) => reach.has(s.id))
 }
 
 function byId(a: UserStory, b: UserStory): number {
@@ -56,8 +62,7 @@ export function statusMissing(
   statuses: StoryStageStatus[],
   stories: UserStory[],
 ): UserStory[] {
-  const { stages, index } = stageIndex(pipeline, stageId)
-  const higher = stages.slice(index + 1)
+  const higher = higherOf(pipeline, stageId)
   return [...stories]
     .sort(byId)
     .filter(
@@ -80,8 +85,7 @@ export async function missingStories(
   stories: UserStory[],
   isAncestor: AncestryPredicate,
 ): Promise<UserStory[]> {
-  const { stages, index } = stageIndex(pipeline, stageId)
-  const higher = stages.slice(index + 1)
+  const higher = higherOf(pipeline, stageId)
   const result: UserStory[] = []
   for (const story of statusMissing(pipeline, stageId, statuses, stories)) {
     const branch = featureBranchFor(story.id)

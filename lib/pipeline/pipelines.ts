@@ -7,9 +7,15 @@
  *
  * - `save` checks the rules in a fixed order (too_few_stages,
  *   duplicate_environment, duplicate_branch, reserved_prefix, invalid_branch,
- *   environment_unknown, last_stage_not_main, main_missing_commit) and stores
- *   the stages. It never creates a branch: it only reports which
- *   Environment_Branches are missing so the UI can offer to create them (R13.5).
+ *   pipeline_invalid, last_stage_not_main, environment_unknown,
+ *   main_missing_commit, promotion_in_progress) and stores the stages. Each
+ *   stage names its Destination_Stage by Environment id (see `NewStage`);
+ *   omitted graph fields default to a linear pipeline (R2.6). It never creates
+ *   a branch: it only reports which Environment_Branches are missing so the UI
+ *   can offer to create them (R13.5).
+ * - A stage's destination cannot change, and the stage cannot be removed,
+ *   while a Promotion from it is active (R2.10). This applies to `save` and to
+ *   a `reorder` of a linear pipeline.
  * - `createMissingBranches` is the only path that creates an
  *   Environment_Branch: `git branch <env> refs/heads/<main>`, after the
  *   Local_User confirmed (R13.6). Promotion never creates one silently.
@@ -30,7 +36,9 @@ import { getProjectLock, type ProjectBusy, type ProjectLock } from '@/lib/projec
 import type { LocalProject } from '@/lib/projects/types'
 import type { AuthorizedOrg } from '@/lib/salesforce'
 import { getStorage, StorageConstraintError, StorageNotFoundError, type Environment, type Storage } from '@/lib/storage'
-import type { NewStage, Pipeline, PipelineStage } from './types'
+import { stageAvailability, type StageAvailability } from './diagram-view'
+import { fromLinear, isLinear, stageInputGraph, validatePipelineGraph, type GraphIssue } from './graph'
+import type { NewStage, Pipeline, PipelineStage, Promotion } from './types'
 
 export type { NewStage, Pipeline, PipelineStage } from './types'
 
@@ -52,6 +60,8 @@ export type StageRunnability =
 export type StageView = PipelineStage & {
   environmentLabel: string | null
   runnability: StageRunnability
+  /** The Environment's availability with a reason, independent of the branch (pipeline-project-ux R1.10). */
+  availability: StageAvailability
 }
 
 /** Rule failures of `save`, in the order they are checked. */
@@ -62,8 +72,18 @@ export type SaveRuleReason =
   | 'reserved_prefix' // R13.4
   | 'invalid_branch' // R8.3: a name that is not a valid Git branch name
   | 'environment_unknown' // not a saved, active Environment of the project's mode
-  | 'last_stage_not_main' // R13.2
+  | 'last_stage_not_main' // R13.2: the Production_Stage's branch is not the Main_Branch
   | 'main_missing_commit' // R13.7
+
+/**
+ * The stage graph breaks a rule of `validatePipelineGraph` (R2.3 to R2.5).
+ * Stages have no ids before they are saved, so each stage id in `issues` is
+ * that stage's `environmentId`. The message names stages by their branch.
+ */
+export type PipelineInvalid = Fail<'pipeline_invalid'> & { issues: GraphIssue[] }
+
+/** A stage's destination would change while a Promotion from it is active (R2.10). */
+export type PromotionInProgress = Fail<'promotion_in_progress'> & { promotionId: string; stageId: string }
 
 /** Failures shared by every repository-touching method. */
 export type ProjectFailure =
@@ -76,6 +96,8 @@ export type SavePipelineResult =
   /** `missingBranches` are offered for creation, in stage order (R13.5). */
   | { ok: true; pipeline: Pipeline; missingBranches: string[] }
   | (Fail<SaveRuleReason> & { stageIndex?: number })
+  | PipelineInvalid
+  | PromotionInProgress
   | ProjectFailure
 
 export type CreateBranchesResult =
@@ -88,6 +110,7 @@ export type ReorderResult =
   | { ok: true; pipeline: Pipeline }
   | Fail<'no_pipeline'>
   | Fail<'reorder_invalid'>
+  | PromotionInProgress
   | Fail<'project_unknown'>
   | ProjectBusy
 
@@ -127,12 +150,14 @@ export function isReservedEnvBranch(name: string): boolean {
 /**
  * The first rule a stage list breaks, without touching Git or storage. Checked
  * in order: too_few_stages, duplicate_environment, duplicate_branch,
- * reserved_prefix, invalid_branch, last_stage_not_main.
+ * reserved_prefix, invalid_branch, pipeline_invalid (every graph issue at
+ * once), last_stage_not_main (the Production_Stage's branch, which is the last
+ * stage's for a linear list).
  */
 export function checkStageRules(
   stages: readonly NewStage[],
   mainBranch: string,
-): (Fail<SaveRuleReason> & { stageIndex?: number }) | null {
+): (Fail<SaveRuleReason> & { stageIndex?: number }) | PipelineInvalid | null {
   if (!Array.isArray(stages) || stages.length < MIN_STAGES) {
     return {
       ok: false,
@@ -180,20 +205,85 @@ export function checkStageRules(
       return { ok: false, reason: 'invalid_branch', stageIndex: index, message: check.reason }
     }
   }
-  if (stages[stages.length - 1].envBranch !== mainBranch) {
+  const graph = stageInputGraph(stages)
+  const issues = validatePipelineGraph(graph)
+  if (issues.length > 0) {
+    return { ok: false, reason: 'pipeline_invalid', issues, message: describeGraphIssues(issues, stages) }
+  }
+  const production = graph.findIndex((node) => node.destinationStageId === null)
+  if (stages[production].envBranch !== mainBranch) {
     return {
       ok: false,
       reason: 'last_stage_not_main',
-      stageIndex: stages.length - 1,
-      message: `The last stage is the production stage; its branch must be the main branch (${mainBranch}).`,
+      stageIndex: production,
+      message: `The production stage's branch must be the main branch (${mainBranch}).`,
     }
   }
   return null
 }
 
+/** One sentence per issue, naming stages by their branch (R2.3, R2.4, R2.5). */
+export function describeGraphIssues(issues: readonly GraphIssue[], stages: readonly NewStage[]): string {
+  const name = (environmentId: string) => stages.find((s) => s.environmentId === environmentId)?.envBranch ?? environmentId
+  return issues
+    .map((issue) => {
+      switch (issue.kind) {
+        case 'production_count':
+          return `A pipeline needs exactly one production stage, the one stage that promotes into no other; ${issue.count} ${issue.count === 1 ? 'stage has' : 'stages have'} no destination.`
+        case 'loop':
+          return `These stages promote into each other in a loop: ${[...issue.stageIds, issue.stageIds[0]].map(name).join(' → ')}.`
+        case 'production_type':
+          return `Only the production stage, the one with no destination, has the Production stage type; ${name(issue.stageId)} breaks this.`
+        case 'unknown_destination':
+          return `${name(issue.stageId)} promotes into a stage that is not part of this pipeline.`
+      }
+    })
+    .join(' ')
+}
+
 /* ----------------------------------------------------------------- helpers */
 
 const fail = <R extends string>(reason: R, message: string): Fail<R> => ({ ok: false, reason, message })
+
+function promotionInProgress(promotion: Promotion, stage: PipelineStage): PromotionInProgress {
+  return {
+    ok: false,
+    reason: 'promotion_in_progress',
+    promotionId: promotion.id,
+    stageId: stage.id,
+    message: `Promotion ${promotion.id} from ${stage.envBranch} is in progress. Wait for it to finish or cancel it before changing where ${stage.envBranch} promotes into.`,
+  }
+}
+
+/**
+ * Each existing stage's destination stage id after saving `stages` over
+ * `current`, keyed by stage id. Stages match by Environment, as storage keeps
+ * ids; a destination that is a new stage gets a placeholder id that equals no
+ * existing one. Removed stages are absent.
+ */
+function savedDestinations(current: Pipeline, stages: readonly NewStage[]): Map<string, string | null> {
+  const idByEnv = new Map(current.stages.map((s) => [s.environmentId, s.id]))
+  const next = new Map<string, string | null>()
+  for (const node of stageInputGraph(stages)) {
+    const id = idByEnv.get(node.id)
+    if (id === undefined) continue
+    const dest = node.destinationStageId
+    next.set(id, dest === null ? null : (idByEnv.get(dest) ?? `new:${dest}`))
+  }
+  return next
+}
+
+/** Stages as `NewStage`s, keeping their graph by naming destinations by Environment. */
+function asNewStages(stages: readonly PipelineStage[]): NewStage[] {
+  const envById = new Map(stages.map((s) => [s.id, s.environmentId]))
+  return stages.map((s) => ({
+    environmentId: s.environmentId,
+    envBranch: s.envBranch,
+    autoValidate: s.autoValidate,
+    stageType: s.stageType,
+    destinationEnvironmentId: s.destinationStageId === null ? null : (envById.get(s.destinationStageId) ?? null),
+  }))
+}
 
 const MAIN_MISSING_MESSAGE = (main: string) =>
   `The main branch (${main}) needs at least one commit before other environment branches can be created from it.`
@@ -285,6 +375,25 @@ export function createPipelineService(deps: PipelineServiceDeps = {}): PipelineS
     return { runnable: true }
   }
 
+  /**
+   * R2.10: the first active Promotion whose source stage would get another
+   * destination, or be removed, when `current` becomes `next` (stage id to its
+   * new destination stage id). Null when no such Promotion exists.
+   */
+  async function blockedByPromotion(
+    current: Pipeline,
+    next: ReadonlyMap<string, string | null>,
+  ): Promise<PromotionInProgress | null> {
+    const changed = current.stages.filter((s) => !next.has(s.id) || next.get(s.id) !== s.destinationStageId)
+    if (changed.length === 0) return null
+    const active = (await storage().promotions.listActive()).filter((p) => p.projectId === current.projectId)
+    for (const stage of changed) {
+      const promotion = active.find((p) => p.sourceStageId === stage.id)
+      if (promotion) return promotionInProgress(promotion, stage)
+    }
+    return null
+  }
+
   async function safeOrgs(): Promise<AuthorizedOrg[] | null> {
     try {
       return await listOrgs()
@@ -309,10 +418,12 @@ export function createPipelineService(deps: PipelineServiceDeps = {}): PipelineS
       const views: StageView[] = []
       for (const stage of pipeline.stages) {
         const env = await storage().environments.get(stage.environmentId)
+        const usable = env && env.mode === found.mode ? env : null
         views.push({
           ...stage,
           environmentLabel: env?.label ?? null,
           runnability: await stageRunnability(found.mode, stage, branches, orgs),
+          availability: stageAvailability(usable, usable && orgs !== null ? availability(usable, orgs) : null),
         })
       }
       return views
@@ -342,6 +453,11 @@ export function createPipelineService(deps: PipelineServiceDeps = {}): PipelineS
         if (!listed.names.has(input.mainBranch)) {
           return { ok: false, reason: 'main_missing_commit', message: MAIN_MISSING_MESSAGE(input.mainBranch) }
         }
+        const current = await storage().pipelines.get(found.id)
+        if (current) {
+          const blocked = await blockedByPromotion(current, savedDestinations(current, input.stages))
+          if (blocked) return blocked
+        }
         let pipeline: Pipeline
         try {
           pipeline = await storage().pipelines.save({
@@ -351,6 +467,10 @@ export function createPipelineService(deps: PipelineServiceDeps = {}): PipelineS
               environmentId: stage.environmentId,
               envBranch: stage.envBranch,
               autoValidate: stage.autoValidate ?? false,
+              ...(stage.stageType === undefined ? {} : { stageType: stage.stageType }),
+              ...(stage.destinationEnvironmentId === undefined
+                ? {}
+                : { destinationEnvironmentId: stage.destinationEnvironmentId }),
             })),
           })
         } catch (error) {
@@ -412,6 +532,20 @@ export function createPipelineService(deps: PipelineServiceDeps = {}): PipelineS
       const held = await lock().withLock(found.id, 'pipeline.reorder', async (): Promise<ReorderResult> => {
         const current = await storage().pipelines.get(found.id)
         if (!current) return fail('no_pipeline', 'This project has no pipeline.')
+        // A linear pipeline stays linear in the new order, which changes
+        // destinations; a branching one keeps them (see storage `reorder`).
+        const ids = new Set(current.stages.map((s) => s.id))
+        const permutation =
+          orderedStageIds.length === ids.size &&
+          new Set(orderedStageIds).size === ids.size &&
+          orderedStageIds.every((id) => ids.has(id))
+        if (permutation && isLinear(current.stages)) {
+          const next = new Map(
+            fromLinear(orderedStageIds.map((id, position) => ({ id, position }))).map((n) => [n.id, n.destinationStageId]),
+          )
+          const blocked = await blockedByPromotion(current, next)
+          if (blocked) return blocked
+        }
         let reordered: Pipeline
         try {
           reordered = await storage().pipelines.reorder(current.id, orderedStageIds)
@@ -421,17 +555,15 @@ export function createPipelineService(deps: PipelineServiceDeps = {}): PipelineS
           }
           throw error
         }
-        // The new last stage is the Production_Stage, so its branch is now the Main_Branch.
-        const main = reordered.stages[reordered.stages.length - 1].envBranch
+        // The Production_Stage's branch is the Main_Branch; for a linear
+        // pipeline that is now the new last stage (R13.9).
+        const production = reordered.stages.find((s) => s.destinationStageId === null) ?? reordered.stages.at(-1)!
+        const main = production.envBranch
         if (main !== reordered.mainBranch) {
           reordered = await storage().pipelines.save({
             projectId: found.id,
             mainBranch: main,
-            stages: reordered.stages.map((s) => ({
-              environmentId: s.environmentId,
-              envBranch: s.envBranch,
-              autoValidate: s.autoValidate,
-            })),
+            stages: asNewStages(reordered.stages),
           })
         }
         await syncMainBranch(found.id, main)

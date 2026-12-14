@@ -16,7 +16,8 @@ type RouteContext = {
 
 const StartBody = z.object({
   sourceStageId: z.string().min(1),
-  destStageId: z.string().min(1),
+  /** Defaults to the source stage's Destination_Stage, the only stage a promotion may go to (R2.7). */
+  destStageId: z.string().min(1).optional(),
   storyIds: z.array(z.string().min(1)).max(500),
 })
 

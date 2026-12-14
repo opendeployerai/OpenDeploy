@@ -10,7 +10,7 @@ export const runtime = 'nodejs'
 /**
  * The Agent_Access_Level of every Environment and Local_Project of the
  * current mode, which Environments are Production_Environments, and the
- * Production_Stage (last stage) of each project's Pipeline (R24.3). A scope
+ * Production_Stage (the stage without a destination) of each project's Pipeline (R24.3). A scope
  * without a stored level reads as `off`.
  */
 export async function GET() {
@@ -23,7 +23,9 @@ export async function GET() {
     for (const project of access.projects) {
       const pipeline = await storage.pipelines.get(project.id)
       if (!pipeline || pipeline.stages.length === 0) continue
-      const last = pipeline.stages.reduce((a, b) => (b.position > a.position ? b : a))
+      // The Production_Stage is the stage without a destination (R2.1), not the last position.
+      const last = pipeline.stages.find((s) => s.destinationStageId === null)
+      if (!last) continue
       const env = envById.get(last.environmentId)
       if (!env) continue
       productionStages.push({ projectId: project.id, stageId: last.id, stageName: last.envBranch, environmentLabel: env.label })

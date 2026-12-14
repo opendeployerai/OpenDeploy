@@ -21,9 +21,9 @@ const pipeline: Pipeline = {
   autoValidate: false,
   // Deliberately out of position order: the module must sort by position.
   stages: [
-    { id: 'prod', pipelineId: 'pl-1', position: 2, environmentId: 'e3', envBranch: 'main', autoValidate: false },
-    { id: 'dev', pipelineId: 'pl-1', position: 0, environmentId: 'e1', envBranch: 'dev', autoValidate: false },
-    { id: 'uat', pipelineId: 'pl-1', position: 1, environmentId: 'e2', envBranch: 'uat', autoValidate: false },
+    { id: 'prod', pipelineId: 'pl-1', position: 2, environmentId: 'e3', envBranch: 'main', autoValidate: false, stageType: 'production', destinationStageId: null },
+    { id: 'dev', pipelineId: 'pl-1', position: 0, environmentId: 'e1', envBranch: 'dev', autoValidate: false, stageType: 'build', destinationStageId: 'uat' },
+    { id: 'uat', pipelineId: 'pl-1', position: 1, environmentId: 'e2', envBranch: 'uat', autoValidate: false, stageType: 'test', destinationStageId: 'prod' },
   ],
 }
 

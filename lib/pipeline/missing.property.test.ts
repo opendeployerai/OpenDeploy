@@ -43,6 +43,8 @@ const scenario = fc
         environmentId: `e${i}`,
         envBranch: `b${i}`,
         autoValidate: false,
+        stageType: i === s.stageCount - 1 ? ('production' as const) : i === 0 ? ('build' as const) : ('test' as const),
+        destinationStageId: i === s.stageCount - 1 ? null : `s${i + 1}`,
       })),
     }
     if (s.shuffle) pipeline.stages.reverse() // order must come from `position`

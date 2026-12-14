@@ -74,7 +74,7 @@ describe('Property 20: Pipeline stage order is valid', () => {
           expect(result).not.toBeNull()
           expect(result!.ok).toBe(false)
           expect(result!.reason).toBe(expected.reason)
-          expect(result!.stageIndex).toBe(expected.stageIndex)
+          expect((result as { stageIndex?: number }).stageIndex).toBe(expected.stageIndex)
         }
       }),
       RUNS,
@@ -111,7 +111,7 @@ describe('Property 20: Pipeline stage order is valid', () => {
           const stages = branches.map((envBranch, i) => ({ environmentId: `env-${i}`, envBranch }))
           const result = checkStageRules(stages, 'main')
           expect(result?.reason).toBe('last_stage_not_main')
-          expect(result?.stageIndex).toBe(stages.length - 1)
+          expect((result as { stageIndex?: number } | null)?.stageIndex).toBe(stages.length - 1)
         },
       ),
       RUNS,

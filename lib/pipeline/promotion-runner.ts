@@ -41,6 +41,7 @@ import { getProjectLock, type ProjectBusy, type ProjectLock } from '@/lib/projec
 import type { LocalProject } from '@/lib/projects/types'
 import { getOrgGateway, type OrgGateway } from '@/lib/salesforce'
 import { getStorage, StorageConstraintError, type Deployment, type Storage, type TestLevel } from '@/lib/storage'
+import { higherStages, lowerStages } from './graph'
 import { gitAncestry, missingStories, type AncestryPredicate } from './missing'
 import { getPipelineService, type PipelineService } from './pipelines'
 import { createRunRecorder, type RunRecorder } from './runs'
@@ -122,7 +123,12 @@ type Fail<R extends string> = { ok: false; reason: R; message: string }
 export type StartPromotionInput = {
   projectId: string
   sourceStageId: string
-  destStageId: string
+  /**
+   * A forward promotion goes to the source stage's Destination_Stage
+   * (pipeline-project-ux-and-org-tracking R2.7); omit it to use that stage,
+   * or pass it and any other stage is refused. Required for a back-promotion.
+   */
+  destStageId?: string
   storyIds: string[]
   /** Destination is a Lower_Stage (R22, implemented in 12.10). */
   backPromotion?: boolean
@@ -462,22 +468,30 @@ export function createPromotionRunner(deps: PromotionRunnerDeps = {}): Promotion
     input: StartPromotionInput,
     project: LocalProject,
   ): Promise<
-    | { ok: true; pipeline: Pipeline; stories: UserStory[]; destEnvBranch: string }
+    | { ok: true; pipeline: Pipeline; stories: UserStory[]; destStageId: string; destEnvBranch: string }
     | Extract<StartFailure, { reason: StartFailureReason }>
   > {
     const pipeline = await storage().pipelines.get(project.id)
     if (!pipeline) return fail('no_pipeline', 'This project has no pipeline.')
     const stages = orderedStages(pipeline)
     const source = stages.find((s) => s.id === input.sourceStageId)
-    const dest = stages.find((s) => s.id === input.destStageId)
     if (!source) return { ...fail('invalid_stage', 'The source stage is not part of the pipeline.'), stageId: input.sourceStageId }
-    if (!dest) return { ...fail('invalid_stage', 'The destination stage is not part of the pipeline.'), stageId: input.destStageId }
-    if (source.id === dest.id) return fail('invalid_stage', 'The source and destination stages must differ.')
     const back = input.backPromotion === true
-    if (!back && dest.position <= source.position) {
+    // R2.7: a forward promotion goes to the source stage's Destination_Stage.
+    const destStageId = input.destStageId ?? (back ? undefined : (source.destinationStageId ?? undefined))
+    if (destStageId === undefined) {
+      return back
+        ? fail('invalid_stage', 'Choose the stage to back-promote into.')
+        : { ...fail('invalid_stage', 'The production stage has no destination stage to promote into.'), stageId: source.id }
+    }
+    const dest = stages.find((s) => s.id === destStageId)
+    if (!dest) return { ...fail('invalid_stage', 'The destination stage is not part of the pipeline.'), stageId: destStageId }
+    if (source.id === dest.id) return fail('invalid_stage', 'The source and destination stages must differ.')
+    // R2.8: "later" and "earlier" follow destination links, not positions.
+    if (!back && !higherStages(stages, source.id).has(dest.id)) {
       return fail('invalid_stage', 'A promotion moves stories to a later stage; use a back-promotion to go the other way.')
     }
-    if (back && dest.position >= source.position) {
+    if (back && !lowerStages(stages, source.id).has(dest.id)) {
       return fail('invalid_stage', 'A back-promotion moves stories to an earlier stage than the source stage.')
     }
 
@@ -502,6 +516,15 @@ export function createPromotionRunner(deps: PromotionRunnerDeps = {}): Promotion
         return { ...fail('story_not_in_source', `User story ${id} is not in the source stage.`), storyId: id }
       }
       stories.push(story)
+    }
+
+    // R2.7: stories move one destination link at a time. Checked after the
+    // stories so a story in another stage is reported as such.
+    if (!back && dest.id !== source.destinationStageId) {
+      return {
+        ...fail('invalid_stage', `A promotion from ${source.envBranch} goes to its destination stage, not ${dest.envBranch}.`),
+        stageId: dest.id,
+      }
     }
 
     // R22.1-R22.3: a back-promotion offers only stories missing in the Lower_Stage, confirmed by Git.
@@ -547,7 +570,7 @@ export function createPromotionRunner(deps: PromotionRunnerDeps = {}): Promotion
         return { ...fail('feature_branch_missing', `The branch ${branch} does not exist.`), storyId: story.id }
       }
     }
-    return { ok: true, pipeline, stories, destEnvBranch: dest.envBranch }
+    return { ok: true, pipeline, stories, destStageId: dest.id, destEnvBranch: dest.envBranch }
   }
 
   async function startLocked(input: StartPromotionInput, project: LocalProject): Promise<StartPromotionResult> {
@@ -559,7 +582,7 @@ export function createPromotionRunner(deps: PromotionRunnerDeps = {}): Promotion
       promotion = await storage().promotions.create({
         projectId: project.id,
         sourceStageId: input.sourceStageId,
-        destStageId: input.destStageId,
+        destStageId: checked.destStageId,
         storyIds: checked.stories.map((s) => s.id),
         isBackPromotion: input.backPromotion === true,
         destEnvBranch: checked.destEnvBranch,

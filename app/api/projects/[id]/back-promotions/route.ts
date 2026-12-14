@@ -7,7 +7,6 @@ import { startPromotionResponse } from '@/lib/api/pipeline-errors'
 import { redactGitText } from '@/lib/git/redact'
 import { gitAncestry, missingStories } from '@/lib/pipeline/missing'
 import { getPromotionRunner } from '@/lib/pipeline/promotion-runner'
-import { orderedStages } from '@/lib/pipeline/status'
 import { getStorage } from '@/lib/storage'
 
 export const runtime = 'nodejs'
@@ -19,7 +18,7 @@ type RouteContext = {
 const StartBody = z.object({
   destStageId: z.string().min(1),
   storyIds: z.array(z.string().min(1)).max(500),
-  /** The stage the stories come from; defaults to the Production_Stage, the highest stage. */
+  /** The stage the stories come from; defaults to the Production_Stage, which every stage reaches (R2.8). */
   sourceStageId: z.string().min(1).optional(),
 })
 
@@ -58,7 +57,7 @@ export async function POST(request: Request, { params }: RouteContext) {
     if (sourceStageId === undefined) {
       const pipeline = await getStorage().pipelines.get(project.id)
       if (!pipeline) return jsonError(409, 'no_pipeline', 'This project has no pipeline.')
-      sourceStageId = orderedStages(pipeline).at(-1)?.id ?? ''
+      sourceStageId = pipeline.stages.find((s) => s.destinationStageId === null)?.id ?? ''
     }
     const result = await getPromotionRunner().start({
       projectId: project.id,

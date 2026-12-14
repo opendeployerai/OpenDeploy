@@ -24,6 +24,7 @@
 //
 // This module must stay free of `lib/api/*` and `next/*` (cli/build.test.ts).
 import { z } from 'zod'
+import { higherStages } from '@/lib/pipeline/graph'
 import { gitAncestry, missingStories } from '@/lib/pipeline/missing'
 import type { PromotionConflict, StartPromotionInput } from '@/lib/pipeline/promotion-runner'
 import { deriveRunStatus, pendingPromotionApprovals, PIPELINE_RUN_STATUSES, promotionsAwaitingApproval } from '@/lib/pipeline/runs'
@@ -92,7 +93,7 @@ const PromotionId = z.string().min(1).max(40).describe('The promotion id such as
 
 const StageRefOut = z.object({
   id: z.string(),
-  /** 1-based position in the pipeline; the last stage is the Production_Stage. */
+  /** 1-based position in the pipeline's stage order; `production` marks the Production_Stage. */
   position: z.number().int().min(1),
   /** Null when the Environment is removed or at the Agent_Access_Level `off`. */
   environment: z.string().nullable(),
@@ -187,7 +188,8 @@ function stageRef(pipeline: Pipeline, envs: EnvIndex, stage: PipelineStage): z.i
     position: ordered.findIndex((s) => s.id === stage.id) + 1,
     environment: envs.visibleLabel(stage.environmentId),
     envBranch: stage.envBranch,
-    production: ordered.at(-1)?.id === stage.id,
+    // The Production_Stage is the stage without a destination (R2.1).
+    production: stage.destinationStageId === null,
   }
 }
 
@@ -453,7 +455,9 @@ export function createListMissingStories() {
           },
         }
       }
-      const higher = orderedStages(p).filter((s) => s.position > stage.position)
+      // Higher_Stages follow destination links (R2.8).
+      const reach = higherStages(p.stages, stage.id)
+      const higher = orderedStages(p).filter((s) => reach.has(s.id))
       return {
         ok: true,
         value: {
@@ -774,7 +778,7 @@ async function startPromotion(input: StartArgs, ctx: ToolContext, back: boolean,
     if (!source) return { ok: false, failure: invalidStage(proj.label, `${input.source} is not a stage of the pipeline.`) }
   } else if (back) {
     // A back-promotion brings stories down from the Production_Stage by default, as the screen does.
-    source = orderedStages(p).at(-1) ?? null
+    source = p.stages.find((s) => s.destinationStageId === null) ?? null
   } else {
     // A forward promotion starts from the stories' current stage, which must be the same for all of them.
     const [stories, statuses] = await Promise.all([

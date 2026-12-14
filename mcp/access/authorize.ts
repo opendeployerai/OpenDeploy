@@ -457,10 +457,9 @@ class FactLoader {
     await this.addDestinationStage(pipeline, stage)
   }
 
-  /** The last stage is the Production_Stage (R13.2). */
+  /** The stage without a destination is the Production_Stage (pipeline-project-ux-and-org-tracking R2.1). */
   private async addDestinationStage(pipeline: Pipeline, stage: Pipeline['stages'][number]): Promise<void> {
-    const last = pipeline.stages.reduce((a, b) => (b.position > a.position ? b : a), stage)
-    if (last.id === stage.id) this.productionStage = true
+    if (stage.destinationStageId === null) this.productionStage = true
     await this.addEnvironmentById(stage.environmentId, 'change')
   }
 }

@@ -290,6 +290,149 @@ describe('pipeline setup', () => {
     expect(await service.reorder(project.id, [sQa.id, sUat.id])).toMatchObject({ ok: false, reason: 'reorder_invalid' })
   })
 
+  it('saves a branching pipeline and rejects invalid graphs with every issue (R2.1, R2.3, R2.4, R2.5)', async () => {
+    const project = await newProject()
+    const [int, hotfix, prod] = [await env('int'), await env('hotfix'), await env('prod')]
+
+    const saved = await service.save({
+      projectId: project.id,
+      mainBranch: 'main',
+      stages: [
+        { environmentId: int.id, envBranch: 'int', destinationEnvironmentId: prod.id, stageType: 'test' },
+        { environmentId: hotfix.id, envBranch: 'hotfix', destinationEnvironmentId: prod.id, stageType: 'test' },
+        { environmentId: prod.id, envBranch: 'main', destinationEnvironmentId: null },
+      ],
+    })
+    if (!saved.ok) throw new Error(JSON.stringify(saved))
+    const sProd = saved.pipeline.stages[2]
+    expect(saved.pipeline.stages.map((s) => [s.stageType, s.destinationStageId])).toEqual([
+      ['test', sProd.id],
+      ['test', sProd.id],
+      ['production', null],
+    ])
+
+    // Two stages without a destination: the count is reported (R2.3).
+    const twoEnds = await service.save({
+      projectId: project.id,
+      mainBranch: 'main',
+      stages: [
+        { environmentId: int.id, envBranch: 'int', destinationEnvironmentId: null, stageType: 'production' },
+        { environmentId: prod.id, envBranch: 'main', destinationEnvironmentId: null },
+      ],
+    })
+    expect(twoEnds).toMatchObject({ ok: false, reason: 'pipeline_invalid', issues: [{ kind: 'production_count', count: 2 }] })
+    expect((twoEnds as { message?: string }).message).toContain('2 stages have no destination')
+
+    // A loop is named, and a Production type off the production stage is reported too (R2.4, R2.5).
+    const loop = await service.save({
+      projectId: project.id,
+      mainBranch: 'main',
+      stages: [
+        { environmentId: int.id, envBranch: 'int', destinationEnvironmentId: hotfix.id, stageType: 'production' },
+        { environmentId: hotfix.id, envBranch: 'hotfix', destinationEnvironmentId: int.id },
+        { environmentId: prod.id, envBranch: 'main', destinationEnvironmentId: null },
+      ],
+    })
+    expect(loop).toMatchObject({
+      ok: false,
+      reason: 'pipeline_invalid',
+      issues: [
+        { kind: 'loop', stageIds: [int.id, hotfix.id] },
+        { kind: 'production_type', stageId: int.id },
+      ],
+    })
+    expect((loop as { message?: string }).message).toContain('int → hotfix → int')
+
+    // The production stage's branch must be the main branch even when it is not last.
+    expect(
+      await service.save({
+        projectId: project.id,
+        mainBranch: 'main',
+        stages: [
+          { environmentId: prod.id, envBranch: 'main', destinationEnvironmentId: null },
+          { environmentId: int.id, envBranch: 'int', destinationEnvironmentId: prod.id },
+        ],
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await service.save({
+        projectId: project.id,
+        mainBranch: 'main',
+        stages: [
+          { environmentId: prod.id, envBranch: 'prod', destinationEnvironmentId: null },
+          { environmentId: int.id, envBranch: 'main', destinationEnvironmentId: prod.id },
+        ],
+      }),
+    ).toMatchObject({ ok: false, reason: 'last_stage_not_main', stageIndex: 0 })
+  })
+
+  it('refuses destination changes while a promotion from that stage is active, naming it (R2.10)', async () => {
+    const project = await newProject()
+    const [int, uat, hotfix, prod] = [await env('int'), await env('uat'), await env('hotfix'), await env('prod')]
+    const linear = [
+      { environmentId: int.id, envBranch: 'int' },
+      { environmentId: uat.id, envBranch: 'uat' },
+      { environmentId: prod.id, envBranch: 'main' },
+    ]
+    const saved = await service.save({ projectId: project.id, mainBranch: 'main', stages: linear })
+    if (!saved.ok) throw new Error(JSON.stringify(saved))
+    const [sInt, sUat, sProd] = saved.pipeline.stages
+    const promotion = await storage.promotions.create({
+      projectId: project.id,
+      sourceStageId: sInt.id,
+      destStageId: sUat.id,
+      storyIds: [],
+      isBackPromotion: false,
+      destEnvBranch: 'uat',
+    })
+
+    const moved = await service.save({
+      projectId: project.id,
+      mainBranch: 'main',
+      stages: [{ ...linear[0], destinationEnvironmentId: prod.id }, linear[1], linear[2]],
+    })
+    expect(moved).toMatchObject({ ok: false, reason: 'promotion_in_progress', promotionId: promotion.id, stageId: sInt.id })
+    expect((moved as { message?: string }).message).toContain(promotion.id)
+    // Removing the source stage changes its destination too.
+    expect(
+      await service.save({ projectId: project.id, mainBranch: 'main', stages: [linear[1], linear[2]] }),
+    ).toMatchObject({ ok: false, reason: 'promotion_in_progress', promotionId: promotion.id })
+    // A reorder that would give the source stage another destination is refused as well.
+    expect(await service.reorder(project.id, [sUat.id, sInt.id, sProd.id])).toMatchObject({
+      ok: false,
+      reason: 'promotion_in_progress',
+      promotionId: promotion.id,
+    })
+    expect((await storage.pipelines.get(project.id))?.stages.map((s) => s.destinationStageId)).toEqual([
+      sUat.id,
+      sProd.id,
+      null,
+    ])
+
+    // Changes elsewhere, such as adding a hotfix lane, are allowed.
+    const added = await service.save({
+      projectId: project.id,
+      mainBranch: 'main',
+      stages: [
+        linear[0],
+        { ...linear[1], destinationEnvironmentId: prod.id },
+        { environmentId: hotfix.id, envBranch: 'hotfix', destinationEnvironmentId: prod.id },
+        linear[2],
+      ],
+    })
+    expect(added).toMatchObject({ ok: true })
+
+    // Once the promotion is no longer active, the change goes through.
+    await storage.promotions.setState(project.id, promotion.id, 'canceled')
+    expect(
+      await service.save({
+        projectId: project.id,
+        mainBranch: 'main',
+        stages: [{ ...linear[0], destinationEnvironmentId: prod.id }, linear[1], linear[2]],
+      }),
+    ).toMatchObject({ ok: true })
+  })
+
   it('marks stages not runnable for a missing branch or a removed or unavailable environment (R13.8, R13.11)', async () => {
     const project = await newProject()
     const qa = await env('qa')
