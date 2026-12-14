@@ -35,7 +35,17 @@ let listings: Map<string, OrgChange[]>
 let finderCalls: { envId: string; refresh: boolean }[]
 
 function change(type: string, name: string, modifiedBy: string, kind: OrgChange['kind'] = 'changed'): OrgChange {
-  return { id: `${type}:${name}`, type, name, modifiedBy, lastModified: '2026-02-28T10:00:00.000Z', kind }
+  return {
+    id: `${type}:${name}`,
+    type,
+    name,
+    modifiedBy,
+    lastModified: '2026-02-28T10:00:00.000Z',
+    kind,
+    namespace: null,
+    displayName: name,
+    installed: false,
+  }
 }
 
 /** A Change_Finder with the real 60-second cache rule, over fixed listings keyed by Environment id. */

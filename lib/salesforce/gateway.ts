@@ -10,6 +10,7 @@
  */
 
 import type { SourceChange } from '../deployment-types'
+import type { AuditEntry } from '../org-history/audit-map'
 import type { ComponentError, OrgSourceMode, TestFailure, TestLevel } from '../storage/types'
 import type { CliError } from './cli-runner'
 
@@ -35,9 +36,18 @@ export type AuthorizedOrg = {
 
 /**
  * One Change found in an org, identified by `Type:FullName` (Req 7.7).
- * Same shape as the `SourceChange` stored in a deployment's selection.
+ * The `SourceChange` stored in a deployment's selection plus the namespace
+ * fields (pipeline-project-ux-and-org-tracking R6, R7). The id always keeps
+ * the full name (R6.5).
  */
-export type OrgChange = SourceChange
+export type OrgChange = SourceChange & {
+  /** The Change's Namespace, from the CLI's `namespacePrefix` or detected from the full name. */
+  namespace: string | null
+  /** The full name with `<namespace>__` removed from each part. */
+  displayName: string
+  /** True for an Installed_Component of a managed package (R7.1). */
+  installed: boolean
+}
 
 export type ChangeListing = {
   /** True when the changes came from Source_Tracking (`SourceMember`). */
@@ -116,6 +126,23 @@ export type DeployReport = {
   testFailures: TestFailure[]
 }
 
+/** Largest page of SetupAuditTrail rows one query returns (R10.1). */
+export const AUDIT_PAGE_SIZE = 2000
+
+/** One page of the SetupAuditTrail query the Org_Tracker runs (R10.1). */
+export type AuditTrailQuery = {
+  /**
+   * Only entries with `CreatedDate` at or after this ISO date-time, truncated
+   * to whole seconds. Null queries from the oldest entry. Callers drop entries
+   * they already processed, so ties at the same second are never lost.
+   */
+  since: string | null
+  /** 1 to AUDIT_PAGE_SIZE. */
+  limit: number
+  /** `asc` (the default) pages forward; `desc` with `limit: 1` reads the newest entry. */
+  order?: 'asc' | 'desc'
+}
+
 /** Thrown by Org_Gateway methods when the underlying CLI command fails. */
 export class OrgGatewayError extends Error {
   readonly error: CliError
@@ -138,6 +165,21 @@ export interface OrgGateway {
    * it is optional only so narrow test stubs of this interface need not.
    */
   retrieveToProject?(input: ProjectRetrieveInput): Promise<RetrieveResult>
+  /*
+   * Org_Tracker reads (pipeline-project-ux-and-org-tracking R10). Both real
+   * gateways implement them; they are optional only so narrow test stubs of
+   * this interface need not.
+   */
+  /** One page of SetupAuditTrail entries, ordered by `CreatedDate`, then `Id` (R10.1). */
+  queryAuditTrail?(org: string, query: AuditTrailQuery): Promise<AuditEntry[]>
+  /**
+   * `Type:FullName` → last-modified date of the supported components
+   * Source_Tracking reports as changed since `since` (R10.5), or null when the
+   * org has no Source_Tracking.
+   */
+  listSourceMemberChanges?(org: string, since: string): Promise<Map<string, string> | null>
+  /** Every component of one supported type, full name → `lastModifiedDate` (R10.4). */
+  listMetadataComponents?(org: string, type: string): Promise<Map<string, string>>
   startValidation(input: JobInput): Promise<{ jobId: string }>
   startDeploy(input: JobInput): Promise<{ jobId: string }>
   quickDeploy(input: { targetOrg: string; validationJobId: string }): Promise<{ jobId: string }>

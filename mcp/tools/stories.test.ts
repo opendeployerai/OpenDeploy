@@ -295,8 +295,8 @@ describe('commit_to_user_story with Environment Changes', () => {
   it('refuses deleted Changes before any Git or org work', async () => {
     await storage.userStories.create({ projectId, title: 'Story', startStageId: await firstStageId() })
     listings.set(devId, [
-      { id: 'ApexClass:Keep', type: 'ApexClass', name: 'Keep', modifiedBy: 'Ada', lastModified: '2026-02-28T10:00:00.000Z', kind: 'changed' },
-      { id: 'ApexTrigger:Gone', type: 'ApexTrigger', name: 'Gone', modifiedBy: 'Ada', lastModified: '2026-02-28T10:00:00.000Z', kind: 'deleted' },
+      { id: 'ApexClass:Keep', type: 'ApexClass', name: 'Keep', modifiedBy: 'Ada', lastModified: '2026-02-28T10:00:00.000Z', kind: 'changed', namespace: null, displayName: 'Keep', installed: false },
+      { id: 'ApexTrigger:Gone', type: 'ApexTrigger', name: 'Gone', modifiedBy: 'Ada', lastModified: '2026-02-28T10:00:00.000Z', kind: 'deleted', namespace: null, displayName: 'Gone', installed: false },
     ])
     const error = errorOf(
       await dispatch(

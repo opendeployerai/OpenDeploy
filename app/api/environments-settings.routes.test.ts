@@ -96,7 +96,7 @@ describe('GET /api/orgs', () => {
     const response = await orgsRoute.GET(new Request(`${BASE}/api/orgs`))
     expect(response.status).toBe(200)
     const body = await response.json()
-    expect(body.orgs).toHaveLength(4)
+    expect(body.orgs).toHaveLength(5)
     const dev = body.orgs.find((org: { username: string }) => org.username === DEV)
     expect(dev).toMatchObject({ alias: 'sample-dev', orgType: 'sandbox', connectedStatus: 'Connected' })
     expect(dev.environment.label).toBe('Dev')
@@ -275,7 +275,14 @@ describe('/api/settings', () => {
   it('returns the default window of 30 days', async () => {
     const response = await settingsRoute.GET()
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ settings: { recentChangesWindowDays: 30 } })
+    expect(await response.json()).toEqual({ settings: { recentChangesWindowDays: 30, showManagedComponents: false } })
+  })
+
+  it('saves showManagedComponents without changing the window', async () => {
+    await settingsRoute.PUT(json('PUT', '/api/settings', { recentChangesWindowDays: 12 }))
+    const response = await settingsRoute.PUT(json('PUT', '/api/settings', { showManagedComponents: true }))
+    expect(response.status).toBe(200)
+    expect((await response.json()).settings).toEqual({ recentChangesWindowDays: 12, showManagedComponents: true })
   })
 
   it('saves a window within 1–365', async () => {
@@ -295,6 +302,8 @@ describe('/api/settings', () => {
       expect(body.code).toBe('invalid_window')
       expect(body.settings.recentChangesWindowDays).toBe(45)
     }
-    expect(await (await settingsRoute.GET()).json()).toEqual({ settings: { recentChangesWindowDays: 45 } })
+    expect(await (await settingsRoute.GET()).json()).toEqual({
+      settings: { recentChangesWindowDays: 45, showManagedComponents: false },
+    })
   })
 })

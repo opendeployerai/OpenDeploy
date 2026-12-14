@@ -5,7 +5,13 @@ import path from 'node:path'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { resetConfigForTests } from '@/lib/config'
 import { UnknownOrgError } from './args'
-import { CliOrgGateway, InvalidGatewayArgumentError, SOURCE_MEMBER_QUERY } from './cli-gateway'
+import {
+  CliOrgGateway,
+  InvalidGatewayArgumentError,
+  NAMESPACE_CACHE_TTL_MS,
+  ORG_NAMESPACE_QUERY,
+  SOURCE_MEMBER_QUERY,
+} from './cli-gateway'
 import { resetSfLocationForTests } from './cli-locate'
 import { OrgGatewayError } from './gateway'
 import { SUPPORTED_METADATA_TYPES } from './metadata-types'
@@ -137,6 +143,9 @@ describe('listChanges', () => {
         modifiedBy: 'Grace Hopper',
         lastModified: '2026-05-03T09:30:00.000+0000',
         kind: 'changed',
+        namespace: null,
+        displayName: 'AccountService',
+        installed: false,
       },
       {
         id: 'CustomField:Account.Region__c',
@@ -145,6 +154,9 @@ describe('listChanges', () => {
         modifiedBy: 'Ada Lovelace',
         lastModified: '2026-05-02T08:00:00.000+0000',
         kind: 'changed',
+        namespace: null,
+        displayName: 'Account.Region__c',
+        installed: false,
       },
       {
         id: 'ApexTrigger:LegacyTrigger',
@@ -153,6 +165,9 @@ describe('listChanges', () => {
         modifiedBy: 'Grace Hopper',
         lastModified: '2026-05-02T12:00:00.000+0000',
         kind: 'deleted',
+        namespace: null,
+        displayName: 'LegacyTrigger',
+        installed: false,
       },
       {
         id: 'LightningComponentBundle:accountCard',
@@ -161,9 +176,12 @@ describe('listChanges', () => {
         modifiedBy: '',
         lastModified: '2026-05-04T15:45:00.000+0000',
         kind: 'changed',
+        namespace: null,
+        displayName: 'accountCard',
+        installed: false,
       },
     ])
-    const query = (await readLog()).find((r) => r.argv[0] === 'data')
+    const query = (await readLog()).find((r) => r.argv.includes(SOURCE_MEMBER_QUERY))
     expect(query?.argv).toEqual([
       'data', 'query', '--use-tooling-api', '--target-org', 'acme-dev', '--query', SOURCE_MEMBER_QUERY, '--json',
     ])
@@ -188,6 +206,9 @@ describe('listChanges', () => {
         modifiedBy: 'Grace Hopper',
         lastModified: '2026-05-03T09:30:00.000Z',
         kind: 'changed',
+        namespace: null,
+        displayName: 'AccountService',
+        installed: false,
       },
       {
         id: 'Flow:Lead_Routing',
@@ -196,6 +217,9 @@ describe('listChanges', () => {
         modifiedBy: 'Ada Lovelace',
         lastModified: '2026-04-28T16:00:00.000Z',
         kind: 'changed',
+        namespace: null,
+        displayName: 'Lead_Routing',
+        installed: false,
       },
     ])
 
@@ -210,7 +234,91 @@ describe('listChanges', () => {
 
     // The username of the same org shares the cached "untracked" result.
     await gw.listChanges('admin@acme.example', { windowDays: 30, now: NOW })
-    expect((await readLog()).filter((r) => r.argv[0] === 'data')).toHaveLength(1)
+    expect((await readLog()).filter((r) => r.argv.includes(SOURCE_MEMBER_QUERY))).toHaveLength(1)
+  }, 30_000)
+
+  it('detects namespaces on SourceMember rows and reuses the org namespaces for 10 minutes', async () => {
+    const row = (type: string, name: string) => ({
+      MemberType: type,
+      MemberName: name,
+      IsNameObsolete: false,
+      LastModifiedDate: '2026-05-03T09:30:00.000+0000',
+      LastModifiedBy: { Name: 'Ada Lovelace' },
+    })
+    await useScenario({
+      [`data query ${SOURCE_MEMBER_QUERY}`]: {
+        json: {
+          status: 0,
+          result: {
+            records: [
+              row('ApexClass', 'CHANNEL_ORDERS__OrderService'),
+              row('CustomField', 'Account.myns__Tier__c'),
+              row('ApexClass', 'AccountService'),
+            ],
+          },
+        },
+      },
+      [`data query ${ORG_NAMESPACE_QUERY}`]: { json: { status: 0, result: { records: [{ NamespacePrefix: 'myns' }] } } },
+      'package installed list': {
+        json: { status: 0, result: [{ SubscriberPackageName: 'Channel Orders', SubscriberPackageNamespace: 'CHANNEL_ORDERS' }] },
+      },
+    })
+    let clock = 0
+    const gw = new CliOrgGateway({ stagingRoot: root, now: () => clock })
+    const listing = await gw.listChanges('acme-dev', { windowDays: 30, now: NOW })
+
+    expect(listing.changes.map(({ id, namespace, displayName, installed }) => ({ id, namespace, displayName, installed }))).toEqual([
+      { id: 'ApexClass:CHANNEL_ORDERS__OrderService', namespace: 'CHANNEL_ORDERS', displayName: 'OrderService', installed: true },
+      { id: 'CustomField:Account.myns__Tier__c', namespace: 'myns', displayName: 'Account.Tier__c', installed: false },
+      { id: 'ApexClass:AccountService', namespace: null, displayName: 'AccountService', installed: false },
+    ])
+    const packageList = (await readLog()).find((r) => r.argv[0] === 'package')
+    expect(packageList?.argv).toEqual(['package', 'installed', 'list', '--target-org', 'acme-dev', '--json'])
+
+    const lookups = async () => (await readLog()).filter((r) => r.argv[0] === 'package' || r.argv.includes(ORG_NAMESPACE_QUERY))
+    clock = NAMESPACE_CACHE_TTL_MS - 1
+    await gw.listChanges('acme-dev', { windowDays: 30, now: NOW })
+    expect(await lookups()).toHaveLength(2)
+    clock = NAMESPACE_CACHE_TTL_MS
+    await gw.listChanges('acme-dev', { windowDays: 30, now: NOW })
+    expect(await lookups()).toHaveLength(4)
+  })
+
+  it('reads namespacePrefix and manageableState from org list metadata when the namespace lookup fails', async () => {
+    await useScenario({
+      [`data query ${SOURCE_MEMBER_QUERY}`]: { fixture: 'source-member-invalid-type.json' },
+      'org list metadata ApexClass': {
+        json: {
+          status: 0,
+          result: [
+            {
+              fullName: 'pkg__Helper',
+              type: 'ApexClass',
+              namespacePrefix: 'pkg',
+              manageableState: 'installed',
+              lastModifiedByName: 'Ada Lovelace',
+              lastModifiedDate: '2026-05-03T09:30:00.000Z',
+            },
+          ],
+        },
+      },
+      'org list metadata': { json: { status: 0, result: [] } },
+    })
+    const listing = await gateway().listChanges('acme-prod', { windowDays: 30, now: NOW })
+
+    expect(listing.changes).toEqual([
+      {
+        id: 'ApexClass:pkg__Helper',
+        type: 'ApexClass',
+        name: 'pkg__Helper',
+        modifiedBy: 'Ada Lovelace',
+        lastModified: '2026-05-03T09:30:00.000Z',
+        kind: 'changed',
+        namespace: 'pkg',
+        displayName: 'Helper',
+        installed: true,
+      },
+    ])
   }, 30_000)
 
   it('reports other query errors instead of treating the org as untracked', async () => {

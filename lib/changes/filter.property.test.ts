@@ -62,6 +62,9 @@ describe('filterRecent (Property 12)', () => {
               modifiedBy: 'Ada Lovelace',
               lastModified: r.date.valid ? new Date(time).toISOString() : r.date.text,
               kind: r.kind,
+              namespace: null,
+              displayName: `Item${i}`,
+              installed: false,
             }
             items.push(item)
             if (supported.has(r.type) && r.date.valid && time >= startMs && time <= nowMs) {

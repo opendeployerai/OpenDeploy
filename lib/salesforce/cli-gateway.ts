@@ -12,14 +12,19 @@ import { rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { getConfig } from '@/lib/config'
 import { ProjectPathError, resolveProjectPath } from '@/lib/projects/path'
+import { createNamespaceContext, EMPTY_NAMESPACE_CONTEXT, enrichChange } from '../changes/enrich'
 import { filterRecent } from '../changes/filter'
+import type { NamespaceContext } from '../changes/namespace'
 import type { ComponentError, OrgSourceMode, TestFailure, TestLevel } from '../storage/types'
 import { assertKnownOrg, formatChangeId, isValidMetadataId, parseChangeId, UnknownOrgError } from './args'
 import { getSfLocation, type SfLocation } from './cli-locate'
 import { runSf, type CliError, type CliResult } from './cli-runner'
 import { fitsCommandLine } from './command-line'
+import type { AuditEntry } from '../org-history/audit-map'
 import {
+  AUDIT_PAGE_SIZE,
   OrgGatewayError,
+  type AuditTrailQuery,
   type AuthorizedOrg,
   type ChangeListing,
   type DeployReport,
@@ -51,6 +56,12 @@ export const LIST_METADATA_PARALLELISM = 3
 
 export const SOURCE_MEMBER_QUERY =
   'SELECT MemberType, MemberName, IsNameObsolete, LastModifiedDate, LastModifiedBy.Name FROM SourceMember'
+
+/** The org's own namespace (R6.2). */
+export const ORG_NAMESPACE_QUERY = 'SELECT NamespacePrefix FROM Organization'
+
+/** How long an org's installed and own namespaces are reused (R6.7). */
+export const NAMESPACE_CACHE_TTL_MS = 10 * 60_000
 
 const TEST_LEVELS: ReadonlySet<TestLevel> = new Set(['NoTestRun', 'RunLocalTests', 'RunAllTestsInOrg'])
 
@@ -86,6 +97,8 @@ export type CliOrgGatewayOptions = {
   platform?: NodeJS.Platform
   /** How the CLI is started, used to measure the command line. Defaults to `getSfLocation()`. */
   sfLocation?: SfLocation | null
+  /** Clock for the namespace cache, in milliseconds. Defaults to `Date.now`. */
+  now?: () => number
 }
 
 /* ----------------------------------------------------------------- helpers */
@@ -209,8 +222,12 @@ export function parseOrgList(result: unknown): AuthorizedOrg[] {
 
 /* ------------------------------------------------------------- changes */
 
-/** Maps SourceMember rows: supported types only, safe ids only, newest row per id. */
-export function parseSourceMembers(result: unknown): OrgChange[] {
+/**
+ * Maps SourceMember rows: supported types only, safe ids only, newest row per id.
+ * SourceMember has no namespace fields, so the Namespace is detected from the
+ * full name with `ctx` (R6.2).
+ */
+export function parseSourceMembers(result: unknown, ctx: NamespaceContext = EMPTY_NAMESPACE_CONTEXT): OrgChange[] {
   const records = isRecord(result) ? toArray(result.records) : []
   const newest = new Map<string, { change: OrgChange; time: number }>()
   for (const row of records) {
@@ -222,14 +239,17 @@ export function parseSourceMembers(result: unknown): OrgChange[] {
     if (!isValidMetadataId(id)) continue
     const lastModified = str(row.LastModifiedDate) ?? ''
     const time = Date.parse(lastModified)
-    const change: OrgChange = {
-      id,
-      type,
-      name,
-      modifiedBy: (isRecord(row.LastModifiedBy) ? str(row.LastModifiedBy.Name) : null) ?? '',
-      lastModified,
-      kind: bool(row.IsNameObsolete) ? 'deleted' : 'changed',
-    }
+    const change = enrichChange(
+      {
+        id,
+        type,
+        name,
+        modifiedBy: (isRecord(row.LastModifiedBy) ? str(row.LastModifiedBy.Name) : null) ?? '',
+        lastModified,
+        kind: bool(row.IsNameObsolete) ? 'deleted' : 'changed',
+      },
+      ctx,
+    )
     const previous = newest.get(id)
     const rank = Number.isFinite(time) ? time : -Infinity
     if (!previous || rank > previous.time) newest.set(id, { change, time: rank })
@@ -237,8 +257,15 @@ export function parseSourceMembers(result: unknown): OrgChange[] {
   return [...newest.values()].map((entry) => entry.change)
 }
 
-/** Maps `org list metadata` file properties for one type. */
-export function parseMetadataList(result: unknown, type: string): OrgChange[] {
+/**
+ * Maps `org list metadata` file properties for one type, with the reported
+ * `namespacePrefix` (R6.1) and `manageableState` (R7.1).
+ */
+export function parseMetadataList(
+  result: unknown,
+  type: string,
+  ctx: NamespaceContext = EMPTY_NAMESPACE_CONTEXT,
+): OrgChange[] {
   const changes: OrgChange[] = []
   for (const row of toArray(result)) {
     if (!isRecord(row)) continue
@@ -247,16 +274,95 @@ export function parseMetadataList(result: unknown, type: string): OrgChange[] {
     if (!fullName || rowType !== type) continue
     const id = formatChangeId(rowType, fullName)
     if (!isValidMetadataId(id)) continue
-    changes.push({
-      id,
-      type: rowType,
-      name: fullName,
-      modifiedBy: str(row.lastModifiedByName) ?? '',
-      lastModified: str(row.lastModifiedDate) ?? '',
-      kind: 'changed',
-    })
+    changes.push(
+      enrichChange(
+        {
+          id,
+          type: rowType,
+          name: fullName,
+          modifiedBy: str(row.lastModifiedByName) ?? '',
+          lastModified: str(row.lastModifiedDate) ?? '',
+          kind: 'changed',
+        },
+        ctx,
+        { namespacePrefix: str(row.namespacePrefix), manageableState: str(row.manageableState) },
+      ),
+    )
   }
   return changes
+}
+
+/** The `SubscriberPackageNamespace` values of `sf package installed list` (R6.7). */
+export function parseInstalledNamespaces(result: unknown): string[] {
+  const namespaces: string[] = []
+  for (const row of toArray(result)) {
+    if (!isRecord(row)) continue
+    const namespace = str(row.SubscriberPackageNamespace)
+    if (namespace) namespaces.push(namespace)
+  }
+  return namespaces
+}
+
+/** The org's own `NamespacePrefix` from the Organization query, or null. */
+export function parseOrgNamespace(result: unknown): string | null {
+  const records = isRecord(result) ? toArray(result.records) : []
+  const first = records.find(isRecord)
+  return first ? str(first.NamespacePrefix) : null
+}
+
+/* ------------------------------------------------------- org history */
+
+export const AUDIT_TRAIL_SELECT =
+  'SELECT Id, CreatedDate, CreatedBy.Name, Action, Section, Display FROM SetupAuditTrail'
+
+/**
+ * A SOQL date-time literal (`YYYY-MM-DDThh:mm:ssZ`) for an ISO date-time,
+ * truncated to whole seconds. The literal is always generated here from a
+ * parsed date, never copied from the input (design "Audit query").
+ */
+export function soqlDateTime(value: string): string {
+  const time = typeof value === 'string' ? Date.parse(value) : Number.NaN
+  if (!Number.isFinite(time)) throw new InvalidGatewayArgumentError('since', 'Not a valid date-time.')
+  const iso = new Date(time).toISOString()
+  if (!/^\d{4}-/.test(iso)) throw new InvalidGatewayArgumentError('since', 'The date-time is out of range.')
+  return iso.replace(/\.\d{3}Z$/, 'Z')
+}
+
+/** The SetupAuditTrail query for one page (R10.1). */
+export function buildAuditTrailQuery(query: AuditTrailQuery): string {
+  if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > AUDIT_PAGE_SIZE) {
+    throw new InvalidGatewayArgumentError('limit', `The page size must be from 1 to ${AUDIT_PAGE_SIZE}.`)
+  }
+  const direction = query.order === 'desc' ? 'DESC' : 'ASC'
+  const where = query.since === null ? '' : ` WHERE CreatedDate >= ${soqlDateTime(query.since)}`
+  return `${AUDIT_TRAIL_SELECT}${where} ORDER BY CreatedDate ${direction}, Id ${direction} LIMIT ${query.limit}`
+}
+
+/** A date as `toISOString()` when it parses, otherwise unchanged. */
+function isoOrRaw(value: string): string {
+  const time = Date.parse(value)
+  return Number.isFinite(time) ? new Date(time).toISOString() : value
+}
+
+/** Maps SetupAuditTrail rows to Audit_Entries. Rows without an Id or a date are skipped. */
+export function parseAuditTrail(result: unknown): AuditEntry[] {
+  const records = isRecord(result) ? toArray(result.records) : []
+  const entries: AuditEntry[] = []
+  for (const row of records) {
+    if (!isRecord(row)) continue
+    const id = str(row.Id)
+    const date = str(row.CreatedDate)
+    if (!id || !date) continue
+    entries.push({
+      id,
+      date: isoOrRaw(date),
+      user: (isRecord(row.CreatedBy) ? str(row.CreatedBy.Name) : null) ?? '',
+      action: str(row.Action) ?? '',
+      section: str(row.Section) ?? '',
+      display: str(row.Display) ?? '',
+    })
+  }
+  return entries
 }
 
 /* ------------------------------------------------------------ retrieve */
@@ -421,11 +527,41 @@ export class CliOrgGateway implements OrgGateway {
   private readonly stagingRootOverride: string | undefined
   private readonly platform: NodeJS.Platform
   private readonly sfLocationOverride: SfLocation | null | undefined
+  private readonly now: () => number
+  /** Installed and own namespaces per org username, reused for 10 minutes (R6.7). */
+  private readonly namespaceCache = new Map<string, { context: NamespaceContext; at: number }>()
 
   constructor(options: CliOrgGatewayOptions = {}) {
     this.stagingRootOverride = options.stagingRoot
     this.platform = options.platform ?? process.platform
     this.sfLocationOverride = options.sfLocation
+    this.now = options.now ?? Date.now
+  }
+
+  /**
+   * The org's installed package namespaces (`sf package installed list`) and own
+   * namespace (the Organization query). Never throws: a failed lookup gives an
+   * empty part, so the change list still loads without namespace detection.
+   * Only a complete result is cached.
+   */
+  private async namespaceContext(target: string, cacheKey: string): Promise<NamespaceContext> {
+    const startedAt = this.now()
+    const cached = this.namespaceCache.get(cacheKey)
+    if (cached && startedAt - cached.at < NAMESPACE_CACHE_TTL_MS) return cached.context
+    try {
+      const [installed, own] = await Promise.all([
+        runSf<unknown>({ args: ['package', 'installed', 'list', '--target-org', target], timeoutMs: TIMEOUTS.query }),
+        runSf<unknown>({ args: ['data', 'query', '--target-org', target, '--query', ORG_NAMESPACE_QUERY], timeoutMs: TIMEOUTS.query }),
+      ])
+      const context = createNamespaceContext(
+        installed.ok ? parseInstalledNamespaces(installed.result) : [],
+        own.ok ? parseOrgNamespace(own.result) : null,
+      )
+      if (installed.ok && own.ok) this.namespaceCache.set(cacheKey, { context, at: startedAt })
+      return context
+    } catch {
+      return EMPTY_NAMESPACE_CONTEXT
+    }
   }
 
   /**
@@ -485,26 +621,86 @@ export class CliOrgGateway implements OrgGateway {
     // Key the tracking cache by username so an alias and its username share it.
     const cacheKey = this.latestOrgs?.find((o) => o.username === target || o.alias === target)?.username ?? target
 
+    // Looked up alongside the listing; it never rejects.
+    const contextPromise = this.namespaceContext(target, cacheKey)
+
     if (!this.untracked.has(cacheKey)) {
       const res = await runSf<unknown>({
         args: ['data', 'query', '--use-tooling-api', '--target-org', target, '--query', SOURCE_MEMBER_QUERY],
         timeoutMs: TIMEOUTS.query,
       })
-      if (res.ok) return { tracking: true, changes: parseSourceMembers(res.result) }
+      if (res.ok) return { tracking: true, changes: parseSourceMembers(res.result, await contextPromise) }
       if (!isTrackingUnsupported(res.error)) throw new OrgGatewayError(res.error)
       this.untracked.add(cacheKey)
     }
 
-    const lists = await mapLimit(SUPPORTED_METADATA_TYPES, LIST_METADATA_PARALLELISM, async (type) => {
-      const result = unwrap(
+    const results = await mapLimit(SUPPORTED_METADATA_TYPES, LIST_METADATA_PARALLELISM, async (type) =>
+      unwrap(
         await runSf<unknown>({
           args: ['org', 'list', 'metadata', '--metadata-type', type, '--target-org', target],
           timeoutMs: TIMEOUTS.listMetadata,
         }),
-      )
-      return parseMetadataList(result, type)
-    })
+      ),
+    )
+    const ctx = await contextPromise
+    const lists = results.map((result, index) => parseMetadataList(result, SUPPORTED_METADATA_TYPES[index], ctx))
     return { tracking: false, changes: filterRecent(lists.flat(), options.windowDays, options.now) }
+  }
+
+  /** The username for `target`, so an alias and its username share per-org caches. */
+  private cacheKeyOf(target: string): string {
+    return this.latestOrgs?.find((o) => o.username === target || o.alias === target)?.username ?? target
+  }
+
+  async queryAuditTrail(org: string, query: AuditTrailQuery): Promise<AuditEntry[]> {
+    const soql = buildAuditTrailQuery(query)
+    const target = await this.knownOrg(org)
+    const result = unwrap(
+      await runSf<unknown>({
+        args: ['data', 'query', '--target-org', target, '--query', soql],
+        timeoutMs: TIMEOUTS.query,
+      }),
+    )
+    return parseAuditTrail(result)
+  }
+
+  async listSourceMemberChanges(org: string, since: string): Promise<Map<string, string> | null> {
+    const literal = soqlDateTime(since)
+    const target = await this.knownOrg(org)
+    const cacheKey = this.cacheKeyOf(target)
+    if (this.untracked.has(cacheKey)) return null
+    const res = await runSf<unknown>({
+      args: [
+        'data',
+        'query',
+        '--use-tooling-api',
+        '--target-org',
+        target,
+        '--query',
+        `${SOURCE_MEMBER_QUERY} WHERE LastModifiedDate >= ${literal}`,
+      ],
+      timeoutMs: TIMEOUTS.query,
+    })
+    if (!res.ok) {
+      if (!isTrackingUnsupported(res.error)) throw new OrgGatewayError(res.error)
+      this.untracked.add(cacheKey)
+      return null
+    }
+    return new Map(parseSourceMembers(res.result).map((change) => [change.id, change.lastModified]))
+  }
+
+  async listMetadataComponents(org: string, type: string): Promise<Map<string, string>> {
+    if (typeof type !== 'string' || !isSupportedMetadataType(type)) {
+      throw new InvalidGatewayArgumentError('type', `Not a supported metadata type: ${JSON.stringify(type)}.`)
+    }
+    const target = await this.knownOrg(org)
+    const result = unwrap(
+      await runSf<unknown>({
+        args: ['org', 'list', 'metadata', '--metadata-type', type, '--target-org', target],
+        timeoutMs: TIMEOUTS.listMetadata,
+      }),
+    )
+    return new Map(parseMetadataList(result, type).map((change) => [change.name, change.lastModified]))
   }
 
   async retrieve(org: string, changeIds: string[], outputDir: string): Promise<RetrieveResult> {

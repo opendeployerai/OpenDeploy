@@ -9,6 +9,9 @@ const change = (type: string, name: string, lastModified: string): OrgChange => 
   modifiedBy: 'Ada Lovelace',
   lastModified,
   kind: 'changed',
+  namespace: null,
+  displayName: name,
+  installed: false,
 })
 
 describe('filterRecent', () => {

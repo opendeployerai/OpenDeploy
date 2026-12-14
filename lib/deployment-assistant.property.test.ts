@@ -223,7 +223,7 @@ describe('Property 31: assistant tool set', () => {
                 fetchedAt: now().toISOString(),
                 windowDays: 30,
                 changes: [
-                  { id: 'ApexClass:X', type: 'ApexClass', name: sfdxUrl, modifiedBy: sessionId, lastModified: now().toISOString(), kind: 'changed' as const },
+                  { id: 'ApexClass:X', type: 'ApexClass', name: sfdxUrl, modifiedBy: sessionId, lastModified: now().toISOString(), kind: 'changed' as const, namespace: null, displayName: sfdxUrl, installed: false },
                 ],
               }),
             },

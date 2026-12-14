@@ -5,6 +5,7 @@
 // file named by FAKE_SF_SCENARIO:
 //   { "<command words>": { "fixture"?: "<file in sf-gateway/>", "json"?: {...}, "exitCode"?: n, "delayMs"?: n } }
 // `org list metadata` is looked up as "org list metadata <Type>" first, then "org list metadata".
+// `data query` is looked up as "data query <SOQL>" first, then "data query".
 // When FAKE_SF_LOG names a folder, each call writes { argv, cwd, start, end } there.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -24,7 +25,12 @@ const flag = (name) => {
   const index = argv.indexOf(name)
   return index === -1 ? undefined : argv[index + 1]
 }
-const keys = base === 'org list metadata' ? [`${base} ${flag('--metadata-type')}`, base] : [base]
+const keys =
+  base === 'org list metadata'
+    ? [`${base} ${flag('--metadata-type')}`, base]
+    : base === 'data query'
+      ? [`${base} ${flag('--query')}`, base]
+      : [base]
 
 const scenario = process.env.FAKE_SF_SCENARIO
   ? JSON.parse(readFileSync(process.env.FAKE_SF_SCENARIO, 'utf8'))
