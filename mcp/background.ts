@@ -4,6 +4,8 @@
 // - Approval expiry sweep and Agent_Job stale sweep: lease-owner duties
 //   (`keeper.whileOwner`), so only the Monitor_Lease owner runs them (R7.13,
 //   R16.7). Each runs once when the lease is acquired, then on its interval.
+// - TrackerScheduler (R9.7, R10.1): also a lease-owner duty, every 30 s; its
+//   first run fails Syncs left running by a dead process.
 // - Audit retention sweep (R23.6): at start and every 24 h in every process.
 //   Deleting is idempotent, so no lease is needed.
 // - The change detector (R22.4): the process-wide detector, started here so
@@ -16,6 +18,8 @@
 // This module must stay free of `lib/api/*` and `next/*` (cli/build.test.ts).
 
 import type { LeaseKeeper } from '@/lib/deployments/monitor-lease'
+import { processSyncOwnerId, startTrackerScheduler } from '@/lib/org-history/scheduler'
+import type { OrgTracker } from '@/lib/org-history/tracker'
 import type { OrgSourceMode, Storage } from '@/lib/storage/types'
 import type { ApprovalService } from './approvals/service'
 import { startApprovalSweep } from './approvals/sweep'
@@ -45,6 +49,11 @@ export type AgentBackgroundDeps = {
   jobs?: Pick<AgentJobService, 'sweep'>
   /** Defaults to the process change detector. `null` starts none. */
   detector?: Pick<ChangeDetector, 'start' | 'stop'> | null
+  /**
+   * The Org_Tracker the TrackerScheduler starts Syncs on. Defaults to the
+   * process-wide tracker, loaded on the first Sync. `null` starts no scheduler.
+   */
+  orgTracker?: Pick<OrgTracker, 'runSync'> | null
   /** Defaults to an AuditRetentionSweep on `storage`. */
   retention?: Pick<AuditRetentionSweep, 'run'>
   stderr?: (line: string) => void
@@ -113,6 +122,18 @@ async function createAgentBackground(deps: AgentBackgroundDeps): Promise<AgentBa
   const removeApprovalSweep = startApprovalSweep(keeper, approvals)
   const removeJobSweep = startJobSweep(keeper, jobs)
 
+  // Org history scheduler (R9.7, R10.1): lease-owner duty; the tracker loads on the first Sync.
+  const removeTrackerScheduler =
+    deps.orgTracker === null
+      ? () => undefined
+      : startTrackerScheduler(keeper, {
+          storage: () => storage,
+          ownerId: processSyncOwnerId(),
+          tracker: async () => deps.orgTracker ?? (await import('@/lib/org-history/service')).getOrgTracker(),
+          log: (message, error) =>
+            stderr(`[opendeploy] ${message}${error instanceof Error ? ` ${error.message}` : ''}`),
+        }).stop
+
   // Audit retention (R23.6): at start, then every 24 h. `run` never throws.
   const retention = deps.retention ?? new AuditRetentionSweep({ storage, stderr })
   const runRetention = async (): Promise<void> => {
@@ -151,6 +172,7 @@ async function createAgentBackground(deps: AgentBackgroundDeps): Promise<AgentBa
       stopped = true
       removeApprovalSweep()
       removeJobSweep()
+      removeTrackerScheduler()
       timers.clearInterval(retentionTimer)
       detector?.stop()
     },

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { SCHEDULER_TICK_MS, TRACKER_SCHEDULER_DUTY } from '@/lib/org-history/scheduler'
 import { MemoryStorage } from '@/lib/storage/memory'
 import { APPROVAL_SWEEP_DUTY, APPROVAL_SWEEP_INTERVAL_MS } from './approvals/sweep'
 import { RETENTION_SWEEP_INTERVAL_MS, startAgentBackground, stopAgentBackground } from './background'
@@ -46,6 +47,7 @@ describe('startAgentBackground', () => {
     expect(h.duties.map((d) => [d.name, d.ms])).toEqual([
       [APPROVAL_SWEEP_DUTY, APPROVAL_SWEEP_INTERVAL_MS],
       [JOB_SWEEP_DUTY, JOB_SWEEP_MS],
+      [TRACKER_SCHEDULER_DUTY, SCHEDULER_TICK_MS],
     ])
     await h.duties[0].fn()
     await h.duties[1].fn()
