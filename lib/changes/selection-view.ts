@@ -4,11 +4,13 @@
  */
 
 import type { SourceChange } from '../deployment-types'
+import type { NamespaceFields } from './namespace-view'
 
 /** The listing `/api/environments/[id]/changes` returns. */
 export type ChangeListingResponse = {
   tracking: boolean
-  changes: SourceChange[]
+  /** `OrgChange`s; the namespace fields are optional for older responses (pipeline-project-ux-and-org-tracking R6, R7). */
+  changes: (SourceChange & NamespaceFields)[]
   fetchedAt: string
   windowDays: number
 }
