@@ -108,6 +108,7 @@ All local data lives in one folder, `~/.opendeploy` by default (for example `C:\
 | `staging/` | Temporary Salesforce DX projects used to compare and deploy components. Each is deleted when its comparison or deployment finishes; folders older than 24 hours that belong to no running deployment are deleted at startup |
 | `worktrees/<projectId>/<promotionId>/` | Internal Git worktrees where promotions are merged and validated. See [Pipelines and promotions](#pipelines-and-promotions). Removed when the promotion finishes; leftovers with no live promotion are pruned |
 | `sample-git/` | The sample-mode Git repository and its bare remote. See [Sample mode and Git](#sample-mode-and-git) |
+| `org-history/` | The History_Repository: one Git branch per tracked environment. See [Org history tracking](#org-history-tracking). Sample mode uses `org-history-sample/` instead |
 | `logs/` | Desktop app only: `desktop-server.log` (server output) and `desktop-updater.log` (update checks). See [Windows desktop app](#windows-desktop-app) |
 
 **Backups.** Stop the server, then copy `opendeploy.db` together with any `-wal` and `-shm` files next to it. Copying only `opendeploy.db` while the server runs can miss recent writes. The `staging/` folder does not need a backup.
@@ -138,7 +139,7 @@ Other settings, such as the number of days to look back for changes in orgs with
 
 ### Sample mode
 
-Set `OPENDEPLOY_ORG_SOURCE=sample` to try OpenDeploy without the Salesforce CLI or an org. The app then uses four built-in orgs (`sample-dev`, `sample-qa`, `sample-uat`, `sample-prod`) and simulated validation and deployment jobs, and never starts an `sf` process. The dashboard shows the banner "Sample data is in use".
+Set `OPENDEPLOY_ORG_SOURCE=sample` to try OpenDeploy without the Salesforce CLI or an org. The app then uses five built-in orgs (`sample-dev`, `sample-qa`, `sample-uat`, `sample-hotfix`, `sample-prod`) and simulated validation and deployment jobs, and never starts an `sf` process. The dashboard shows the banner "Sample data is in use".
 
 Deployments are tied to the mode they were created in: `cli` mode lists only `cli` deployments, and `sample` mode lists only `sample` deployments. Both share the same database file.
 
@@ -148,6 +149,8 @@ A local project is a Salesforce DX project folder on your disk. Use it as a depl
 
 - **Create or register.** Create runs `sf project generate` in a parent folder you choose. Register points at an existing folder and reads its `sfdx-project.json` (which needs valid JSON and at least one package directory). A leading `~` in a path means your home directory. OpenDeploy stores the real path (symlinks and junctions resolved) and refuses to read or write anything outside it. It rejects roots inside the `staging/` folder, and roots equal to or inside another registered project. Removing a project only deletes the registration, never your files.
 - **Retrieve.** Pick changes from an org and retrieve them into the project. OpenDeploy runs `sf project retrieve start` inside the project, so the CLI writes new components into the default package directory and leaves other files alone. After a successful retrieve, OpenDeploy saves a snapshot of file hashes for every package directory.
+- **Project page.** The header shows the label, the folder, the availability and version control badges, the current branch, and Retrieve. The tabs are Local changes (the default), Files, Git, User stories, Pipeline, and Settings. Git, User stories, and Pipeline are hidden while version control is off. The selected tab and file are kept in the page address, so a reload or a shared link opens the same view.
+- **Files and source viewer.** The Files tab shows each package directory as a tree that loads folders as you expand them, marks changed files, and searches file names (up to 200 matches). Selecting a file opens a read-only source viewer with line numbers and syntax highlighting for Apex, Visualforce, JavaScript, TypeScript, HTML, CSS, XML, JSON, YAML, and Markdown. For a changed file it can show the differences from the baseline, side by side or inline. Files over 2 MB and binary files show only their size and type. Only files inside the project's package directories are served.
 - **Local changes.** The project page lists components added, modified, or deleted since the last retrieve, by comparing current file hashes to the snapshot. This needs no org and no CLI. Files that do not belong to a supported component appear as one "unknown component" entry.
 - **Deploy from a project.** Create a deployment with the project as the source, pick a target org, and select components. The review screen compares the project's files with the target. Starting a run copies the selected files into a staging project and deploys that copy, so edits made during the run are not deployed. Every existing gate applies, including the production safeguards. Editing a selected file after a validation makes the validation stale, and you validate again. Project and org deployments share one list.
 
@@ -157,7 +160,7 @@ Version control is a per-project switch, off by default. It requires Git. OpenDe
 
 - **Turn it on.** On the project page, enable version control. If the folder is not a Git repository, OpenDeploy runs `git init`. If it is one already, OpenDeploy adopts it. To start from a remote, clone into a new folder and register the result.
 - **Identity.** A commit needs a name and email. OpenDeploy reads the effective Git identity, including your global one. If either is missing, it asks for them before the first commit or merge and saves them to the repository's local config only.
-- **Git panel.** With version control on, the project page shows the current branch and its upstream, the branch list, and working-tree status. You can switch or create branches, view diffs, stage and unstage files, commit, and fetch, pull, and push. Fetch, pull, and push are disabled when the repository has no remote. Pull is fast-forward only. Push uses the configured upstream, and sets one only when you confirm.
+- **Git tab.** With version control on, the project page's Git tab shows the current branch and its upstream, the branch list, and working-tree status. You can switch or create branches, view diffs, stage and unstage files, commit, and fetch, pull, and push. Fetch, pull, and push are disabled when the repository has no remote. Pull is fast-forward only. Push uses the configured upstream, and sets one only when you confirm.
 - **Credentials.** OpenDeploy never stores, sets, or prompts for Git credentials. Remotes authenticate through your own Git configuration (credential helper, SSH keys). If authentication fails, the error says so, and OpenDeploy does not retry. Credentials embedded in remote URLs are removed from all output.
 - **Safety rules.** Every Git command passes an allow-list before it runs. These never run: `reset`, `rebase`, `stash`, `clean`, `gc`, `reflog`, `filter-branch`, force or force-with-lease push, `--hard`, `--squash`, and branch deletion. Switching branches never discards uncommitted changes. If Git would overwrite them, the switch fails and nothing is lost. Git runs without a shell and with a timeout.
 
@@ -167,9 +170,11 @@ With version control on, a project can hold user stories. Each story gets a sequ
 
 ## Pipelines and promotions
 
-A pipeline is an ordered list of stages. Each stage pairs an environment with an environment branch. Set it up at `/projects/<id>/pipeline/setup` and use the board at `/projects/<id>/pipeline`, which shows each story's status per stage.
+A pipeline is a set of stages. Each stage pairs an environment with an environment branch. Set it up at `/projects/<id>/pipeline/setup` and use the diagram at `/projects/<id>/pipeline`.
 
-- **Promotion.** Choose stories to move to the next stage. OpenDeploy creates a promotion branch (`promotion/P0001-<env>`) in an internal worktree under `<Data_Directory>/worktrees/` and merges each story's feature branch with `git merge --no-ff`, in story id order. Your own working folder is not touched. It then validates and deploys with the same gates as any deployment, and merges the promotion into the stage's environment branch when the deployment succeeds. When a remote is set, the promotion branch is pushed.
+- **Branching.** Each stage has a Stage_Type (Build, Test, or Production) and a **Promotes into** stage. Several stages can promote into the same stage, for example a test lane and a hotfix lane that both lead to production. Exactly one stage, the production stage, promotes into nothing, and only it has the Production type. Setup rejects a pipeline with no production stage or more than one, and names the stages of any loop. A destination cannot change while a promotion from that stage is in progress. Pipelines created before this version become a straight line in their old order.
+- **Pipeline_Diagram.** Each stage is a card with its latest run status, environment label, branch, and type, placed in columns with production on the right. Each arrow to a destination shows how many stories are ready to promote (→) and how many could be back-promoted (←); click a number to open the matching dialog. Click a card to see its stories and latest runs. The diagram scrolls sideways when it is wider than the window, refreshes within 5 seconds of a run status change, and has a selector to switch between projects with a pipeline.
+- **Promotion.** Choose stories to move to the stage's destination. OpenDeploy creates a promotion branch (`promotion/P0001-<env>`) in an internal worktree under `<Data_Directory>/worktrees/` and merges each story's feature branch with `git merge --no-ff`, in story id order. Your own working folder is not touched. It then validates and deploys with the same gates as any deployment, and merges the promotion into the stage's environment branch when the deployment succeeds. When a remote is set, the promotion branch is pushed.
 - **Merge conflicts.** On a conflict OpenDeploy aborts that merge, keeps the merges that succeeded, marks the run blocked, and lists the conflicting files and stories. Retry merges only the feature branches not yet contained in the promotion branch.
 - **Back-promotion.** Move stories to an earlier stage with the same mechanism. OpenDeploy flags stories missing from a stage, using Git ancestry checks.
 - **Run records.** Each run keeps a state and a log, which persist across restarts.
@@ -177,14 +182,33 @@ A pipeline is an ordered list of stages. Each stage pairs an environment with an
 
 The assistant can read projects, stories, and pipelines, and can create a story. It cannot run any other Git or pipeline action.
 
+## Namespaces and managed packages
+
+Components that belong to a namespace show the name without the `<prefix>__` part, with the namespace as a separate badge, in change lists, the deployment review, Local changes, and the source viewer. Selection, retrieve, deployment, and storage still use the full `Type:FullName`, and search matches both names. OpenDeploy reads installed package namespaces with `sf package installed list` and reuses the result for 10 minutes.
+
+Components of installed managed packages are hidden from change lists by default. The list says how many are hidden; **Show managed package components** shows them, and the choice is saved. A namespace filter lists "No namespace" and each namespace with its count. Selecting an installed component for a deployment shows a warning, because such components usually cannot be retrieved or deployed. Components in the org's own namespace are not treated as installed.
+
+## Org history tracking
+
+Tracking is off for every environment until you turn it on. Open **Environments**, click **Tracking** on an environment, and choose what to track: individual components (`Type:FullName`), whole metadata types, or **All supported metadata**, which shows how many components it covers before you save. You can also add selected changes from a change list. The check interval is 15 minutes by default, and you can set 5 to 1,440 minutes.
+
+- **History_Repository.** OpenDeploy keeps the last retrieved version of each tracked component in a Git repository at `<Data_Directory>/org-history` (`org-history-sample` in sample mode), on one branch per environment (`org/<environment id>`, source format under `force-app`). The repository is local only: OpenDeploy never adds a remote to it.
+- **Syncs.** Turning tracking on runs a first sync of every tracked component. After that, each check reads SetupAuditTrail entries newer than the last sync, works out which tracked metadata types they may affect, lists those types with `sf org list metadata`, and retrieves only components with a newer last-modified date (plus source-tracking changes, where the org has source tracking). Each sync with changes is one commit; a sync with no changes makes none. A failed sync keeps the previous sync point and retries at the next interval. The tracking sheet shows recent syncs and has **Sync now**, **Full resync** (retrieve everything tracked), and **Delete history** (deletes the environment's branch and sync point, after confirmation). Turning tracking off stops syncing and keeps the history.
+- **Hybrid comparisons.** Before a comparison, OpenDeploy checks each tracked environment for new audit entries and syncs what they affect, within 30 seconds. Tracked components are then read from history, and everything else is retrieved live, as is any side whose check failed. The review screen and the change source view show each side's origin ("History" with its sync time, or "Live"). **Compare live** retrieves both sides from the orgs and ignores history. Validations and deployments always retrieve the source components live, never from history.
+- **Version history.** For a tracked component, the change source view and the review screen list the commits that changed it, with time, audit users, and files. Pick two versions to see their differences, or an earlier version on either side of a comparison. An untracked component offers to add itself to tracking.
+- **Agents.** The MCP tool `get_tracking_status` reads whether tracking is on, a selection summary, and the last sync, at `read-only` or higher. Comparison tools use history under the same rules as the screens. No tool changes tracking or deletes history.
+
+The connected user needs the "View Setup and Configuration" permission to read SetupAuditTrail. Without it, syncs fail with the message shown in the tracking sheet, and comparisons fall back to live retrieves.
+
 ## Sample mode and Git
 
-With `OPENDEPLOY_ORG_SOURCE=sample`, OpenDeploy creates a real sample project and a local bare repository as its remote, both in `<Data_Directory>/sample-git/`. They are seeded with the branches `dev1`, `int`, `uat`, and `main`, sample stories, and a pipeline mapped to the four sample orgs. You can run the full flow with real Git: create a story, commit, promote, and back-promote. Retrieve, validation, and deployment steps are simulated and never start `sf`. Only sample-mode projects, stories, promotions, and runs are listed in sample mode. Without Git, the sample says Git is required for the version control sample, and the other sample flows keep working.
+With `OPENDEPLOY_ORG_SOURCE=sample`, OpenDeploy creates a real sample project and a local bare repository as its remote, both in `<Data_Directory>/sample-git/`. They are seeded with the branches `dev1`, `int`, `uat`, `hotfix`, and `main`, sample stories, and a branching pipeline mapped to the five sample orgs: Dev → QA → UAT → Production, plus a HOTFIX stage that promotes straight into Production. The sample changes include namespaced components: `CHANNEL_ORDERS__` ones from an installed managed package (hidden by default) and `myns__` ones in the org's own namespace. Org history tracking is simulated with generated audit entries and never starts `sf`. You can run the full flow with real Git: create a story, commit, promote, and back-promote. Retrieve, validation, and deployment steps are simulated and never start `sf`. Only sample-mode projects, stories, promotions, and runs are listed in sample mode. Without Git, the sample says Git is required for the version control sample, and the other sample flows keep working.
 
 ## Known limitations
 
 - **Auto-validate needs the stage branch checked out.** The check-only validation reads the project's working folder, so it works only while that stage's environment branch is the branch checked out in the project.
 - **Retrieve isolation with the real CLI.** Because the CLI writes into the default package directory, OpenDeploy guarantees that a retrieve leaves other files untouched only for new components in non-default package directories. Components that already exist are updated where they are, and the CLI decides the placement of the others.
+- **SetupAuditTrail is coarse.** An audit entry names a Setup section, not a component, so a sync lists every possibly affected type and compares last-modified dates. Entries whose section OpenDeploy does not recognize make it check every tracked type, and each sync records those sections. Salesforce keeps about 180 days of SetupAuditTrail; after a longer gap, run **Full resync**.
 - **Windows file symlink test skipped.** The test for file symlinks escaping a project root is skipped on Windows, where creating file symlinks needs elevated rights. Junction and directory handling are still tested.
 
 ## AI assistant (optional)
@@ -381,7 +405,7 @@ Kiro asks before every tool call while `autoApprove` is empty, and OpenDeploy le
 
 ```json
 "autoApprove": [
-  "list_environments", "list_changes", "list_deployments", "get_deployment",
+  "list_environments", "list_changes", "get_tracking_status", "list_deployments", "get_deployment",
   "get_change_diff", "list_projects", "list_local_changes", "read_project_file",
   "get_repository_status", "list_branches", "get_file_diff",
   "list_user_stories", "get_user_story", "list_pipelines", "get_pipeline",
@@ -488,7 +512,7 @@ Agent access, its levels, and approval requests apply only to calls through the 
 
 ### Sample mode with MCP
 
-With `OPENDEPLOY_ORG_SOURCE=sample` in the client configuration, the MCP server uses the sample orgs, project, and pipeline described in [Sample mode](#sample-mode) and [Sample mode and Git](#sample-mode-and-git), and never starts `sf`. The environments are Dev, QA, UAT, and Production; Production (`sample-prod`) counts as production, so approvals work as above. The server's instructions to the agent start with "Sample data is in use: no Salesforce org is contacted." Only sample-mode records are visible, as in the screens.
+With `OPENDEPLOY_ORG_SOURCE=sample` in the client configuration, the MCP server uses the sample orgs, project, and pipeline described in [Sample mode](#sample-mode) and [Sample mode and Git](#sample-mode-and-git), and never starts `sf`. The environments are Dev, QA, UAT, Hotfix, and Production; Production (`sample-prod`) counts as production, so approvals work as above. The server's instructions to the agent start with "Sample data is in use: no Salesforce org is contacted." Only sample-mode records are visible, as in the screens.
 
 ### Manual checklist for real clients
 
@@ -510,6 +534,7 @@ The table below is generated from the tool catalog. Run `pnpm docs:mcp` after ch
 | --- | --- | --- | --- |
 | `list_environments` | environment | Changes nothing (reads the local list of authorized orgs and does not contact Salesforce). | `readOnlyHint`, `idempotentHint` |
 | `list_changes` | environment | Changes nothing (queries the org read-only). | `readOnlyHint`, `idempotentHint`, `openWorldHint` |
+| `get_tracking_status` | environment | Changes nothing (reads the Local_Database and does not contact Salesforce). | `readOnlyHint`, `idempotentHint` |
 | `list_deployments` | deployment | Changes nothing. | `readOnlyHint`, `idempotentHint` |
 | `get_deployment` | deployment | Changes nothing. | `readOnlyHint`, `idempotentHint` |
 | `create_deployment` | deployment | Changes the Local_Database only; nothing reaches an org. | none |
