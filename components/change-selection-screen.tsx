@@ -26,10 +26,25 @@ import {
   type ListingErrorView,
 } from '@/lib/changes/selection-view'
 import type { DeploymentResource } from '@/lib/deployments/view'
+import { filterChangeList } from '@/lib/changes/namespace'
+import {
+  componentNameParts,
+  namespaceFilterOptions,
+  withNamespaceDefaults,
+  type NamespaceFields,
+} from '@/lib/changes/namespace-view'
 import { fetchJson, readErrorMessage } from '@/lib/fetch-json'
 import { cn } from '@/lib/utils'
 import { ChangeFilterBar } from './change-filter-bar'
+import { ComponentName } from './component-name'
+import {
+  InstalledSelectionWarning,
+  ManagedComponentsNotice,
+  ManagedPackageChip,
+  useShowManagedComponents,
+} from './namespace-controls'
 import { MetadataSourceDialog } from './metadata-source-dialog'
+import { TrackSelectedButton } from './track-selected-button'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
 const DASHBOARD_PATH = '/dashboard'
@@ -110,7 +125,18 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
   const selectedIds = selectionDraft ?? savedIds
   const selectedIdSet = useMemo(() => new Set(selectedIds), [selectedIds])
 
-  const changes = useMemo(() => changesData?.changes ?? [], [changesData])
+  const managed = useShowManagedComponents()
+  const changes = useMemo(
+    () => (changesData?.changes ?? []).map(withNamespaceDefaults),
+    [changesData],
+  )
+  // Installed_Components are hidden unless the stored setting shows them (R7.2, R7.3).
+  const { visible: listedChanges, hiddenInstalledCount, namespaceCounts } = useMemo(
+    () => filterChangeList(changes, { showInstalled: managed.show }),
+    [changes, managed.show],
+  )
+  const hasInstalled = useMemo(() => changes.some((change) => change.installed), [changes])
+  const namespaceOptions = useMemo(() => namespaceFilterOptions(namespaceCounts), [namespaceCounts])
   const types = useMemo(
     () => getUniqueValues(changes, (change) => change.type),
     [changes],
@@ -120,9 +146,20 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
     [changes],
   )
   const matchingChanges = useMemo(
-    () => applyChangeFilters(changes, filters),
-    [changes, filters],
+    () => applyChangeFilters(listedChanges, filters),
+    [listedChanges, filters],
   )
+  // R7.5: warn when the selection holds Installed_Components, listed or saved.
+  const selectedInstalledCount = useMemo(() => {
+    const installedIds = new Set<string>()
+    for (const change of deployment?.changes ?? []) {
+      if ((change as NamespaceFields).installed === true) installedIds.add(change.id)
+    }
+    for (const change of changes) {
+      if (change.installed) installedIds.add(change.id)
+    }
+    return selectedIds.filter((id) => installedIds.has(id)).length
+  }, [changes, deployment, selectedIds])
   const shownChanges = matchingChanges.slice(0, visibleCount)
   const remainingCount = matchingChanges.length - shownChanges.length
   // Deleted Changes are listed but never selected (Req 7.8).
@@ -267,10 +304,23 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
               filters={filters}
               types={types}
               modifiers={modifiers}
+              namespaces={namespaceOptions}
               onChange={updateFilters}
               onReset={() => {
                 setFilters(DEFAULT_CHANGE_FILTERS)
                 setVisibleCount(PAGE_SIZE)
+              }}
+            />
+
+            <ManagedComponentsNotice
+              hiddenCount={hiddenInstalledCount}
+              show={managed.show}
+              hasInstalled={hasInstalled}
+              disabled={managed.isSaving}
+              error={managed.error}
+              onToggle={(show) => {
+                setVisibleCount(PAGE_SIZE)
+                void managed.setShow(show)
               }}
             />
 
@@ -353,14 +403,14 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
                         />
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                           <span className="flex min-w-0 items-center gap-2">
-                            <span
-                              className={cn(
-                                'truncate text-sm font-medium',
+                            <ComponentName
+                              {...componentNameParts(change)}
+                              nameClassName={cn(
+                                'text-sm font-medium',
                                 !selectable && 'line-through',
                               )}
-                            >
-                              {change.name}
-                            </span>
+                            />
+                            {change.installed ? <ManagedPackageChip /> : null}
                             {selectable ? null : (
                               <span
                                 id={`deleted-${change.id}`}
@@ -427,6 +477,7 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
       {isEditable ? (
         <footer className="sticky bottom-0 border-t bg-background">
           <div className="mx-auto flex w-full max-w-5xl flex-col gap-2 px-6 py-4 md:px-10">
+            <InstalledSelectionWarning count={selectedInstalledCount} />
             {submitError ? (
               <p role="alert" className="text-sm text-destructive">
                 {submitError}
@@ -444,6 +495,14 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
                 >
                   Clear
                 </Button>
+                {deployment ? (
+                  <TrackSelectedButton
+                    envId={deployment.sourceEnvId}
+                    envLabel={sourceLabel}
+                    ids={selectedIds}
+                    disabled={isSubmitting}
+                  />
+                ) : null}
                 <Button
                   variant="outline"
                   disabled={isSubmitting}

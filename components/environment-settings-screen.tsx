@@ -5,6 +5,7 @@ import { useId, useState, type FormEvent } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
 import { ArrowDown, ArrowUp, Check, Copy, RefreshCw } from 'lucide-react'
 import { ApprovalsLink } from '@/components/approvals-link'
+import { EnvironmentTrackingSheet } from '@/components/environment-tracking-sheet'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -58,6 +59,7 @@ export function EnvironmentSettingsScreen() {
   const [refreshError, setRefreshError] = useState<unknown>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [removing, setRemoving] = useState<EnvironmentWithStatus | null>(null)
+  const [trackingEnv, setTrackingEnv] = useState<EnvironmentWithStatus | null>(null)
 
   const environments = data?.environments ?? []
   const orgs = data?.orgs ?? []
@@ -192,6 +194,7 @@ export function EnvironmentSettingsScreen() {
                   isLast={index === environments.length - 1}
                   onMove={(direction) => move(index, direction)}
                   onRemove={() => setRemoving(env)}
+                  onTrack={() => setTrackingEnv(env)}
                   onRenamed={reload}
                 />
               ))}
@@ -224,6 +227,14 @@ export function EnvironmentSettingsScreen() {
 
         <RecentChangesWindowSetting />
       </main>
+
+      {trackingEnv ? (
+        <EnvironmentTrackingSheet
+          key={trackingEnv.id}
+          environment={{ id: trackingEnv.id, label: trackingEnv.label }}
+          onClose={() => setTrackingEnv(null)}
+        />
+      ) : null}
 
       <Dialog open={removing !== null} onOpenChange={(open) => {
           if (!open) setRemoving(null)
@@ -301,6 +312,7 @@ function EnvironmentRow({
   isLast,
   onMove,
   onRemove,
+  onTrack,
   onRenamed,
 }: {
   environment: EnvironmentWithStatus
@@ -308,6 +320,7 @@ function EnvironmentRow({
   isLast: boolean
   onMove: (direction: -1 | 1) => void
   onRemove: () => void
+  onTrack: () => void
   onRenamed: () => Promise<void>
 }) {
   const inputId = useId()
@@ -421,6 +434,9 @@ function EnvironmentRow({
               }}
             >
               Rename
+            </Button>
+            <Button variant="ghost" size="sm" aria-label={`Tracking for ${environment.label}`} onClick={onTrack}>
+              Tracking
             </Button>
             <Button variant="ghost" size="sm" className="text-destructive" onClick={onRemove}>
               Remove

@@ -41,8 +41,18 @@ import { pendingApprovalBanner } from '@/lib/agent/activity'
 import { formatTime } from '@/lib/agent/screen'
 import { AgentActivityPanel } from './agent-activity-feed'
 import { AgentBadge } from './agent-badge'
+import { componentNameParts, type NamespaceFields } from '@/lib/changes/namespace-view'
+import { anyHistoryOrigin, withLive } from '@/lib/org-history/comparison-view'
 import { ChangeDiffView } from './change-diff-view'
+import {
+  CompareLiveButton,
+  ComparisonVersionsDisclosure,
+  OriginChips,
+  type ComparisonSide,
+} from './comparison-history'
+import { ComponentName } from './component-name'
 import { NO_VERSION_HISTORY_NOTICE } from './metadata-source-dialog'
+import { InstalledSelectionWarning, ManagedPackageChip } from './namespace-controls'
 import { StatusIndicator } from './status-indicator'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
@@ -181,12 +191,15 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
   )
   const deployment = data?.deployment
 
+  // "Compare live" retrieves every side and ignores the tracked history (R11.5).
+  const [compareLive, setCompareLive] = useState(false)
   const { data: diffData, isLoading: isLoadingDiffs } = useSWR<DiffResponse>(
-    deployment ? `${deploymentKey}/diff` : null,
+    deployment ? withLive(`${deploymentKey}/diff`, compareLive) : null,
     fetchJson<DiffResponse>,
     { revalidateOnFocus: false },
   )
   const diffById = new Map((diffData?.comparisons ?? []).map((diff) => [diff.changeId, diff]))
+  const showCompareLive = compareLive || anyHistoryOrigin((diffData?.comparisons ?? []).map((diff) => diff.origins))
 
   const [checks, setChecks] = useState<ValidationCheck[] | null>(null)
   const [pendingAction, setPendingAction] = useState<PendingAction | null>(null)
@@ -203,6 +216,12 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
   const sourceLabel = deployment?.sourceLabel ?? ''
   const sourceDescription = describeDeploymentSource(deployment?.source)
   const targetLabel = deployment?.targetLabel ?? ''
+  // Project and promotion sources are read from files, so only an org source has tracked history.
+  const sourceSide: ComparisonSide = {
+    envId: deployment && (deployment.source?.kind ?? 'org') === 'org' ? deployment.sourceEnvId : null,
+    label: sourceDescription ?? sourceLabel,
+  }
+  const targetSide: ComparisonSide = { envId: deployment?.targetEnvId ?? null, label: targetLabel }
   const isProduction = deployment?.targetOrgType === 'production'
   const levelChoice = testLevelChoice(deployment?.targetOrgType ?? 'sandbox')
   const testLevel = levelChoice.fixed ? levelChoice.defaultLevel : (chosenTestLevel ?? levelChoice.defaultLevel)
@@ -432,19 +451,29 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
             </section>
 
             <section aria-labelledby="changes-heading" className="flex flex-col gap-4">
-              <h2 id="changes-heading" className="text-sm font-medium text-muted-foreground">
-                {formatChangeCount(deployment.changes.length)} selected
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="changes-heading" className="text-sm font-medium text-muted-foreground">
+                  {formatChangeCount(deployment.changes.length)} selected
+                </h2>
+                {showCompareLive ? (
+                  <CompareLiveButton live={compareLive} onLiveChange={setCompareLive} disabled={isLoadingDiffs} />
+                ) : null}
+              </div>
               {sourceDescription ? (
                 <p className="text-xs text-muted-foreground">
                   Comparing the files of {sourceDescription} on disk with the current versions in {targetLabel}.
                 </p>
               ) : orgSource === 'cli' ? (
                 <p className="text-xs text-muted-foreground">
-                  Comparing the current versions in {sourceLabel} and {targetLabel}.{' '}
-                  {NO_VERSION_HISTORY_NOTICE}
+                  Comparing the current versions in {sourceLabel} and {targetLabel}.
+                  {showCompareLive ? null : ` ${NO_VERSION_HISTORY_NOTICE}`}
                 </p>
               ) : null}
+              <InstalledSelectionWarning
+                count={
+                  deployment.changes.filter((change) => (change as NamespaceFields).installed === true).length
+                }
+              />
               {deployment.changes.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No changes selected yet.</p>
               ) : (
@@ -455,7 +484,13 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
                       <li key={change.id} className="flex flex-col gap-3 px-4 py-3">
                         <div className="flex flex-wrap items-center justify-between gap-4">
                           <span className="flex min-w-0 flex-col gap-0.5">
-                            <span className="truncate text-sm font-medium">{change.name}</span>
+                            <span className="flex min-w-0 items-center gap-2">
+                              <ComponentName
+                                {...componentNameParts(change)}
+                                nameClassName="text-sm font-medium"
+                              />
+                              {(change as NamespaceFields).installed === true ? <ManagedPackageChip /> : null}
+                            </span>
                             <span className="truncate text-xs text-muted-foreground">
                               {change.type} · Modified {formatTimestamp(change.lastModified)}
                             </span>
@@ -476,6 +511,9 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
                             </span>
                           </span>
                         </div>
+                        {diff?.origins ? (
+                          <OriginChips origins={diff.origins} sourceLabel={sourceSide.label} targetLabel={targetLabel} />
+                        ) : null}
                         {diff?.status === 'could-not-compare' ? (
                           <p className="text-xs text-destructive">{diff.message}</p>
                         ) : null}
@@ -489,6 +527,9 @@ export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentRe
                             ) : null}
                           </div>
                         ))}
+                        {diff ? (
+                          <ComparisonVersionsDisclosure comparison={diff} source={sourceSide} target={targetSide} />
+                        ) : null}
                       </li>
                     )
                   })}
