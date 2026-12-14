@@ -131,7 +131,7 @@ async function setUpEnvironments(): Promise<{ dev: Env; qa: Env; prod: Env }> {
   const orgs = await json<{ orgs: { username: string; alias: string; orgType: string; environment: unknown }[] }>(
     orgsRoute.GET(request('/api/orgs')),
   )
-  expect(orgs.orgs.map((org) => org.alias).sort()).toEqual(['sample-dev', 'sample-prod', 'sample-qa', 'sample-uat'])
+  expect(orgs.orgs.map((org) => org.alias).sort()).toEqual(['sample-dev', 'sample-hotfix', 'sample-prod', 'sample-qa', 'sample-uat'])
   expect(orgs.orgs.every((org) => org.environment === null)).toBe(true)
 
   const save = async (alias: string, label: string): Promise<Env> => {

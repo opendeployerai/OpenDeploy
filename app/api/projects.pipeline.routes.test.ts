@@ -144,9 +144,9 @@ describe('pipeline setup', () => {
   it('returns the sample pipeline, its stage runnability, and the board', async () => {
     const res = await get(pipelineRoute.GET, '/pipeline')
     expect(res.status).toBe(200)
-    expect(res.body.pipeline.stages).toHaveLength(4)
+    expect(res.body.pipeline.stages).toHaveLength(5)
     expect(res.body.stages.every((s: Json) => s.runnability.runnable)).toBe(true)
-    expect(res.body.board).toHaveLength(4)
+    expect(res.body.board).toHaveLength(5)
     stageIds = res.body.pipeline.stages.map((s: Json) => s.id)
   }, TIMEOUT)
 

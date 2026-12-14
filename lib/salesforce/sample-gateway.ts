@@ -1,21 +1,25 @@
 /**
  * SampleOrgGateway: the Org_Gateway used when the Org_Data_Source is `sample`.
  *
- * It wraps the built-in sample data in `lib/source-org.ts`, exposes it as four
- * orgs, and simulates deploy and validation jobs from elapsed time. It never
- * starts a Salesforce CLI process and never imports `child_process` (Req 5.2).
+ * It wraps the built-in sample data in `lib/source-org.ts`, exposes it as five
+ * orgs (dev, qa, uat, prod, and hotfix), and simulates deploy and validation
+ * jobs from elapsed time. It never starts a Salesforce CLI process and never
+ * imports `child_process` (Req 5.2).
  */
 
 import { mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import { DEPLOY_STEPS, STEP_DURATION_MS, type LegacyEnvironmentId } from '../deployment-types'
+import { createNamespaceContext, enrichChange } from '../changes/enrich'
+import { DEPLOY_STEPS, STEP_DURATION_MS, type SourceChange } from '../deployment-types'
 import { resolveProjectPath } from '../projects/path'
-import { getOrgBody, getSourceChanges } from '../source-org'
+import { getOrgBody, getSourceChanges, type SampleOrgKey } from '../source-org'
 import { getStorage } from '../storage'
 import type { Storage, TestLevel } from '../storage/types'
+import type { AuditEntry } from '../org-history/audit-map'
 import { assertKnownOrg, formatChangeId, isValidMetadataId } from './args'
 import {
   OrgGatewayError,
+  type AuditTrailQuery,
   type AuthorizedOrg,
   type ChangeListing,
   type DeployReport,
@@ -51,16 +55,17 @@ export const SAMPLE_TEST_COUNTS: Record<TestLevel, number> = {
   RunAllTestsInOrg: 8,
 }
 
-type SampleOrg = AuthorizedOrg & { environment: LegacyEnvironmentId }
+type SampleOrg = AuthorizedOrg & { environment: SampleOrgKey }
 
 const SAMPLE_ORGS: readonly SampleOrg[] = [
   sampleOrg('dev', '00DSAMPLE0000000DEV', true),
   sampleOrg('qa', '00DSAMPLE00000000QA', true),
   sampleOrg('uat', '00DSAMPLE0000000UAT', true),
+  sampleOrg('hotfix', '00DSAMPLE0000HOTFIX', true),
   sampleOrg('prod', '00DSAMPLE000000PROD', false),
 ]
 
-function sampleOrg(environment: LegacyEnvironmentId, orgId: string, isSandbox: boolean): SampleOrg {
+function sampleOrg(environment: SampleOrgKey, orgId: string, isSandbox: boolean): SampleOrg {
   return {
     environment,
     username: `sample-${environment}@opendeploy.sample`,
@@ -83,7 +88,7 @@ function metadataType(sampleType: string): string {
   return TYPE_NAMES[sampleType] ?? sampleType
 }
 
-type IndexedChange = { legacyId: string; change: OrgChange }
+type IndexedChange = { legacyId: string; change: SourceChange }
 
 /** Every sample change, by `Type:FullName` id, with the legacy id that keys its bodies. */
 const CHANGE_INDEX: ReadonlyMap<string, IndexedChange> = (() => {
@@ -98,10 +103,16 @@ const CHANGE_INDEX: ReadonlyMap<string, IndexedChange> = (() => {
   return index
 })()
 
-function changesIn(environment: LegacyEnvironmentId): OrgChange[] {
+/**
+ * The namespaces the sample orgs report: an installed managed package
+ * (`CHANNEL_ORDERS`) and the org's own namespace (`myns`) (R15.2).
+ */
+export const SAMPLE_NAMESPACE_CONTEXT = createNamespaceContext(['CHANNEL_ORDERS'], 'myns')
+
+function changesIn(environment: SampleOrgKey): OrgChange[] {
   return getSourceChanges(environment).map((change) => {
     const type = metadataType(change.type)
-    return { ...change, id: formatChangeId(type, change.name), type }
+    return enrichChange({ ...change, id: formatChangeId(type, change.name), type }, SAMPLE_NAMESPACE_CONTEXT)
   })
 }
 
@@ -315,6 +326,29 @@ export class SampleOrgGateway implements OrgGateway {
     return { tracking: true, changes: changesIn(this.resolveOrg(org).environment) }
   }
 
+  /*
+   * Minimal Org_Tracker reads. Sample mode tracks history through the
+   * SampleOrgTracker (`lib/org-history/sample-tracker.ts`), which wraps this
+   * gateway with simulated Audit_Entries and content edits, so this gateway
+   * reports none and lists the fixed sample components.
+   */
+  async queryAuditTrail(org: string, query: AuditTrailQuery): Promise<AuditEntry[]> {
+    void query
+    this.resolveOrg(org)
+    return []
+  }
+
+  async listSourceMemberChanges(org: string, since: string): Promise<Map<string, string> | null> {
+    void since
+    this.resolveOrg(org)
+    return new Map()
+  }
+
+  async listMetadataComponents(org: string, type: string): Promise<Map<string, string>> {
+    const changes = changesIn(this.resolveOrg(org).environment)
+    return new Map(changes.filter((change) => change.type === type).map((change) => [change.name, change.lastModified]))
+  }
+
   async retrieve(org: string, changeIds: string[], outputDir: string): Promise<RetrieveResult> {
     const { environment } = this.resolveOrg(org)
     for (const id of changeIds) {
@@ -346,7 +380,7 @@ export class SampleOrgGateway implements OrgGateway {
   }
 
   /** The change ids a project retrieve selection names in the sample org. */
-  private async selectedIds(environment: LegacyEnvironmentId, input: ProjectRetrieveInput): Promise<string[]> {
+  private async selectedIds(environment: SampleOrgKey, input: ProjectRetrieveInput): Promise<string[]> {
     const { selection } = input
     const available = changesIn(environment).filter((change) => change.kind !== 'deleted')
     switch (selection.kind) {
@@ -380,7 +414,7 @@ export class SampleOrgGateway implements OrgGateway {
 
   /** Writes each component's sample files where `place` says and reports them. */
   private async writeSampleComponents(
-    environment: LegacyEnvironmentId,
+    environment: SampleOrgKey,
     changeIds: string[],
     place: (fileName: string) => Promise<{ target: string; fileName: string }>,
   ): Promise<RetrieveResult> {

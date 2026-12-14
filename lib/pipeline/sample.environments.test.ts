@@ -1,7 +1,7 @@
 /**
  * Sample Environments seeded in sample mode (mcp-server task 15.1, Implementation
- * check 1; R6.5, R26.1, R26.2): the four sample orgs are saved as Dev, QA, UAT, and
- * Production, their Agent_Access_Levels follow R6.5, seeding is idempotent, two
+ * check 1; R6.5, R26.1, R26.2, R15.1): the five sample orgs are saved as Dev, QA, UAT,
+ * Hotfix, and Production, their Agent_Access_Levels follow R6.5, seeding is idempotent, two
  * storages on one SQLite file seeding at once create no duplicates, and the
  * Production Environment (`sample-prod`) is classified `production`.
  */
@@ -21,6 +21,7 @@ const EXPECTED = [
   { label: 'Dev', username: 'sample-dev@opendeploy.sample', orgType: 'sandbox' },
   { label: 'QA', username: 'sample-qa@opendeploy.sample', orgType: 'sandbox' },
   { label: 'UAT', username: 'sample-uat@opendeploy.sample', orgType: 'sandbox' },
+  { label: 'Hotfix', username: 'sample-hotfix@opendeploy.sample', orgType: 'sandbox' },
   { label: 'Production', username: 'sample-prod@opendeploy.sample', orgType: 'production' },
 ]
 
@@ -42,7 +43,7 @@ afterEach(() => {
 })
 
 describe('seedSampleEnvironments', () => {
-  it('saves Dev, QA, UAT, and Production from an empty storage, with no levels while Agent_Access is off', async () => {
+  it('saves Dev, QA, UAT, Hotfix, and Production from an empty storage, with no levels while Agent_Access is off', async () => {
     const storage = new MemoryStorage()
     const result = await seedSampleEnvironments(sample(storage))
     expect(result.status).toBe('seeded')
@@ -71,7 +72,7 @@ describe('seedSampleEnvironments', () => {
 
     expect((await seedSampleEnvironments(sample(storage))).status).toBe('seeded')
     const envs = await sampleEnvs(storage)
-    expect(envs).toHaveLength(4)
+    expect(envs).toHaveLength(5)
     expect(await storage.accessLevels.get('environment', dev.id)).toBe('read-only')
     for (const env of envs.slice(1)) expect(await storage.accessLevels.get('environment', env.id)).toBe('full-with-approval')
   })
@@ -84,7 +85,7 @@ describe('seedSampleEnvironments', () => {
 
     expect((await seedSampleEnvironments(sample(storage))).status).toBe('unchanged')
     expect(await storage.environments.list()).toEqual(before)
-    expect(await levelsOf(storage)).toHaveLength(4)
+    expect(await levelsOf(storage)).toHaveLength(5)
   })
 
   it('does nothing outside sample mode', async () => {
@@ -108,9 +109,9 @@ describe('seedSampleEnvironments', () => {
     for (const storage of [a, b]) {
       const envs = await sampleEnvs(storage)
       expect(envs.map(({ label, username, orgType }) => ({ label, username, orgType }))).toEqual(EXPECTED)
-      expect(await levelsOf(storage)).toEqual(['full-with-approval', 'full-with-approval', 'full-with-approval', 'full-with-approval'])
+      expect(await levelsOf(storage)).toEqual(EXPECTED.map(() => 'full-with-approval'))
     }
-    // Both processes report the same four Environments.
+    // Both processes report the same five Environments.
     const ids = results.map((r) => (r.status === 'skipped' ? [] : r.environments.map((env) => env.id)))
     expect(ids[0]).toEqual(ids[1])
 
@@ -124,7 +125,7 @@ describe('sample-prod is a Production_Environment (R26.2)', () => {
     const orgs = await new SampleOrgGateway().listOrgs()
     const byAlias = new Map(orgs.map((org) => [org.alias, org]))
     expect(classifyOrg(byAlias.get('sample-prod')!)).toBe('production')
-    for (const alias of ['sample-dev', 'sample-qa', 'sample-uat']) expect(classifyOrg(byAlias.get(alias)!)).toBe('sandbox')
+    for (const alias of ['sample-dev', 'sample-qa', 'sample-uat', 'sample-hotfix']) expect(classifyOrg(byAlias.get(alias)!)).toBe('sandbox')
 
     const storage = new MemoryStorage()
     await seedSampleEnvironments(sample(storage))

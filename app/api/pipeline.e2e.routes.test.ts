@@ -56,6 +56,8 @@ let remoteDir: string
 let projectId: string
 let root: string
 let stageIds: string[] = []
+/** The Production_Stage's index in the sample pipeline (Dev, QA, UAT, Hotfix, Production; R15.1). */
+const PROD = 4
 let clockMs: number
 let gateway: SampleOrgGateway
 
@@ -335,7 +337,7 @@ describe('pipeline end to end (sample mode)', () => {
     expect(storyC).toBe('US-0006')
     const mainBefore = await localTip('main')
 
-    const started = await start(2, 3, [storyA, storyC])
+    const started = await start(2, PROD, [storyA, storyC])
     expect(started.status).toBe(202)
     expect(started.body.promotion).toMatchObject({ id: 'P0004', branch: 'promotion/P0004-main' })
     expect((await validate('P0004')).status).toBe(202)
@@ -364,8 +366,8 @@ describe('pipeline end to end (sample mode)', () => {
     expect(await g(root, ['status', '--porcelain'])).toBe('')
     expect(await readFile(path.join(root, CLASSES, 'BackFlow.cls'), 'utf8')).toContain('BackFlow')
     expect(await remoteTip('main')).toBe(await localTip('main'))
-    expect(await statusOf(storyA, 3)).toMatchObject({ value: 'deployed' })
-    expect(await statusOf(storyC, 3)).toMatchObject({ value: 'deployed' })
+    expect(await statusOf(storyA, PROD)).toMatchObject({ value: 'deployed' })
+    expect(await statusOf(storyC, PROD)).toMatchObject({ value: 'deployed' })
   }, TIMEOUT)
 
   it('back-promotes a story missing in a lower stage and keeps its current stage', async () => {
@@ -384,7 +386,7 @@ describe('pipeline end to end (sample mode)', () => {
     expect(await g(root, ['log', '--format=%s', '-1', 'int', '--', `${CLASSES}/BackFlow.cls`])).not.toBe('')
     // The current stage stays the highest present stage, and the story is no longer offered for int.
     const rows = await getStorage().storyStageStatuses.forProject(projectId)
-    expect(rows.find((r) => r.storyId === storyC && r.stageId === stageIds[3])).toMatchObject({ value: 'deployed' })
+    expect(rows.find((r) => r.storyId === storyC && r.stageId === stageIds[PROD])).toMatchObject({ value: 'deployed' })
     const after = await get(backRoute.GET, `/back-promotions?destStageId=${stageIds[1]}`)
     expect(after.body.stories).toEqual([])
     const again = await post(backRoute.POST, '/back-promotions', { destStageId: stageIds[1], storyIds: [storyC] })

@@ -82,18 +82,30 @@ describe('seedSampleGit', () => {
       expect(remoteHeads).toContain(stage.branch)
     }
 
-    // The four sample orgs are saved as Environments (mcp-server Implementation check 1, R26.1, R26.2).
+    // The five sample orgs are saved as Environments (mcp-server Implementation check 1, R26.1, R26.2).
     const envs = await storage.environments.list()
     expect(envs.map((e) => [e.label, e.alias, e.orgType, e.mode])).toEqual([
       ['Dev', 'sample-dev', 'sandbox', 'sample'],
       ['QA', 'sample-qa', 'sandbox', 'sample'],
       ['UAT', 'sample-uat', 'sandbox', 'sample'],
+      ['Hotfix', 'sample-hotfix', 'sandbox', 'sample'],
       ['Production', 'sample-prod', 'production', 'sample'],
     ])
 
     const pipeline = await storage.pipelines.get(project.id)
     expect(pipeline?.stages.map((s) => s.envBranch)).toEqual(SAMPLE_STAGES.map((s) => s.branch))
     expect(pipeline?.stages.map((s) => s.environmentId)).toEqual(envs.map((e) => e.id))
+    // The branching shape (R15.1): Dev → QA → UAT → Production, and Hotfix → Production.
+    const branchOf = new Map(pipeline!.stages.map((s) => [s.id, s.envBranch]))
+    expect(
+      pipeline?.stages.map((s) => [s.envBranch, s.stageType, s.destinationStageId && branchOf.get(s.destinationStageId)]),
+    ).toEqual([
+      ['dev1', 'build', 'int'],
+      ['int', 'build', 'uat'],
+      ['uat', 'test', 'main'],
+      ['hotfix', 'test', 'main'],
+      ['main', 'production', null],
+    ])
     const stories = await storage.userStories.list(project.id)
     expect(stories.map((s) => s.title)).toEqual(SAMPLE_STORIES.map((s) => s.title))
     for (const [index, story] of stories.entries()) {
@@ -119,6 +131,24 @@ describe('seedSampleGit', () => {
     expect(await refs()).toBe(before)
     expect(await storage.userStories.list(project.id)).toEqual(storiesBefore)
     expect(await storage.projects.list({ mode: 'sample' })).toHaveLength(1)
+  }, 120_000)
+
+  it('upgrades the linear sample pipeline of an earlier seed to the branching one (R15.1)', async () => {
+    const first = await seedSampleGit(deps())
+    expect(first.status).toBe('seeded')
+    const [project] = await storage.projects.list({ mode: 'sample' })
+    const seeded = (await storage.pipelines.get(project.id))!
+    const legacy = seeded.stages.filter((s) => s.envBranch !== 'hotfix')
+    await storage.pipelines.save({
+      projectId: project.id,
+      mainBranch: 'main',
+      stages: legacy.map((s) => ({ environmentId: s.environmentId, envBranch: s.envBranch })),
+    })
+    expect((await storage.pipelines.get(project.id))?.stages.map((s) => s.envBranch)).toEqual(['dev1', 'int', 'uat', 'main'])
+
+    expect((await seedSampleGit(deps())).status).toBe('seeded')
+    const upgraded = await storage.pipelines.get(project.id)
+    expect(upgraded?.stages.map((s) => [s.envBranch, s.stageType])).toEqual(SAMPLE_STAGES.map((s) => [s.branch, s.stageType]))
   }, 120_000)
 
   it('does nothing in cli mode', async () => {

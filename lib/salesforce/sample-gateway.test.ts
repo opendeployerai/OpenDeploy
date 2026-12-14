@@ -46,12 +46,13 @@ async function startedDeploy(testLevel: 'NoTestRun' | 'RunLocalTests' = 'RunLoca
 }
 
 describe('orgs and changes', () => {
-  it('exposes three sandboxes and one production org', async () => {
+  it('exposes four sandboxes and one production org', async () => {
     const orgs = await gateway.listOrgs()
     expect(orgs.map((org) => [org.alias, org.isSandbox])).toEqual([
       ['sample-dev', true],
       ['sample-qa', true],
       ['sample-uat', true],
+      ['sample-hotfix', true],
       ['sample-prod', false],
     ])
     expect(orgs.every((org) => org.connectedStatus === 'Connected' && !org.isScratch)).toBe(true)
@@ -67,6 +68,27 @@ describe('orgs and changes', () => {
       'CustomField:Opportunity.Stage_Reason__c',
     ])
     expect(listing.changes.every((change) => change.id === `${change.type}:${change.name}`)).toBe(true)
+  })
+
+  it('lists namespaced sample-hotfix changes, installed and own (R15.2)', async () => {
+    const listing = await gateway.listChanges('sample-hotfix', LISTING)
+    expect(listing.changes.map(({ id, namespace, displayName, installed }) => ({ id, namespace, displayName, installed }))).toEqual([
+      { id: 'ApexClass:myns__InvoiceService', namespace: 'myns', displayName: 'InvoiceService', installed: false },
+      { id: 'CustomField:Account.myns__Tier__c', namespace: 'myns', displayName: 'Account.Tier__c', installed: false },
+      { id: 'ApexClass:CHANNEL_ORDERS__OrderService', namespace: 'CHANNEL_ORDERS', displayName: 'OrderService', installed: true },
+      {
+        id: 'CustomField:Account.CHANNEL_ORDERS__Order_Count__c',
+        namespace: 'CHANNEL_ORDERS',
+        displayName: 'Account.Order_Count__c',
+        installed: true,
+      },
+    ])
+    // The org's own components are retrievable with their sample bodies.
+    const out = path.join(dir, 'hotfix')
+    const retrieved = await gateway.retrieve('sample-hotfix', ['ApexClass:myns__InvoiceService'], out)
+    expect(retrieved.problems).toEqual([])
+    const cls = retrieved.files.find((file) => file.fileName.endsWith('.cls'))!
+    expect(await readFile(path.join(out, ...cls.fileName.split('/')), 'utf8')).toContain('class myns__InvoiceService')
   })
 
   it('accepts the username as well as the alias and rejects unknown orgs', async () => {

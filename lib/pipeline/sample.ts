@@ -5,8 +5,9 @@
  * Local_Project Git_Repository (`<dataDir>/sample-git/project`) with a local bare
  * Remote (`<dataDir>/sample-git/remote.git`, reached through a `file://` URL that
  * `validateRemoteUrl` allows only in sample mode). The repository gets the
- * Environment_Branches `dev1`, `int`, `uat`, and `main`, a sample Pipeline that maps
- * them to the four sample Environments (dev, qa, uat, prod), and sample
+ * Environment_Branches `dev1`, `int`, `uat`, `hotfix`, and `main`, a sample
+ * branching Pipeline that maps them to the five sample Environments (dev, qa,
+ * uat, hotfix, prod; see `SAMPLE_STAGES`), and sample
  * User_Stories whose Feature_Branch commits hold the files the SampleOrgGateway
  * writes for the sample changes. Everything goes through the same services the
  * routes use (Version_Control, Pipeline, and Story services), so Project_Lock
@@ -46,13 +47,23 @@ export const SAMPLE_GIT_FOLDER = 'sample-git'
 export const SAMPLE_IDENTITY = { name: 'OpenDeploy Sample', email: 'sample@opendeploy.local' } as const
 export const GIT_REQUIRED_MESSAGE = 'Git is required for the version control sample.'
 
-/** The sample Pipeline, in order: Environment_Branch, sample org alias, Environment label. */
+/**
+ * The sample branching Pipeline (R15.1), in position order: Environment_Branch,
+ * sample org alias, Environment label, Stage_Type, and the sample org of the
+ * Destination_Stage (null for the Production_Stage). Dev and QA are Build
+ * stages and UAT a Test stage on the main line Dev → QA → UAT → Production;
+ * Hotfix is a Test stage that promotes straight into Production.
+ */
 export const SAMPLE_STAGES = [
-  { branch: 'dev1', org: 'sample-dev', label: 'Dev' },
-  { branch: 'int', org: 'sample-qa', label: 'QA' },
-  { branch: 'uat', org: 'sample-uat', label: 'UAT' },
-  { branch: 'main', org: 'sample-prod', label: 'Production' },
+  { branch: 'dev1', org: 'sample-dev', label: 'Dev', stageType: 'build', destination: 'sample-qa' },
+  { branch: 'int', org: 'sample-qa', label: 'QA', stageType: 'build', destination: 'sample-uat' },
+  { branch: 'uat', org: 'sample-uat', label: 'UAT', stageType: 'test', destination: 'sample-prod' },
+  { branch: 'hotfix', org: 'sample-hotfix', label: 'Hotfix', stageType: 'test', destination: 'sample-prod' },
+  { branch: 'main', org: 'sample-prod', label: 'Production', stageType: 'production', destination: null },
 ] as const
+
+/** The Environment_Branches of the linear sample Pipeline seeded before branching pipelines. */
+const LEGACY_SAMPLE_BRANCHES = ['dev1', 'int', 'uat', 'main'] as const
 
 /** Sample User_Stories and the sample changes (`Type:FullName`) each commits, taken from the named sample org. */
 export const SAMPLE_STORIES = [
@@ -333,20 +344,31 @@ async function seed(deps: SampleSeedDeps): Promise<SampleSeedResult> {
     changed = true
   }
 
-  /* 5. The sample Pipeline and its Environment_Branches. */
+  /* 5. The sample branching Pipeline and its Environment_Branches (R15.1). */
+  const sampleStages = SAMPLE_STAGES.map((stage) => ({
+    environmentId: environments.get(stage.org)!.id,
+    envBranch: stage.branch,
+    stageType: stage.stageType,
+    destinationEnvironmentId: stage.destination === null ? null : environments.get(stage.destination)!.id,
+  }))
   let pipeline = await pipelines.get(projectId)
   if (!pipeline) {
-    const saved = await pipelines.save({
-      projectId,
-      mainBranch: 'main',
-      stages: SAMPLE_STAGES.map((stage) => ({
-        environmentId: environments.get(stage.org)!.id,
-        envBranch: stage.branch,
-      })),
-    })
+    const saved = await pipelines.save({ projectId, mainBranch: 'main', stages: sampleStages })
     if (!saved.ok) throw new SeedError(messageOf(saved))
     pipeline = saved.pipeline
     changed = true
+  } else if (
+    pipeline.stages.length === LEGACY_SAMPLE_BRANCHES.length &&
+    pipeline.stages.every((stage, i) => stage.envBranch === LEGACY_SAMPLE_BRANCHES[i])
+  ) {
+    // A sample project seeded before branching pipelines still has the linear
+    // Dev → QA → UAT → Production pipeline; add the Hotfix stage. If the save is
+    // refused (for example a Promotion is in progress), keep the old pipeline.
+    const saved = await pipelines.save({ projectId, mainBranch: pipeline.mainBranch, stages: sampleStages })
+    if (saved.ok) {
+      pipeline = saved.pipeline
+      changed = true
+    }
   }
   const created = await pipelines.createMissingBranches(
     projectId,
