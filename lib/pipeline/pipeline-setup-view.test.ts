@@ -11,6 +11,10 @@ import {
   orderedStageIds,
   runnabilityBadge,
   stageRole,
+  addDraft,
+  removeDraft,
+  resolveDrafts,
+  setDestination,
   type StageDraft,
 } from './pipeline-setup-view'
 import type { Pipeline } from './types'
@@ -30,8 +34,8 @@ const pipeline: Pipeline = {
   mainBranch: 'main',
   autoValidate: false,
   stages: [
-    { id: 's1', pipelineId: 'pl', position: 0, environmentId: 'e1', envBranch: 'int', autoValidate: false },
-    { id: 's2', pipelineId: 'pl', position: 1, environmentId: 'e2', envBranch: 'main', autoValidate: true },
+    { id: 's1', pipelineId: 'pl', position: 0, environmentId: 'e1', envBranch: 'int', autoValidate: false, stageType: 'build', destinationStageId: 's2' },
+    { id: 's2', pipelineId: 'pl', position: 1, environmentId: 'e2', envBranch: 'main', autoValidate: true, stageType: 'production', destinationStageId: null },
   ],
 }
 
@@ -74,7 +78,8 @@ describe('buildSaveBody', () => {
   it('uses the last stage branch as the Main_Branch (R13.2)', () => {
     const body = buildSaveBody(draftsFromPipeline(pipeline))
     expect(body.mainBranch).toBe('main')
-    expect(body.stages[1]).toEqual({ environmentId: 'e2', envBranch: 'main', autoValidate: true })
+    expect(body.stages[1]).toEqual({ environmentId: 'e2', envBranch: 'main', autoValidate: true, stageType: 'production', destinationEnvironmentId: null })
+    expect(body.stages[0]).toMatchObject({ stageType: 'build', destinationEnvironmentId: 'e2' })
   })
 })
 
@@ -118,5 +123,59 @@ describe('labels', () => {
     expect(missingBranchesPrompt([], 'main')).toBe('')
     expect(missingBranchesPrompt(['int'], 'main')).toBe('The branch int does not exist. Create it from main?')
     expect(missingBranchesPrompt(['int', 'qa'], 'main')).toContain('int, qa')
+  })
+})
+
+describe('branching drafts (R2.2 to R2.5)', () => {
+  const row = (key: string, environmentId: string, envBranch: string, destinationKey: string | null, stageType: StageDraft['stageType']) =>
+    draft({ key, environmentId, envBranch, destinationKey, stageType })
+  // DEV → INT → PROD and HOTFIX → PROD
+  const branching = [
+    row('dev', 'e1', 'dev', 'int', 'build'),
+    row('int', 'e2', 'int', 'prod', 'test'),
+    row('hot', 'e3', 'hotfix', 'prod', 'test'),
+    row('prod', 'e4', 'main', null, 'production'),
+  ]
+
+  it('accepts a hotfix lane and names destinations by Environment id', () => {
+    expect(hasIssues(checkDrafts(branching))).toBe(false)
+    const body = buildSaveBody(branching)
+    expect(body.mainBranch).toBe('main')
+    expect(body.stages.map((s) => s.destinationEnvironmentId)).toEqual(['e2', 'e4', 'e4', null])
+  })
+
+  it('reports a loop and a missing production stage together', () => {
+    const looped = [row('a', 'e1', 'dev', 'b', 'build'), row('b', 'e2', 'int', 'a', 'test')]
+    const check = checkDrafts(looped)
+    expect(check.graph).toHaveLength(2)
+    expect(check.graph?.join(' ')).toContain('dev → int → dev')
+    expect(check.graph?.join(' ')).toContain('no production stage')
+  })
+
+  it('flags the Production type on a stage that promotes into another', () => {
+    const check = checkDrafts([row('a', 'e1', 'dev', 'b', 'production'), row('b', 'e2', 'main', null, 'production')])
+    expect(check.stages).toEqual([{ index: 0, message: expect.stringContaining('Only the production stage') }])
+  })
+
+  it('keeps the type rule when the destination changes', () => {
+    const toEnd = setDestination(branching, 2, null)
+    expect(toEnd[2]).toMatchObject({ destinationKey: null, stageType: 'production' })
+    const back = setDestination(toEnd, 2, 'prod')
+    expect(back[2]).toMatchObject({ destinationKey: 'prod', stageType: 'test' })
+  })
+
+  it('relinks rows into a removed stage and adds new stages before production', () => {
+    const removed = removeDraft(branching, 1)
+    expect(removed.find((d) => d.key === 'dev')?.destinationKey).toBe('prod')
+    const added = addDraft(branching, 'new')
+    expect(added.map((d) => d.key)).toEqual(['dev', 'int', 'hot', 'new', 'prod'])
+    expect(added[3]).toMatchObject({ destinationKey: 'prod', stageType: 'test' })
+  })
+
+  it('fills absent fields as a linear list', () => {
+    expect(resolveDrafts([draft({ key: 'a' }), draft({ key: 'b' })]).map((d) => [d.destinationKey, d.stageType])).toEqual([
+      ['b', 'build'],
+      [null, 'production'],
+    ])
   })
 })

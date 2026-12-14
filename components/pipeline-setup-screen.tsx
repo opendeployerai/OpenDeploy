@@ -7,9 +7,13 @@ import { ArrowDown, ArrowUp, GripVertical, Plus, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { requestJson } from '@/lib/environments/settings-view'
 import type { EnvironmentWithStatus } from '@/lib/environments/registry'
+import { PipelineDiagramCanvas, type DiagramCardInput } from '@/components/pipeline-diagram'
 import {
+  addDraft,
   buildSaveBody,
   checkDrafts,
+  draftGraph,
+  draftName,
   draftsFromPipeline,
   hasIssues,
   initialDrafts,
@@ -17,13 +21,16 @@ import {
   mainBranchOf,
   missingBranchesPrompt,
   moveDraft,
-  newDraftKey,
   orderedStageIds,
+  removeDraft,
+  resolveDrafts,
   runnabilityBadge,
-  stageRole,
+  setDestination,
+  STAGE_TYPE_OPTIONS,
   type DraftCheck,
   type StageDraft,
 } from '@/lib/pipeline/pipeline-setup-view'
+import type { StageType } from '@/lib/pipeline/graph'
 import type { AutoValidateOffer } from '@/lib/pipeline/auto-validate'
 import type { StageView } from '@/lib/pipeline/pipelines'
 import type { Pipeline } from '@/lib/pipeline/types'
@@ -48,7 +55,6 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
   const environmentsState = useSWR<EnvironmentsResponse>('/api/environments', fetchEnvironments)
   const [blank] = useState(initialDrafts)
   const [edited, setEdited] = useState<StageDraft[] | null>(null)
-  const [issues, setIssues] = useState<DraftCheck | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [branchErrors, setBranchErrors] = useState<string[]>([])
@@ -60,7 +66,11 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
   const saved = useMemo(() => (pipeline ? draftsFromPipeline(pipeline) : blank), [pipeline, blank])
   const drafts = edited ?? saved
   const loaded = pipelineState.data !== undefined
-  const environments = environmentsState.data?.environments ?? []
+  const environments = useMemo(() => environmentsState.data?.environments ?? [], [environmentsState.data])
+  // Checked on every edit, so graph issues show inline and Save stays disabled until none remain (R2.3 to R2.5).
+  const check = useMemo(() => checkDrafts(drafts), [drafts])
+  const invalid = hasIssues(check)
+  const preview = useMemo(() => previewStages(drafts, environments), [drafts, environments])
 
   const viewById = useMemo(() => new Map((stageViews ?? []).map((view) => [view.id, view])), [stageViews])
   const missing = useMemo(
@@ -86,21 +96,25 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
 
   function change(next: StageDraft[]) {
     setEdited(next)
-    if (issues) setIssues(checkDrafts(next))
   }
 
   function update(index: number, patch: Partial<StageDraft>) {
-    change(drafts.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)))
+    if (patch.destinationKey !== undefined) {
+      const { destinationKey, ...rest } = patch
+      const next = setDestination(drafts, index, destinationKey)
+      return change(next.map((draft, i) => (i === index ? { ...draft, ...rest } : draft)))
+    }
+    change(resolveDrafts(drafts).map((draft, i) => (i === index ? { ...draft, ...patch } : draft)))
   }
 
   function add() {
-    // A new stage goes before the production stage, which stays last (R13.2).
-    const row: StageDraft = { key: newDraftKey(), stageId: null, environmentId: '', envBranch: '', autoValidate: false }
-    change([...drafts.slice(0, -1), row, ...drafts.slice(-1)])
+    // A new Test stage goes before the production stage and promotes into it (R13.2, R2.2).
+    change(addDraft(drafts))
   }
 
   function remove(index: number) {
-    change(drafts.filter((_, i) => i !== index))
+    // Stages that promoted into the removed one promote into its destination instead.
+    change(removeDraft(drafts, index))
   }
 
   function move(from: number, to: number) {
@@ -115,13 +129,12 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
   }
 
   function save() {
-    const check = checkDrafts(drafts)
-    setIssues(check)
-    if (hasIssues(check)) return
+    if (hasIssues(checkDrafts(drafts))) return
+    // The server re-checks the graph; a `pipeline_invalid` or `promotion_in_progress`
+    // failure (R2.10, which names the Promotion) arrives as the error message.
     void run(async () => {
       await requestJson<{ missingBranches: string[] }>(base, { method: 'POST', body: JSON.stringify(buildSaveBody(drafts)) }, 'Could not save the pipeline.')
       setEdited(null)
-      setIssues(null)
       setBranchErrors([])
       setNotice('Pipeline saved.')
       await pipelineState.mutate()
@@ -178,8 +191,8 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
           <div className="flex flex-col gap-1">
             <h1 className="text-xl font-semibold tracking-tight">Pipeline setup</h1>
             <p className="text-sm text-muted-foreground">
-              Each stage is one environment with its own long-lived branch. The last stage is production and its branch is the main
-              branch.
+              Each stage is one environment with its own long-lived branch and promotes into another stage. The one stage that
+              promotes into no other is production, and its branch is the main branch.
             </p>
           </div>
         </div>
@@ -216,7 +229,7 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
               drafts={drafts}
               environments={environments}
               views={viewById}
-              check={issues}
+              check={check}
               disabled={busy}
               onUpdate={update}
               onMove={move}
@@ -224,23 +237,17 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
               onAdd={add}
               onStageAutoValidate={(stageId, on) => setAutoValidate(on, stageId)}
             />
+            <PipelinePreview stages={preview} />
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" disabled={busy} onClick={save}>
+              <Button size="sm" disabled={busy || invalid} onClick={save}>
                 {busy ? 'Working…' : 'Save pipeline'}
               </Button>
               {edited !== null ? (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setEdited(null)
-                    setIssues(null)
-                  }}
-                >
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => setEdited(null)}>
                   Discard changes
                 </Button>
               ) : null}
+              {invalid ? <span className="text-xs text-muted-foreground">Fix the issues above to save.</span> : null}
             </div>
             {pipeline ? (
               <AutoValidatePanel
@@ -255,6 +262,30 @@ export function PipelineSetupScreen({ projectId }: { projectId: string }) {
         ) : null}
       </main>
     </div>
+  )
+}
+
+/**
+ * The unsaved rows as diagram cards: ids are row keys, labels the chosen
+ * Environment's label, or "Stage N" while a row has neither an Environment nor a branch.
+ */
+export function previewStages(drafts: readonly StageDraft[], environments: readonly EnvironmentWithStatus[]): DiagramCardInput[] {
+  const labels = new Map(environments.map((env) => [env.id, env.label]))
+  return draftGraph(drafts).map((node, index) => {
+    const draft = drafts[index]
+    const envBranch = draft.envBranch.trim()
+    const label = labels.get(draft.environmentId) ?? (envBranch === '' ? `Stage ${index + 1}` : null)
+    return { ...node, label, envBranch }
+  })
+}
+
+/** A live Pipeline_Diagram of the unsaved stages (design "Pipeline setup"). */
+export function PipelinePreview({ stages }: { stages: readonly DiagramCardInput[] }) {
+  return (
+    <section aria-label="Pipeline preview" className="flex flex-col gap-2">
+      <h2 className="text-sm font-medium">Preview</h2>
+      <PipelineDiagramCanvas stages={stages} invalidMessage="The preview appears once the stages form a valid pipeline. Fix the issues above." />
+    </section>
   )
 }
 
@@ -320,6 +351,14 @@ export function StageEditor({
 }) {
   const ids = useId()
   const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const resolved = resolveDrafts(drafts)
+  const envLabels = new Map(environments.map((env) => [env.id, env.label]))
+  /** How a row is named in another row's "Promotes into" select. */
+  const optionName = (index: number) => {
+    const envLabel = envLabels.get(resolved[index].environmentId)
+    const name = draftName(resolved, index)
+    return envLabel ? `${envLabel} (${name})` : name
+  }
 
   return (
     <section aria-labelledby={`${ids}-heading`} className="flex flex-col gap-3">
@@ -337,15 +376,23 @@ export function StageEditor({
           {check.pipeline}
         </p>
       ) : null}
+      {(check?.graph ?? []).map((message) => (
+        <p key={message} role="alert" className="text-sm text-destructive">
+          {message}
+        </p>
+      ))}
       <ol className="divide-y rounded-lg border">
-        {drafts.map((draft, index) => {
+        {resolved.map((draft, index) => {
           const issue = check?.stages.find((i) => i.index === index)?.message ?? null
           const view = draft.stageId ? views.get(draft.stageId) : undefined
           const badge = view ? runnabilityBadge(view.runnability) : null
           const envId = `${ids}-env-${draft.key}`
           const branchId = `${ids}-branch-${draft.key}`
+          const destinationId = `${ids}-destination-${draft.key}`
+          const typeId = `${ids}-type-${draft.key}`
           const errorId = `${ids}-error-${draft.key}`
-          const label = stageRole(index, drafts.length)
+          const production = draft.destinationKey === null
+          const label = production ? 'Production stage (main branch)' : `Stage ${index + 1}`
           return (
             <li
               key={draft.key}
@@ -420,12 +467,63 @@ export function StageEditor({
                   <input
                     id={branchId}
                     value={draft.envBranch}
-                    placeholder={index === drafts.length - 1 ? 'main' : 'e.g. int'}
+                    placeholder={production ? 'main' : 'e.g. int'}
                     aria-invalid={issue ? true : undefined}
                     aria-describedby={issue ? errorId : undefined}
                     onChange={(event) => onUpdate(index, { envBranch: event.target.value })}
                     className={cn(INPUT_CLASS, 'font-mono')}
                   />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <div className="flex min-w-48 flex-1 flex-col gap-1">
+                  <label htmlFor={destinationId} className="text-xs font-medium">
+                    Promotes into
+                  </label>
+                  <select
+                    id={destinationId}
+                    value={draft.destinationKey ?? ''}
+                    disabled={disabled}
+                    aria-invalid={issue ? true : undefined}
+                    aria-describedby={issue ? errorId : undefined}
+                    onChange={(event) => onUpdate(index, { destinationKey: event.target.value === '' ? null : event.target.value })}
+                    className={INPUT_CLASS}
+                  >
+                    <option value="">Production (end)</option>
+                    {resolved.map((other, otherIndex) =>
+                      other.key === draft.key ? null : (
+                        <option key={other.key} value={other.key}>
+                          {optionName(otherIndex)}
+                        </option>
+                      ),
+                    )}
+                    {draft.destinationKey !== null && !resolved.some((other) => other.key === draft.destinationKey) ? (
+                      <option value={draft.destinationKey}>Removed stage</option>
+                    ) : null}
+                  </select>
+                </div>
+                <div className="flex min-w-48 flex-1 flex-col gap-1">
+                  <label htmlFor={typeId} className="text-xs font-medium">
+                    Stage type
+                  </label>
+                  <select
+                    id={typeId}
+                    value={draft.stageType}
+                    // The production stage's type is fixed to Production (R2.5).
+                    disabled={disabled || (production && draft.stageType === 'production')}
+                    aria-invalid={issue ? true : undefined}
+                    aria-describedby={issue ? errorId : undefined}
+                    onChange={(event) => onUpdate(index, { stageType: event.target.value as StageType })}
+                    className={INPUT_CLASS}
+                  >
+                    {STAGE_TYPE_OPTIONS.filter(
+                      (option) => option.value === draft.stageType || (production ? option.value === 'production' : option.value !== 'production'),
+                    ).map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
                 {draft.stageId ? (
                   <label className="flex items-end gap-1.5 pb-1.5 text-sm">

@@ -60,8 +60,11 @@ describe('StageEditor', () => {
           environmentId: 'e1',
           envBranch: 'int',
           autoValidate: false,
+          stageType: 'build',
+          destinationStageId: 's2',
           environmentLabel: 'Integration',
           runnability: { runnable: false, reason: 'branch_missing', message: 'The branch int does not exist.' },
+          availability: { available: true },
         },
       ],
     ])
