@@ -18,6 +18,7 @@ import {
   type GitFailureView,
   type GitFile,
   type GitPanelData,
+  type GitRemote,
 } from '@/lib/projects/git-view'
 import { cn } from '@/lib/utils'
 
@@ -32,7 +33,29 @@ const DIFF_LINE_CLASS = {
   context: '',
 } as const
 
-/** The Git panel: branches, status lists with diffs, stage, commit, branch, and sync actions (R9 to R11, R24). */
+const PANEL_CLASS = 'flex flex-col gap-3 rounded-lg border p-4'
+
+/** The configured Remotes with their fetch URLs, or a note when there are none. */
+export function RemoteList({ remotes }: { remotes: readonly GitRemote[] }) {
+  if (remotes.length === 0) return <p className="text-sm text-muted-foreground">This project has no Remote.</p>
+  return (
+    <ul className="divide-y rounded-lg border">
+      {remotes.map((remote) => (
+        <li key={remote.name} className="flex items-center gap-3 px-4 py-2 text-xs">
+          <span className="shrink-0 font-mono font-medium">{remote.name}</span>
+          <span className="min-w-0 truncate font-mono text-muted-foreground" title={remote.fetchUrl ?? undefined}>
+            {remote.fetchUrl ?? remote.pushUrl ?? 'No URL'}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * The Git tab: Branches, Working tree and commit, and Remote panels (R3.7, R9 to R11, R24).
+ * Fetch, Pull, and Push render only when the project has a Remote.
+ */
 export function GitPanel({ projectId }: { projectId: string }) {
   const base = `/api/projects/${encodeURIComponent(projectId)}/git`
   const git = useSWR<GitPanelData>(base, (url: string) => requestGitJson<GitPanelData>(url, {}, 'Could not load Git status.'))
@@ -138,15 +161,14 @@ export function GitPanel({ projectId }: { projectId: string }) {
 
       {data ? (
         <>
-          <p className="text-sm" data-testid="git-branch-line">
-            {describeBranch(data.status)}
-          </p>
-          {!data.status.hasCommits ? (
-            <p className="text-sm text-muted-foreground">This repository has no commits yet. Stage files and make the first commit.</p>
-          ) : null}
-
-          <section aria-label="Branches" className="flex flex-col gap-2">
-            <h3 className="text-xs font-semibold text-muted-foreground">Branches</h3>
+          <section aria-label="Branches" data-slot="git-branches-panel" className={PANEL_CLASS}>
+            <h3 className="text-sm font-semibold">Branches</h3>
+            <p className="text-sm" data-testid="git-branch-line">
+              {describeBranch(data.status)}
+            </p>
+            {!data.status.hasCommits ? (
+              <p className="text-sm text-muted-foreground">This repository has no commits yet. Stage files and make the first commit.</p>
+            ) : null}
             {data.branches.length > 0 ? (
               <ul className="divide-y rounded-lg border">
                 {data.branches.map((b) => (
@@ -190,7 +212,8 @@ export function GitPanel({ projectId }: { projectId: string }) {
             ) : null}
           </section>
 
-          <section aria-label="Working tree" className="flex flex-col gap-3">
+          <section aria-label="Working tree and commit" data-slot="git-working-tree-panel" className={PANEL_CLASS}>
+            <h3 className="text-sm font-semibold">Working tree and commit</h3>
             {isTreeClean(data.status) ? <p className="text-sm text-muted-foreground">The working tree is clean.</p> : null}
             <FileList
               projectBase={base}
@@ -221,9 +244,6 @@ export function GitPanel({ projectId }: { projectId: string }) {
               side="worktree"
               noDiff
             />
-          </section>
-
-          <section aria-label="Commit" className="flex flex-col gap-2">
             <label htmlFor={commitId} className="text-xs font-medium">
               Commit message
             </label>
@@ -258,24 +278,31 @@ export function GitPanel({ projectId }: { projectId: string }) {
             ) : null}
           </section>
 
-          <section aria-label="Sync" className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" disabled={busy || noRemote !== null} onClick={() => sync('fetch')}>
-                Fetch
-              </Button>
-              <Button variant="outline" size="sm" disabled={busy || noRemote !== null} onClick={() => sync('pull')}>
-                Pull
-              </Button>
-              <Button variant="outline" size="sm" disabled={busy || noRemote !== null} onClick={() => sync('push')}>
-                Push
-              </Button>
-              {failure?.needsUpstream && remoteName ? (
-                <Button size="sm" disabled={busy} onClick={() => sync('push', { setUpstream: { remote: remoteName } })}>
-                  Push and track {remoteName}
-                </Button>
-              ) : null}
-            </div>
-            {noRemote ? <p className="text-xs text-muted-foreground">{noRemote} Fetch, pull, and push are off.</p> : null}
+          <section aria-label="Remote" data-slot="git-remote-panel" className={PANEL_CLASS}>
+            <h3 className="text-sm font-semibold">Remote</h3>
+            {noRemote ? (
+              <p className="text-sm text-muted-foreground">{noRemote} Add one with Git to fetch, pull, and push.</p>
+            ) : (
+              <>
+                <RemoteList remotes={data.remotes} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => sync('fetch')}>
+                    Fetch
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => sync('pull')}>
+                    Pull
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => sync('push')}>
+                    Push
+                  </Button>
+                  {failure?.needsUpstream && remoteName ? (
+                    <Button size="sm" disabled={busy} onClick={() => sync('push', { setUpstream: { remote: remoteName } })}>
+                      Push and track {remoteName}
+                    </Button>
+                  ) : null}
+                </div>
+              </>
+            )}
           </section>
         </>
       ) : null}

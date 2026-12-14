@@ -167,3 +167,31 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* Source_Viewer: Shiki output with the line numbers from lib/projects/highlight.ts (R5.5). */
+@layer components {
+  [data-slot='source-code'] pre {
+    margin: 0;
+    padding: 0.5rem 0;
+    overflow-x: auto;
+    font-family: var(--font-mono, ui-monospace, monospace);
+    font-size: 0.75rem;
+    line-height: 1.6;
+  }
+  [data-slot='source-code'] .line {
+    display: inline-block;
+    min-width: 100%;
+    padding-right: 0.75rem;
+    white-space: pre;
+  }
+  [data-slot='source-code'] .line-number {
+    display: inline-block;
+    width: 3.5rem;
+    margin-right: 0.75rem;
+    padding-right: 0.75rem;
+    text-align: right;
+    color: var(--muted-foreground);
+    border-right: 1px solid var(--border);
+    user-select: none;
+  }
+}

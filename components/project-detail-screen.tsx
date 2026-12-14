@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useId, useState, type ReactNode } from 'react'
+import { useId, useState } from 'react'
 import useSWR from 'swr'
 import { Button } from '@/components/ui/button'
 import {
@@ -23,33 +23,15 @@ import {
   CHANGE_CLASS_LABELS,
   describeBaseline,
   filterChanges,
-  formatTimestamp,
-  RETRIEVE_POLL_INTERVAL_MS,
-  RETRIEVE_POLL_TIMEOUT_MS,
-  retrieveFinished,
   summarizeChanges,
   toggleId,
 } from '@/lib/projects/project-detail-view'
-import { availabilityBadge, versionControlBadge } from '@/lib/projects/projects-view'
 import type { LocalChangesResult } from '@/lib/projects/local-changes'
-import type { LocalProjectView } from '@/lib/projects/registry'
-import { cn } from '@/lib/utils'
 
-const PROJECTS_PATH = '/projects'
+export type { ProjectDetailResponse } from '@/components/project/project-detail-types'
+
 const INPUT_CLASS =
   'h-8 w-full rounded-md border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
-
-export type ProjectDetailResponse = {
-  project: LocalProjectView
-  packageDirectories: { path: string; default: boolean }[]
-  lastRetrieve: {
-    sourceEnvId: string
-    sourceLabel: string
-    componentIds: string[]
-    fileCount: number
-    finishedAt: string
-  } | null
-}
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
@@ -58,207 +40,6 @@ function errorMessage(error: unknown, fallback: string): string {
 function fetchJson<T>(fallback: string): (url: string) => Promise<T> {
   return (url) => requestJson<T>(url, {}, fallback)
 }
-
-export type ProjectDetailScreenProps = {
-  projectId: string
-  /**
-   * Mount point for the Git panel (task 18.3). Render it only when Version_Control is on;
-   * it receives nothing from this screen except its place in the layout.
-   */
-  gitPanel?: ReactNode
-  /**
-   * Mount point for links to the project's other screens (stories, pipeline; tasks 18.5 to 18.7).
-   */
-  projectLinks?: ReactNode
-}
-
-export function ProjectDetailScreen({ projectId, gitPanel, projectLinks }: ProjectDetailScreenProps) {
-  const base = `/api/projects/${encodeURIComponent(projectId)}`
-  const [retrieving, setRetrieving] = useState<{ before: string | null; startedAt: number } | null>(null)
-  const [picking, setPicking] = useState(false)
-
-  const [lastSeen, setLastSeen] = useState<string | null>(null)
-  const isRetrieving = retrieving !== null && !retrieveFinished(retrieving.before, lastSeen)
-
-  const detail = useSWR<ProjectDetailResponse>(base, fetchJson('Could not load the project.'), {
-    refreshInterval: isRetrieving ? RETRIEVE_POLL_INTERVAL_MS : 0,
-  })
-  const project = detail.data?.project ?? null
-  const available = project ? availabilityBadge(project.availability).available : false
-  const changes = useSWR<LocalChangesResult>(
-    project && available ? `${base}/changes` : null,
-    fetchJson('Could not compute the local changes.'),
-    { refreshInterval: isRetrieving ? RETRIEVE_POLL_INTERVAL_MS : 0 },
-  )
-
-  const lastFinishedAt = detail.data?.lastRetrieve?.finishedAt ?? null
-  if (lastFinishedAt !== lastSeen) setLastSeen(lastFinishedAt)
-  // A failed retrieve never records a snapshot, so stop waiting after a while.
-  useEffect(() => {
-    if (!retrieving) return
-    const timer = setTimeout(() => setRetrieving(null), RETRIEVE_POLL_TIMEOUT_MS)
-    return () => clearTimeout(timer)
-  }, [retrieving])
-
-  const badge = project ? availabilityBadge(project.availability) : null
-
-  return (
-    <div className="flex min-h-screen flex-col">
-      <header className="border-b">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-3 px-6 py-6 md:px-10">
-          <Link
-            href={PROJECTS_PATH}
-            className="w-fit text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-          >
-            ← All projects
-          </Link>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <div className="flex min-w-0 flex-col gap-1">
-              <h1 className="truncate text-xl font-semibold tracking-tight">{project?.label ?? 'Project'}</h1>
-              {project ? (
-                <p className="truncate font-mono text-xs text-muted-foreground" title={project.root}>
-                  {project.root}
-                </p>
-              ) : null}
-            </div>
-            {project && badge ? (
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <span className={cn('font-medium', badge.available ? 'text-muted-foreground' : 'text-destructive')}>
-                  {badge.text}
-                </span>
-                <span className="rounded-md border px-2 py-0.5 text-muted-foreground">
-                  {versionControlBadge(project.versionControl)}
-                </span>
-              </div>
-            ) : null}
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-8 px-6 py-8 md:px-10">
-        {detail.error ? (
-          <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive">
-            {errorMessage(detail.error, 'Could not load the project.')}
-          </p>
-        ) : null}
-        {detail.isLoading && !detail.data ? <p className="text-sm text-muted-foreground">Loading project…</p> : null}
-        {badge?.hint ? (
-          <p className="text-sm text-destructive">
-            {badge.hint} Its files are not touched. Restore the folder or remove the project.
-          </p>
-        ) : null}
-
-        {detail.data ? (
-          <>
-            <PackageDirectories directories={detail.data.packageDirectories} />
-            <LastRetrieve
-              lastRetrieve={detail.data.lastRetrieve}
-              canRetrieve={available}
-              isRetrieving={isRetrieving}
-              onRetrieve={() => setPicking(true)}
-            />
-            {available ? (
-              <LocalChangesSection
-                result={changes.data ?? null}
-                isLoading={changes.isLoading}
-                error={changes.error ? errorMessage(changes.error, 'Could not compute the local changes.') : null}
-                isRefreshing={changes.isValidating}
-                onRefresh={() => changes.mutate()}
-                onRetrieve={() => setPicking(true)}
-              />
-            ) : null}
-
-            {/* Slot for task 18.3: the Git panel. Callers pass it only when Version_Control is on. */}
-            {project?.versionControl && gitPanel ? (
-              <section aria-label="Git" data-slot="git-panel">
-                {gitPanel}
-              </section>
-            ) : null}
-
-            {/* Slot for tasks 18.5 to 18.7: links to stories, pipeline, and board. */}
-            {projectLinks ? (
-              <nav aria-label="Project tools" data-slot="project-links" className="flex flex-wrap gap-3 text-sm">
-                {projectLinks}
-              </nav>
-            ) : null}
-          </>
-        ) : null}
-      </main>
-
-      <RetrievePickerDialog
-        projectId={projectId}
-        open={picking}
-        onOpenChange={setPicking}
-        onStarted={() => {
-          setRetrieving({ before: lastFinishedAt, startedAt: Date.now() })
-          void detail.mutate()
-        }}
-      />
-    </div>
-  )
-}
-
-function PackageDirectories({ directories }: { directories: readonly { path: string; default: boolean }[] }) {
-  return (
-    <section aria-labelledby="package-dirs-heading" className="flex flex-col gap-2">
-      <h2 id="package-dirs-heading" className="text-sm font-semibold">
-        Package directories
-      </h2>
-      {directories.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No package directories are available.</p>
-      ) : (
-        <ul className="divide-y rounded-lg border">
-          {directories.map((directory) => (
-            <li key={directory.path} className="flex items-center justify-between gap-3 px-4 py-2">
-              <span className="truncate font-mono text-xs">{directory.path}</span>
-              {directory.default ? <span className="shrink-0 text-xs text-muted-foreground">Default</span> : null}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-function LastRetrieve({
-  lastRetrieve,
-  canRetrieve,
-  isRetrieving,
-  onRetrieve,
-}: {
-  lastRetrieve: ProjectDetailResponse['lastRetrieve']
-  canRetrieve: boolean
-  isRetrieving: boolean
-  onRetrieve: () => void
-}) {
-  return (
-    <section aria-labelledby="last-retrieve-heading" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="last-retrieve-heading" className="text-sm font-semibold">
-          Last retrieve
-        </h2>
-        <Button size="sm" disabled={!canRetrieve || isRetrieving} onClick={onRetrieve}>
-          {isRetrieving ? 'Retrieving…' : 'Retrieve'}
-        </Button>
-      </div>
-      {lastRetrieve ? (
-        <p className="text-sm text-muted-foreground">
-          From {lastRetrieve.sourceLabel} on {formatTimestamp(lastRetrieve.finishedAt)}.{' '}
-          {lastRetrieve.componentIds.length} {lastRetrieve.componentIds.length === 1 ? 'component' : 'components'},{' '}
-          {lastRetrieve.fileCount} {lastRetrieve.fileCount === 1 ? 'file' : 'files'}.
-        </p>
-      ) : (
-        <p className="text-sm text-muted-foreground">Nothing has been retrieved into this project yet.</p>
-      )}
-      {isRetrieving ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Retrieve started. This page updates when it finishes.
-        </p>
-      ) : null}
-    </section>
-  )
-}
-
 /** The Local_Changes list: grouped by component, per-file classes, refresh, and the no-baseline state (R4.1, R4.3 to R4.5). */
 export function LocalChangesSection({
   result,
@@ -339,7 +120,7 @@ export function LocalChangesSection({
 }
 
 /** Choose a source Environment, pick its Changes, and start a Project_Retrieve (R3.1). */
-function RetrievePickerDialog({
+export function RetrievePickerDialog({
   projectId,
   open,
   onOpenChange,

@@ -42,16 +42,8 @@ function fetcher<T>(fallback: string) {
   return (url: string) => requestStoryJson<T>(url, {}, fallback)
 }
 
+/** The standalone User stories page: its own header around the `StoriesPanel`. */
 export function StoriesScreen({ projectId }: { projectId: string }) {
-  const base = `/api/projects/${encodeURIComponent(projectId)}`
-  const stories = useSWR<StoriesResponse>(`${base}/stories`, fetcher('Could not load user stories.'))
-  const pipeline = useSWR<PipelineResponse>(`${base}/pipeline`, fetcher('Could not load the pipeline.'))
-  const environments = useSWR<{ environments: EnvironmentRow[] }>('/api/environments', fetcher('Could not load environments.'))
-  const [committing, setCommitting] = useState<string | null>(null)
-
-  const stageEnvironments = storyStageEnvironments(pipeline.data?.board ?? null)
-  const environmentLabels = new Map((environments.data?.environments ?? []).map((e) => [e.id, e.label]))
-
   return (
     <div className="flex min-h-screen flex-col">
       <header className="border-b">
@@ -64,32 +56,51 @@ export function StoriesScreen({ projectId }: { projectId: string }) {
           </Link>
           <div className="flex flex-col gap-1">
             <h1 className="text-xl font-semibold tracking-tight">User stories</h1>
-            <p className="text-sm text-muted-foreground">
-              Each story has its own feature branch. Commit components to a story from your local changes or from an org.
-            </p>
+            <p className="text-sm text-muted-foreground">{STORIES_INTRO}</p>
           </div>
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-6 py-8 md:px-10">
-        <CreateStoryForm base={base} onCreated={() => stories.mutate()} />
-        <StoriesList
-          stories={stories.data?.stories ?? null}
-          isLoading={stories.isLoading}
-          error={stories.error ? errorMessage(stories.error, 'Could not load user stories.') : null}
-          stageLabel={(id) => currentStageLabel(id, stageEnvironments, environmentLabels)}
-          committing={committing}
-          onToggleCommit={(id) => setCommitting((current) => (current === id ? null : id))}
-          renderCommit={(story) => (
-            <CommitPanel
-              base={base}
-              story={story}
-              environments={environments.data?.environments ?? []}
-              onCommitted={() => stories.mutate()}
-            />
-          )}
-        />
+        <StoriesPanel projectId={projectId} />
       </main>
+    </div>
+  )
+}
+
+export const STORIES_INTRO =
+  'Each story has its own feature branch. Commit components to a story from your local changes or from an org.'
+
+/** The create form and the story list with commit panels, without a page header (the User stories tab). */
+export function StoriesPanel({ projectId }: { projectId: string }) {
+  const base = `/api/projects/${encodeURIComponent(projectId)}`
+  const stories = useSWR<StoriesResponse>(`${base}/stories`, fetcher('Could not load user stories.'))
+  const pipeline = useSWR<PipelineResponse>(`${base}/pipeline`, fetcher('Could not load the pipeline.'))
+  const environments = useSWR<{ environments: EnvironmentRow[] }>('/api/environments', fetcher('Could not load environments.'))
+  const [committing, setCommitting] = useState<string | null>(null)
+
+  const stageEnvironments = storyStageEnvironments(pipeline.data?.board ?? null)
+  const environmentLabels = new Map((environments.data?.environments ?? []).map((e) => [e.id, e.label]))
+
+  return (
+    <div className="flex flex-col gap-6">
+      <CreateStoryForm base={base} onCreated={() => stories.mutate()} />
+      <StoriesList
+        stories={stories.data?.stories ?? null}
+        isLoading={stories.isLoading}
+        error={stories.error ? errorMessage(stories.error, 'Could not load user stories.') : null}
+        stageLabel={(id) => currentStageLabel(id, stageEnvironments, environmentLabels)}
+        committing={committing}
+        onToggleCommit={(id) => setCommitting((current) => (current === id ? null : id))}
+        renderCommit={(story) => (
+          <CommitPanel
+            base={base}
+            story={story}
+            environments={environments.data?.environments ?? []}
+            onCommitted={() => stories.mutate()}
+          />
+        )}
+      />
     </div>
   )
 }
