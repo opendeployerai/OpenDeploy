@@ -7,7 +7,9 @@ import { resetConfigForTests } from '@/lib/config'
 import { createJobMonitor } from '@/lib/deployments/job-monitor'
 import { createDeploymentService, type DeploymentService } from '@/lib/deployments/service'
 import { createOrgRegistry } from '@/lib/environments/registry'
+import type { TrackingStatus } from '@/lib/org-history/tracker'
 import { setOrgGatewayForTests, type ChangeListing } from '@/lib/salesforce'
+import type { HistoryTracker } from '@/lib/salesforce/compare'
 import { createMemoryCancellationStore, SAMPLE_RUN_DURATION_MS, SampleOrgGateway } from '@/lib/salesforce/sample-gateway'
 import { resetStorageForTests, setStorageForTests } from '@/lib/storage'
 import { MemoryStorage } from '@/lib/storage/memory'
@@ -21,7 +23,7 @@ import { createSessionLimiter } from '../rate-limit'
 import { inputJsonSchema, outputJsonSchema } from '../schema'
 import type { McpServices } from '../services'
 import { ANNOTATION_KEYS, type ElicitationPort } from '../tool'
-import { clearComparisonsForTests } from './comparison-store'
+import { clearComparisonsForTests, latestComparison } from './comparison-store'
 import {
   cancelDeployment,
   compareDeployment,
@@ -45,7 +47,7 @@ class TestGateway extends SampleOrgGateway {
 
   override async listChanges(org: string, options: { windowDays: number; now: Date }): Promise<ChangeListing> {
     const listing = await super.listChanges(org, options)
-    const deleted = { id: DELETED_ID, type: 'ApexClass', name: 'RetiredService', modifiedBy: 'Ada', lastModified: '2026-12-06T08:00:00.000Z', kind: 'deleted' as const }
+    const deleted = { id: DELETED_ID, type: 'ApexClass', name: 'RetiredService', modifiedBy: 'Ada', lastModified: '2026-12-06T08:00:00.000Z', kind: 'deleted' as const, namespace: null, displayName: 'RetiredService', installed: false }
     return { ...listing, changes: [...listing.changes, deleted] }
   }
 
@@ -71,6 +73,7 @@ let extra: DispatchExtra
 let deps: DispatchDeps
 let envIds: Record<string, string>
 let changeIds: string[]
+let historyTracker: (() => Promise<HistoryTracker>) | undefined
 const savedEnv = { source: process.env.OPENDEPLOY_ORG_SOURCE, dataDir: process.env.OPENDEPLOY_DATA_DIR }
 
 const monitor = () => createJobMonitor({ storage: () => storage, gateway: async () => gateway, now: () => clock, dataDir: () => dataDir })
@@ -160,9 +163,14 @@ beforeEach(async () => {
     cancelDeployment: (id) => service.cancel(id),
     cancelValidation: (id) => service.cancelValidation(id),
   })
+  historyTracker = undefined
   const services = {
     storage,
     registry,
+    // Read at call time, so a test can inject an Org_Tracker; absent compares live.
+    get orgTracker() {
+      return historyTracker
+    },
     finder: { listChanges, resolveSelection },
     deployments: service,
     approvals,
@@ -443,6 +451,82 @@ describe('compare_deployment and get_change_diff', () => {
       cursor = out.diff!.nextCursor
     }
     expect(lines).toEqual(whole.diff!.lines.map((l) => `${l.kind}:${l.text}`))
+  })
+
+  describe('with tracked history (R14.1)', () => {
+    const SYNCED = '2026-12-07T11:30:00.000Z'
+    const STORED = new Map([['classes/Stored.cls', 'stored body']])
+
+    /** Tracks everything in every Environment; `failFresh` lists Environments whose check fails. */
+    function useTracker(failFresh: string[] = []): string[] {
+      const calls: string[] = []
+      const tracker: HistoryTracker = {
+        async getStatus(envId) {
+          calls.push(`status:${envId}`)
+          return { envId, enabled: true, selection: { all: true, types: [], components: [] } } as unknown as TrackingStatus
+        },
+        async ensureFresh(envId) {
+          calls.push(`fresh:${envId}`)
+          return failFresh.includes(envId) ? { ok: false, reason: 'audit check failed' } : { ok: true, syncedAt: SYNCED }
+        },
+        async readComponent(envId, changeId) {
+          calls.push(`read:${envId}:${changeId}`)
+          return new Map(STORED)
+        },
+      }
+      historyTracker = async () => tracker
+      return calls
+    }
+
+    function countRetrieves(): string[] {
+      const orgs: string[] = []
+      const inner = gateway.retrieve.bind(gateway)
+      gateway.retrieve = async (org, ids, outputDir) => {
+        orgs.push(org)
+        return inner(org, ids, outputDir)
+      }
+      return orgs
+    }
+
+    it('reads both sides from tracked history and records each side as history', async () => {
+      const calls = useTracker()
+      const retrieved = countRetrieves()
+      const id = await draft('QA')
+      const started = value<{ changes: { changeId: string; status: string }[] | null }>(await call(compareDeployment, { deploymentId: id }))
+
+      // Both sides hold the same stored files, so every Change is unchanged.
+      expect(started.changes?.map((c) => c.status)).toEqual(changeIds.map(() => 'unchanged'))
+      expect(retrieved).toEqual([])
+      expect(calls).toEqual(expect.arrayContaining([`fresh:${envIds.Dev}`, `fresh:${envIds.QA}`, `read:${envIds.QA}:${changeIds[0]}`]))
+      expect(latestComparison(id)?.comparisons.map((c) => c.origins)).toEqual(
+        changeIds.map(() => ({ source: { kind: 'history', syncedAt: SYNCED }, target: { kind: 'history', syncedAt: SYNCED } })),
+      )
+    })
+
+    it('retrieves the side whose freshness check failed, with the reason in its origin (R11.3)', async () => {
+      useTracker([envIds.QA])
+      const retrieved = countRetrieves()
+      const id = await draft('QA')
+      value(await call(compareDeployment, { deploymentId: id }))
+
+      expect(retrieved).toEqual(['sample-qa@opendeploy.sample'])
+      for (const c of latestComparison(id)?.comparisons ?? []) {
+        expect(c.origins).toEqual({ source: { kind: 'history', syncedAt: SYNCED }, target: { kind: 'live', reason: expect.stringContaining('audit check failed') } })
+      }
+    })
+
+    it('with live, retrieves both sides without asking the tracker (R11.5)', async () => {
+      const calls = useTracker()
+      const retrieved = countRetrieves()
+      const id = await draft('QA')
+      value(await call(compareDeployment, { deploymentId: id, live: true }))
+
+      expect(calls).toEqual([])
+      expect(retrieved.sort()).toEqual(['sample-dev@opendeploy.sample', 'sample-qa@opendeploy.sample'])
+      for (const c of latestComparison(id)?.comparisons ?? []) {
+        expect(c.origins).toEqual({ source: { kind: 'live' }, target: { kind: 'live' } })
+      }
+    })
   })
 
   it('asks for compare_deployment when no comparison exists', async () => {

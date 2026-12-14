@@ -4,7 +4,17 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { NOT_IN_PROJECT_MESSAGE, readProjectChangeFiles } from '../projects/project-source'
 import type { PackageDirectory } from '../projects/sfdx-project'
-import { compareChange, compareChanges, NOT_IN_SOURCE_MESSAGE, type CompareSourceProvider } from './compare'
+import type { TrackingSelection } from '../org-history/selection'
+import type { EnsureFreshResult, TrackingStatus } from '../org-history/tracker'
+import {
+  compareChange,
+  compareChanges,
+  HISTORY_FRESH_BUDGET_MS,
+  NOT_IN_SOURCE_MESSAGE,
+  type ChangeComparison,
+  type CompareSourceProvider,
+  type HistoryTracker,
+} from './compare'
 import { OrgGatewayError, type OrgGateway, type RetrieveResult } from './gateway'
 import { SampleOrgGateway } from './sample-gateway'
 import { stagingRoot } from './staging'
@@ -342,5 +352,212 @@ describe('compareChanges with a source provider', () => {
     expect(results.map((result) => result.status)).toEqual(['modified', 'unchanged', 'could-not-compare'])
     expect(results[2]).toMatchObject({ message: NOT_IN_PROJECT_MESSAGE })
     expect(await stagingEntries()).toEqual([])
+  })
+})
+
+describe('compareChanges with historySides', () => {
+  type Stored = Record<string, Record<string, string>>
+
+  /** An Org_Tracker over fixed per-Environment state; records the calls it gets. */
+  function fakeTracker(envs: Record<string, {
+    enabled: boolean
+    selection: TrackingSelection
+    fresh: EnsureFreshResult | Error
+    stored: Stored
+  }>) {
+    const calls: string[] = []
+    const tracker: HistoryTracker = {
+      async getStatus(envId) {
+        calls.push(`status:${envId}`)
+        const env = envs[envId]
+        return { enabled: env.enabled, selection: env.selection } as TrackingStatus
+      },
+      async ensureFresh(envId, budgetMs) {
+        calls.push(`fresh:${envId}:${budgetMs}`)
+        const fresh = envs[envId].fresh
+        if (fresh instanceof Error) throw fresh
+        return fresh
+      },
+      async readComponent(envId, changeId) {
+        calls.push(`read:${envId}:${changeId}`)
+        const files = envs[envId].stored[changeId]
+        return files ? new Map(Object.entries(files)) : null
+      },
+    }
+    return { tracker, calls }
+  }
+
+  /** Records which ids each org was asked to retrieve. */
+  function recordingRetrieves(gateway: OrgGateway): Record<string, string[][]> {
+    const retrieved: Record<string, string[][]> = {}
+    const inner = gateway.retrieve.bind(gateway)
+    gateway.retrieve = async (org, ids, outputDir) => {
+      ;(retrieved[org] ??= []).push([...ids])
+      return inner(org, ids, outputDir)
+    }
+    return retrieved
+  }
+
+  const SYNCED = '2026-01-02T10:42:00.000Z'
+  const ids = ['ApexClass:A', 'ApexClass:B', 'ApexClass:C']
+  const orgs = {
+    src: {
+      'ApexClass:A': { 'classes/A.cls': 'a2' },
+      'ApexClass:B': { 'classes/B.cls': 'b' },
+      'ApexClass:C': { 'classes/C.cls': 'c' },
+    },
+    tgt: {
+      'ApexClass:A': { 'classes/A.cls': 'a1' },
+      'ApexClass:B': { 'classes/B.cls': 'b' },
+    },
+  }
+
+  it('reads tracked components from history and retrieves the rest (R11.2, R11.3)', async () => {
+    const gateway = stubGateway(orgs)
+    const retrieved = recordingRetrieves(gateway)
+    const { tracker, calls } = fakeTracker({
+      'env-src': {
+        enabled: true,
+        selection: { all: false, types: [], components: ['ApexClass:A', 'ApexClass:Z'] },
+        fresh: { ok: true, syncedAt: SYNCED },
+        stored: { 'ApexClass:A': { 'classes/A.cls': 'a2' } },
+      },
+      'env-tgt': {
+        // B is selected but has no stored row, so it is retrieved.
+        enabled: true,
+        selection: { all: false, types: ['ApexClass'], components: [] },
+        fresh: { ok: true, syncedAt: SYNCED },
+        stored: { 'ApexClass:A': { 'classes/A.cls': 'a1' } },
+      },
+    })
+
+    const results = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ids },
+      {
+        gateway,
+        dataDir,
+        uuid: () => UUID,
+        historySides: { source: { envId: 'env-src' }, target: { envId: 'env-tgt' }, tracker },
+      },
+    )
+
+    expect(retrieved).toEqual({ src: [['ApexClass:B', 'ApexClass:C']], tgt: [['ApexClass:B', 'ApexClass:C']] })
+    expect(calls).toContain(`fresh:env-src:${HISTORY_FRESH_BUDGET_MS}`)
+    expect(calls).toContain('read:env-tgt:ApexClass:B')
+    expect(results.map((r) => [r.changeId, r.status])).toEqual([
+      ['ApexClass:A', 'modified'],
+      ['ApexClass:B', 'unchanged'],
+      ['ApexClass:C', 'new'],
+    ])
+    expect(results.map((r) => r.origins)).toEqual([
+      { source: { kind: 'history', syncedAt: SYNCED }, target: { kind: 'history', syncedAt: SYNCED } },
+      { source: { kind: 'live' }, target: { kind: 'live' } },
+      { source: { kind: 'live' }, target: { kind: 'live' } },
+    ])
+    expect(await stagingEntries()).toEqual([])
+  })
+
+  it('gives the same statuses and file differences from history as from a live retrieve (R11.6)', async () => {
+    const live = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ids },
+      { gateway: stubGateway(orgs), dataDir, uuid: () => UUID },
+    )
+    const { tracker } = fakeTracker({
+      'env-src': { enabled: true, selection: { all: true, types: [], components: [] }, fresh: { ok: true, syncedAt: SYNCED }, stored: orgs.src },
+      'env-tgt': { enabled: true, selection: { all: true, types: [], components: [] }, fresh: { ok: true, syncedAt: SYNCED }, stored: orgs.tgt },
+    })
+    const gateway = stubGateway(orgs)
+    const retrieved = recordingRetrieves(gateway)
+    const fromHistory = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ids },
+      { gateway, dataDir, uuid: () => UUID, historySides: { source: { envId: 'env-src' }, target: { envId: 'env-tgt' }, tracker } },
+    )
+
+    // C is not stored on the target, so only it is retrieved there; the source reads everything from history.
+    expect(retrieved).toEqual({ tgt: [['ApexClass:C']] })
+    const strip = (rs: ChangeComparison[]) => rs.map((r) => ({ ...r, origins: null }))
+    expect(strip(fromHistory)).toEqual(strip(live))
+  })
+
+  it('retrieves every Change with the reason when ensureFresh fails (R11.1, R11.3)', async () => {
+    const gateway = stubGateway(orgs)
+    const retrieved = recordingRetrieves(gateway)
+    const { tracker, calls } = fakeTracker({
+      'env-tgt': {
+        enabled: true,
+        selection: { all: true, types: [], components: [] },
+        fresh: { ok: false, reason: 'The history check did not finish within 30 seconds.' },
+        stored: orgs.tgt,
+      },
+    })
+
+    const results = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ids },
+      { gateway, dataDir, uuid: () => UUID, historySides: { target: { envId: 'env-tgt' }, tracker } },
+    )
+
+    expect(retrieved).toEqual({ src: [ids], tgt: [ids] })
+    expect(calls.some((c) => c.startsWith('read:'))).toBe(false)
+    for (const result of results) {
+      expect(result.origins).toEqual({
+        source: { kind: 'live' },
+        target: { kind: 'live', reason: 'The history check did not finish within 30 seconds.' },
+      })
+    }
+  })
+
+  it('treats a throwing ensureFresh like a failed one', async () => {
+    const { tracker } = fakeTracker({
+      'env-tgt': { enabled: true, selection: { all: true, types: [], components: [] }, fresh: new Error('database is locked'), stored: orgs.tgt },
+    })
+    const [result] = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ['ApexClass:A'] },
+      { gateway: stubGateway(orgs), dataDir, uuid: () => UUID, historySides: { target: { envId: 'env-tgt' }, tracker } },
+    )
+    expect(result.status).toBe('modified')
+    expect(result.origins.target).toEqual({ kind: 'live', reason: 'database is locked' })
+  })
+
+  it('skips the tracker for "Compare live" and for an Environment with tracking off (R11.5)', async () => {
+    const env = { selection: { all: true, types: [], components: [] }, fresh: { ok: true as const, syncedAt: SYNCED } }
+    const { tracker, calls } = fakeTracker({
+      'env-src': { ...env, enabled: true, stored: orgs.src },
+      'env-tgt': { ...env, enabled: false, stored: orgs.tgt },
+    })
+
+    const gateway = stubGateway(orgs)
+    const retrieved = recordingRetrieves(gateway)
+    const liveResults = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ids },
+      { gateway, dataDir, uuid: () => UUID, historySides: { source: { envId: 'env-src' }, target: { envId: 'env-tgt' }, live: true, tracker } },
+    )
+    expect(calls).toEqual([])
+    expect(retrieved).toEqual({ src: [ids], tgt: [ids] })
+    expect(liveResults.every((r) => r.origins.source.kind === 'live' && r.origins.target.kind === 'live')).toBe(true)
+
+    const off = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ids },
+      { gateway: stubGateway(orgs), dataDir, uuid: () => UUID, historySides: { target: { envId: 'env-tgt' }, tracker } },
+    )
+    expect(calls).toEqual(['status:env-tgt'])
+    expect(off.every((r) => r.origins.target.kind === 'live')).toBe(true)
+  })
+
+  it('marks a provider source side as project and plain comparisons as live', async () => {
+    const plain = await compareChanges(
+      { sourceOrg: 'src', targetOrg: 'tgt', changeIds: ['ApexClass:A'] },
+      { gateway: stubGateway(orgs), dataDir, uuid: () => UUID },
+    )
+    expect(plain[0].origins).toEqual({ source: { kind: 'live' }, target: { kind: 'live' } })
+
+    const source: CompareSourceProvider = async () => ({
+      files: new Map([['ApexClass:A', new Map([['classes/A.cls', 'a1']])]]),
+      problems: new Map(),
+    })
+    const provided = await compareChanges(
+      { sourceOrg: 'unused', targetOrg: 'tgt', changeIds: ['ApexClass:A'] },
+      { gateway: stubGateway(orgs), dataDir, uuid: () => UUID, source },
+    )
+    expect(provided[0]).toMatchObject({ status: 'unchanged', origins: { source: { kind: 'project' }, target: { kind: 'live' } } })
   })
 })

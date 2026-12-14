@@ -4,6 +4,7 @@ import { serviceFailureResponse } from '@/lib/api/deployment-errors'
 import { jsonError, withApiErrors } from '@/lib/api/errors'
 import { getConfig } from '@/lib/config'
 import { getDeploymentService } from '@/lib/deployments/service'
+import { historySidesFor, liveFlag } from '@/lib/org-history/history-sides'
 import { compareChanges, type ChangeComparison } from '@/lib/salesforce/compare'
 import { redactText } from '@/lib/salesforce/redact'
 import { getStorage } from '@/lib/storage'
@@ -20,9 +21,13 @@ type RouteContext = {
  * cannot be retrieved is `could-not-compare` with the CLI message.
  * A project source reads its side from the project files and retrieves only
  * the target (R5.1); an unavailable project is a 409 (R1.7).
+ * Org sides with current tracked history are read from it, and each
+ * comparison's `origins` says where each side came from (R11.2 to R11.4);
+ * `?live=1` retrieves every side (R11.5).
  */
-export async function GET(_request: Request, { params }: RouteContext) {
+export async function GET(request: Request, { params }: RouteContext) {
   const { id } = await params
+  const live = liveFlag(new URL(request.url).searchParams.get('live'))
   return withApiErrors(async () => {
     const deployment = await getStorage().deployments.get(id)
     if (!deployment || deployment.mode !== getConfig().orgSource) {
@@ -35,7 +40,14 @@ export async function GET(_request: Request, { params }: RouteContext) {
       if (!source.ok) return serviceFailureResponse(source)
       comparisons = await compareChanges(
         { sourceOrg: deployment.sourceUsername, targetOrg: deployment.targetUsername, changeIds },
-        source.provider ? { source: source.provider } : {},
+        {
+          ...(source.provider ? { source: source.provider } : {}),
+          historySides: await historySidesFor({
+            sourceEnvId: source.provider ? null : deployment.sourceEnvId,
+            targetEnvId: deployment.targetEnvId,
+            live,
+          }),
+        },
       )
     }
     return NextResponse.json({

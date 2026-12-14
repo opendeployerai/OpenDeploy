@@ -13,6 +13,7 @@ import * as finder from '@/lib/changes/finder'
 import { getDeploymentService, type DeploymentService } from '@/lib/deployments/service'
 import { getOrgRegistry, type OrgRegistry } from '@/lib/environments/registry'
 import * as repo from '@/lib/git/repo'
+import { defaultHistoryTracker } from '@/lib/org-history/history-sides'
 import { getPipelineService, type PipelineService } from '@/lib/pipeline/pipelines'
 import { getPromotionRunner, type PromotionRunner } from '@/lib/pipeline/promotion-runner'
 import { createRunRecorder, type RunRecorder } from '@/lib/pipeline/runs'
@@ -20,6 +21,7 @@ import { getStoryService, type StoryService } from '@/lib/pipeline/stories'
 import { createLocalChangesService, type LocalChangesService } from '@/lib/projects/local-changes'
 import { getProjectRegistry, type ProjectRegistry } from '@/lib/projects/registry'
 import { getProjectRetrieveService, type ProjectRetrieveService } from '@/lib/projects/retrieve'
+import type { HistoryTracker } from '@/lib/salesforce/compare'
 import { getStorage, type Storage } from '@/lib/storage'
 import { createBindingCapture, defaultBindingCaptureDeps } from './approvals/binding'
 import { installApprovalRecheckHook } from './approvals/recheck-hook'
@@ -71,6 +73,11 @@ export type McpServices = {
   jobs: AgentJobService
   storage: Storage
   clock: McpClock
+  /**
+   * The Org_Tracker the comparison tools read tracked history through (R14.1).
+   * Absent in fakes, which then compare live.
+   */
+  orgTracker?: () => Promise<HistoryTracker>
 }
 
 /** The members `null` stands in for while their area is missing. */
@@ -126,6 +133,7 @@ export function createWiredMcpServices(): WiredMcpServices {
     }),
     storage: getStorage(),
     clock: { now: () => new Date() },
+    orgTracker: defaultHistoryTracker,
   }
 }
 

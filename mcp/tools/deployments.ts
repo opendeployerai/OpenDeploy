@@ -16,6 +16,7 @@ import type { DeploymentStatus } from '@/lib/deployment-types'
 import { selectTestLevel } from '@/lib/deployments/run-gate'
 import type { ServiceFailure } from '@/lib/deployments/service'
 import { deploymentApproval, deploymentDisplayStatus, toDeploymentResource } from '@/lib/deployments/view'
+import { historySidesFor } from '@/lib/org-history/history-sides'
 import { compareChanges, type ChangeComparison } from '@/lib/salesforce/compare'
 import type { Deployment, Environment, Storage, TestLevel } from '@/lib/storage/types'
 import { touchesProduction } from '../access/authorize'
@@ -928,7 +929,13 @@ export const compareDeployment = defineTool({
   group: 'deployment',
   category: 'write-local',
   needs: [],
-  input: z.object({ deploymentId: DeploymentId }),
+  input: z.object({
+    deploymentId: DeploymentId,
+    live: z
+      .boolean()
+      .optional()
+      .describe('Retrieve every Change from both orgs and ignore tracked org history ("Compare live"). Default false.'),
+  }),
   output: z.object({
     ...JobStartedShape,
     deploymentId: z.string(),
@@ -962,9 +969,16 @@ export const compareDeployment = defineTool({
     const done: { compared: ComparedChange[] | null } = { compared: null }
     const started = await ctx.services.jobs.start({ kind: 'compare', links: { deploymentId: deployment.id }, ctx }, async (job) => {
       await job.progress({ step: 'Retrieving and comparing', done: 0, total: deployment.changes.length })
+      // Tracked history under the same rules as the review screen (R14.1). Fakes without a tracker compare live.
+      const historySides = await historySidesFor({
+        sourceEnvId: source.provider ? null : deployment.sourceEnvId,
+        targetEnvId: deployment.targetEnvId,
+        live: input.live === true || !ctx.services.orgTracker,
+        tracker: ctx.services.orgTracker,
+      })
       const comparisons = await compareChanges(
         { sourceOrg: deployment.sourceUsername, targetOrg: deployment.targetUsername, changeIds: deployment.changes.map((c) => c.id) },
-        source.provider ? { source: source.provider } : {},
+        { ...(source.provider ? { source: source.provider } : {}), historySides },
       )
       if (job.signal.aborted) return { ok: true }
       const comparedAt = ctx.now().toISOString()
