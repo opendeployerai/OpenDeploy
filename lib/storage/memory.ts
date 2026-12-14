@@ -62,7 +62,9 @@
 import { randomUUID } from 'node:crypto'
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
 import { MemoryAgentStore, promotionFeedId } from './memory-agent'
+import { MemoryTrackingStore } from './memory-tracking'
 import { StorageConstraintError, StorageNotFoundError } from './errors'
+import { reorderedStageGraph, resolveStageGraph } from './stage-graph'
 import {
   INACTIVE_PROMOTION_STATES,
   LOG_LINES_MAX,
@@ -213,6 +215,18 @@ export class MemoryStorage implements Storage {
   readonly monitorLease = this.agent.monitorLease
   readonly projectLocks = this.agent.projectLocks
   readonly sampleJobs = this.agent.sampleJobs
+
+  // Org history tracking namespaces (migration 5), read lazily like the agent store.
+  private readonly tracking = new MemoryTrackingStore(
+    () => this.timestamp(),
+    () => this.newId(),
+    (envId) => this.environmentRows.has(envId),
+  )
+  readonly trackingSettings = this.tracking.trackingSettings
+  readonly trackingSyncPoints = this.tracking.trackingSyncPoints
+  readonly trackedComponents = this.tracking.trackedComponents
+  readonly orgSyncs = this.tracking.orgSyncs
+  readonly trackingHistory = this.tracking.trackingHistory
 
   constructor(options: MemoryStorageOptions = {}) {
     this.now = options.now ?? (() => new Date())
@@ -857,15 +871,19 @@ export class MemoryStorage implements Storage {
       }
       const existing = this.pipelineRows.get(input.projectId)
       const pipelineId = existing?.id ?? this.newId()
+      const ids = input.stages.map(
+        (stage) => existing?.stages.find((s) => s.environmentId === stage.environmentId)?.id ?? this.newId(),
+      )
+      const graph = resolveStageGraph(input.stages, ids)
       const stages: PipelineStage[] = input.stages.map((stage, position) => ({
-        id:
-          existing?.stages.find((s) => s.environmentId === stage.environmentId)?.id ??
-          this.newId(),
+        id: ids[position],
         pipelineId,
         position,
         environmentId: stage.environmentId,
         envBranch: stage.envBranch,
         autoValidate: stage.autoValidate ?? false,
+        stageType: graph[position].stageType,
+        destinationStageId: graph[position].destinationStageId,
       }))
       const pipeline: Pipeline = {
         id: pipelineId,
@@ -906,9 +924,11 @@ export class MemoryStorage implements Storage {
           "The new order must list each of the pipeline's stages exactly once.",
         )
       }
+      const graph = reorderedStageGraph(pipeline.stages, orderedStageIds)
       pipeline.stages = orderedStageIds.map((id, position) => ({
         ...pipeline.stages.find((s) => s.id === id)!,
         position,
+        ...graph.get(id)!,
       }))
       // SQLite moves every stage to a negative position, then sets each final one.
       this.agent.feed.touch('project', pipeline.projectId, 2 * pipeline.stages.length)

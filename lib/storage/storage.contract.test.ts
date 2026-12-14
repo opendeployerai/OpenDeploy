@@ -31,6 +31,7 @@ import {
   type RetrieveSnapshot,
   type Storage,
   type TestFailure,
+  type TrackedComponent,
 } from './types'
 
 type Harness = { storage: Storage; dispose: () => void }
@@ -1052,6 +1053,72 @@ describe.each(IMPLEMENTATIONS)('%s storage contract', (_name, make) => {
         // A rejected save leaves the stored pipeline as it was.
         expect(await storage.pipelines.get(project.id)).toEqual(p)
       })
+
+      it('defaults omitted graph fields to a linear pipeline (pipeline graph R2.1, R2.6)', async () => {
+        const { pipeline: p } = await withPipeline()
+        const [, uat, prod] = p.stages
+        expect(p.stages.map((s) => [s.stageType, s.destinationStageId])).toEqual([
+          ['build', uat.id],
+          ['test', prod.id],
+          ['production', null],
+        ])
+      })
+
+      it('stores a branching graph named by environment, keeps it on reorder, and rejects unknown destinations (R2.1)', async () => {
+        const { project, pipeline: p } = await withPipeline()
+        const branching = await storage.pipelines.save({
+          projectId: project.id,
+          mainBranch: 'main',
+          stages: [
+            { environmentId: 'env-int', envBranch: 'int', destinationEnvironmentId: 'env-uat' },
+            { environmentId: 'env-uat', envBranch: 'uat', destinationEnvironmentId: 'env-prod' },
+            { environmentId: 'env-hotfix', envBranch: 'hotfix', destinationEnvironmentId: 'env-prod', stageType: 'test' },
+            { environmentId: 'env-prod', envBranch: 'main', destinationEnvironmentId: null, stageType: 'production' },
+          ],
+        })
+        const [int, uat, hotfix, prod] = branching.stages
+        expect([int.id, uat.id, prod.id]).toEqual(p.stages.map((s) => s.id))
+        expect(branching.stages.map((s) => [s.envBranch, s.stageType, s.destinationStageId])).toEqual([
+          ['int', 'build', uat.id],
+          ['uat', 'test', prod.id],
+          ['hotfix', 'test', prod.id],
+          ['main', 'production', null],
+        ])
+        expect(await storage.pipelines.get(project.id)).toEqual(branching)
+
+        // A branching pipeline keeps its destinations when only the order changes.
+        const reordered = await storage.pipelines.reorder(branching.id, [hotfix.id, int.id, uat.id, prod.id])
+        expect(reordered.stages.map((s) => [s.id, s.destinationStageId, s.stageType])).toEqual([
+          [hotfix.id, prod.id, 'test'],
+          [int.id, uat.id, 'build'],
+          [uat.id, prod.id, 'test'],
+          [prod.id, null, 'production'],
+        ])
+        expect(await storage.pipelines.get(project.id)).toEqual(reordered)
+
+        await expect(
+          storage.pipelines.save({
+            projectId: project.id,
+            mainBranch: 'main',
+            stages: [
+              { environmentId: 'env-int', envBranch: 'int', destinationEnvironmentId: 'env-nowhere' },
+              { environmentId: 'env-prod', envBranch: 'main' },
+            ],
+          }),
+        ).rejects.toMatchObject({ constraint: 'pipeline_destination_unknown' })
+        expect(await storage.pipelines.get(project.id)).toEqual(reordered)
+      })
+
+      it('keeps a linear pipeline linear on reorder (R13.9, R2.6)', async () => {
+        const { pipeline: p } = await withPipeline()
+        const ids = p.stages.map((s) => s.id).reverse()
+        const reordered = await storage.pipelines.reorder(p.id, ids)
+        expect(reordered.stages.map((s) => [s.id, s.stageType, s.destinationStageId])).toEqual([
+          [ids[0], 'build', ids[1]],
+          [ids[1], 'test', ids[2]],
+          [ids[2], 'production', null],
+        ])
+      })
     })
 
     describe('promotions', () => {
@@ -1479,6 +1546,240 @@ describe.each(IMPLEMENTATIONS)('%s storage contract', (_name, make) => {
       expect(await storage.settings.get('recentChangesWindowDays')).toBe(90)
       await storage.settings.set('recentChangesWindowDays', 7)
       expect(await storage.settings.get('recentChangesWindowDays')).toBe(7)
+    })
+  })
+
+  // --- Org history tracking (migration 5, R9.7, R9.9) ------------------------
+
+  describe('org history tracking', () => {
+    const SELECTION = { all: false, types: ['ApexClass'], components: ['Flow:Onboarding'] }
+    const OK = {
+      status: 'succeeded' as const,
+      changedCount: 2,
+      deletedCount: 1,
+      unmappedSections: ['Mystery Section'],
+      commitSha: 'abc123',
+      errorMessage: null,
+    }
+
+    async function env(label = 'Dev') {
+      return storage.environments.create(envInput(label, `${label.toLowerCase()}@example.com`))
+    }
+
+    function component(envId: string, name: string, extra: Partial<TrackedComponent> = {}): TrackedComponent {
+      return {
+        envId,
+        changeId: `ApexClass:${name}`,
+        lastModified: 'L1',
+        paths: [`classes/${name}.cls`, `classes/${name}.cls-meta.xml`],
+        lastCommit: 'c1',
+        ...extra,
+      }
+    }
+
+    it('upserts settings, keeps lastCheckAt, and lists them by env id', async () => {
+      const dev = await env()
+      expect(await storage.trackingSettings.get(dev.id)).toBeNull()
+      const saved = await storage.trackingSettings.save({
+        envId: dev.id,
+        enabled: true,
+        intervalMinutes: 15,
+        selection: SELECTION,
+      })
+      expect(saved).toMatchObject({ envId: dev.id, enabled: true, intervalMinutes: 15, lastCheckAt: null })
+      expect(saved.selection).toEqual(SELECTION)
+
+      await storage.trackingSettings.setLastCheck(dev.id, '2025-02-01T00:00:00.000Z')
+      const updated = await storage.trackingSettings.save({
+        envId: dev.id,
+        enabled: false,
+        intervalMinutes: 1440,
+        selection: { all: true, types: [], components: [] },
+      })
+      expect(updated).toMatchObject({
+        enabled: false,
+        intervalMinutes: 1440,
+        lastCheckAt: '2025-02-01T00:00:00.000Z',
+        selection: { all: true, types: [], components: [] },
+      })
+      expect(updated.updatedAt > saved.updatedAt).toBe(true)
+      expect(await storage.trackingSettings.list()).toEqual([updated])
+    })
+
+    it('refuses an interval outside 5 to 1440 minutes and an unknown environment', async () => {
+      const dev = await env()
+      for (const intervalMinutes of [4, 1441, 7.5]) {
+        await expect(
+          storage.trackingSettings.save({ envId: dev.id, enabled: true, intervalMinutes, selection: SELECTION }),
+        ).rejects.toMatchObject({ constraint: 'tracking_interval_range' })
+      }
+      await expect(
+        storage.trackingSettings.save({ envId: 'nope', enabled: true, intervalMinutes: 5, selection: SELECTION }),
+      ).rejects.toMatchObject({ constraint: 'environment_unknown' })
+      await expect(
+        storage.orgSyncs.start({ envId: 'nope', kind: 'manual', ownerId: null }),
+      ).rejects.toMatchObject({ constraint: 'environment_unknown' })
+      await expect(
+        storage.trackedComponents.upsert(component('nope', 'A')),
+      ).rejects.toMatchObject({ constraint: 'environment_unknown' })
+      expect(await storage.trackingSettings.list()).toEqual([])
+    })
+
+    it('stores the Sync_Point and tracked components per environment', async () => {
+      const dev = await env()
+      const qa = await env('Qa')
+      const point = { envId: dev.id, auditAt: '2025-01-05T00:00:00.000Z', auditId: '0Ym1', syncedAt: 'S1' }
+      await storage.trackingSyncPoints.save(point)
+      expect(await storage.trackingSyncPoints.get(dev.id)).toEqual(point)
+      expect(await storage.trackingSyncPoints.get(qa.id)).toBeNull()
+
+      const a = component(dev.id, 'A')
+      const b = component(dev.id, 'B')
+      await storage.trackedComponents.upsert(b)
+      await storage.trackedComponents.upsert(a)
+      await storage.trackedComponents.upsert(component(qa.id, 'A'))
+      const b2 = component(dev.id, 'B', { lastModified: 'L2', lastCommit: 'c2', paths: ['classes/B.cls'] })
+      await storage.trackedComponents.upsert(b2)
+      expect(await storage.trackedComponents.list(dev.id)).toEqual([a, b2])
+      expect(await storage.trackedComponents.get(qa.id, 'ApexClass:A')).toEqual(component(qa.id, 'A'))
+
+      await storage.trackedComponents.remove(dev.id, 'ApexClass:A')
+      expect((await storage.trackedComponents.list(dev.id)).map((c) => c.changeId)).toEqual(['ApexClass:B'])
+      expect(await storage.trackedComponents.list(qa.id)).toHaveLength(1)
+    })
+
+    it('allows one running Sync per environment (R9.7)', async () => {
+      const dev = await env()
+      const qa = await env('Qa')
+      const first = await storage.orgSyncs.start({ envId: dev.id, kind: 'initial', ownerId: 'owner-1' })
+      expect(first).toMatchObject({
+        envId: dev.id,
+        kind: 'initial',
+        status: 'running',
+        changedCount: 0,
+        deletedCount: 0,
+        unmappedSections: [],
+        commitSha: null,
+        errorMessage: null,
+        ownerId: 'owner-1',
+        finishedAt: null,
+      })
+      const error = await storage.orgSyncs
+        .start({ envId: dev.id, kind: 'manual', ownerId: 'owner-2' })
+        .catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(StorageConstraintError)
+      expect(error).toMatchObject({ constraint: 'sync_running' })
+      expect(await storage.orgSyncs.running(dev.id)).toEqual(first)
+
+      // Another environment can sync in parallel.
+      const other = await storage.orgSyncs.start({ envId: qa.id, kind: 'scheduled', ownerId: 'owner-2' })
+      expect((await storage.orgSyncs.listRunning()).map((s) => s.id)).toEqual([first.id, other.id])
+
+      // Once finished, a new Sync may start.
+      await storage.orgSyncs.finish(first.id, OK)
+      expect(await storage.orgSyncs.running(dev.id)).toBeNull()
+      const next = await storage.orgSyncs.start({ envId: dev.id, kind: 'full', ownerId: null })
+      expect(next.status).toBe('running')
+    })
+
+    it('finishes a running Sync once, applying its commit in the same write', async () => {
+      const dev = await env()
+      await storage.trackedComponents.upsert(component(dev.id, 'Old'))
+      const sync = await storage.orgSyncs.start({ envId: dev.id, kind: 'manual', ownerId: 'o' })
+      const { envId: _envId, ...fresh } = component(dev.id, 'New', { lastCommit: 'abc123' })
+      const finished = await storage.orgSyncs.finish(sync.id, OK, {
+        upsert: [fresh],
+        remove: ['ApexClass:Old'],
+        syncPoint: { auditAt: 'A1', auditId: 'id1', syncedAt: 'S1' },
+      })
+      expect(finished).toMatchObject({ ...OK, id: sync.id, kind: 'manual', ownerId: 'o' })
+      expect(finished!.finishedAt).not.toBeNull()
+      expect(await storage.orgSyncs.get(sync.id)).toEqual(finished)
+      expect(await storage.trackedComponents.list(dev.id)).toEqual([
+        component(dev.id, 'New', { lastCommit: 'abc123' }),
+      ])
+      expect(await storage.trackingSyncPoints.get(dev.id)).toEqual({
+        envId: dev.id,
+        auditAt: 'A1',
+        auditId: 'id1',
+        syncedAt: 'S1',
+      })
+
+      // A second finish (for example after the startup sweep) writes nothing.
+      expect(
+        await storage.orgSyncs.finish(
+          sync.id,
+          { ...OK, status: 'failed', errorMessage: 'late' },
+          { upsert: [], remove: ['ApexClass:New'], syncPoint: { auditAt: 'A2', auditId: 'id2', syncedAt: 'S2' } },
+        ),
+      ).toBeNull()
+      expect(await storage.orgSyncs.get(sync.id)).toEqual(finished)
+      expect(await storage.trackedComponents.list(dev.id)).toHaveLength(1)
+      expect((await storage.trackingSyncPoints.get(dev.id))?.auditAt).toBe('A1')
+      expect(await storage.orgSyncs.finish('missing', OK)).toBeNull()
+    })
+
+    it('records a failed Sync with its error and lists recent Syncs newest first', async () => {
+      const dev = await env()
+      const ids: string[] = []
+      for (let i = 0; i < 3; i++) {
+        const sync = await storage.orgSyncs.start({ envId: dev.id, kind: 'scheduled', ownerId: null })
+        ids.push(sync.id)
+        await storage.orgSyncs.finish(sync.id, {
+          status: 'failed',
+          changedCount: 0,
+          deletedCount: 0,
+          unmappedSections: [],
+          commitSha: null,
+          errorMessage: `boom ${i}`,
+        })
+      }
+      const recent = await storage.orgSyncs.listRecent(dev.id)
+      expect(recent.map((s) => s.id)).toEqual([...ids].reverse())
+      expect(recent[0]).toMatchObject({ status: 'failed', errorMessage: 'boom 2', commitSha: null })
+      expect((await storage.orgSyncs.listRecent(dev.id, 2)).map((s) => s.id)).toEqual([ids[2], ids[1]])
+      expect(await storage.orgSyncs.listRecent(dev.id, 0)).toHaveLength(1)
+      expect(await storage.orgSyncs.listRunning()).toEqual([])
+    })
+
+    it('deletes an environment history but keeps its settings, refusing while a Sync runs', async () => {
+      const dev = await env()
+      const qa = await env('Qa')
+      await storage.trackingSettings.save({ envId: dev.id, enabled: true, intervalMinutes: 15, selection: SELECTION })
+      await storage.trackingSyncPoints.save({ envId: dev.id, auditAt: 'A', auditId: 'i', syncedAt: 'S' })
+      await storage.trackedComponents.upsert(component(dev.id, 'A'))
+      await storage.trackedComponents.upsert(component(qa.id, 'A'))
+      const running = await storage.orgSyncs.start({ envId: dev.id, kind: 'manual', ownerId: null })
+
+      await expect(storage.trackingHistory.deleteAllForEnv(dev.id)).rejects.toMatchObject({
+        constraint: 'sync_running',
+      })
+      expect(await storage.trackedComponents.list(dev.id)).toHaveLength(1)
+
+      await storage.orgSyncs.finish(running.id, OK)
+      await storage.trackingHistory.deleteAllForEnv(dev.id)
+      expect(await storage.trackingSyncPoints.get(dev.id)).toBeNull()
+      expect(await storage.trackedComponents.list(dev.id)).toEqual([])
+      expect(await storage.orgSyncs.listRecent(dev.id)).toEqual([])
+      expect(await storage.trackingSettings.get(dev.id)).not.toBeNull()
+      expect(await storage.trackedComponents.list(qa.id)).toHaveLength(1)
+    })
+
+    it('returns tracking copies that callers cannot use to change stored state', async () => {
+      const dev = await env()
+      const saved = await storage.trackingSettings.save({
+        envId: dev.id,
+        enabled: true,
+        intervalMinutes: 15,
+        selection: SELECTION,
+      })
+      saved.selection.types.push('Flow')
+      const stored = component(dev.id, 'A')
+      await storage.trackedComponents.upsert(stored)
+      stored.paths.push('extra')
+      ;(await storage.trackedComponents.list(dev.id))[0].paths.push('more')
+      expect((await storage.trackingSettings.get(dev.id))?.selection).toEqual(SELECTION)
+      expect(await storage.trackedComponents.get(dev.id, 'ApexClass:A')).toEqual(component(dev.id, 'A'))
     })
   })
 

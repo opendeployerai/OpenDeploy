@@ -17,6 +17,8 @@ import type { IdempotencyBegin, IdempotencyRecord, StoredToolResult } from '../.
 import type { AgentJobPatch, AgentJobRecord, NewAgentJob } from '../../mcp/jobs/service'
 import type { ClientIdentity } from '../../mcp/tool'
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
+import type { SyncPoint } from '../org-history/plan'
+import type { TrackingSelection } from '../org-history/selection'
 import type { MonitorLeaseRecord } from '../deployments/monitor-lease'
 import type { ProjectLockHolder } from '../projects/lock'
 import type { DeploymentStatus, SourceChange, StepView } from '../deployment-types'
@@ -224,10 +226,13 @@ export type NewChatMessage = {
 export type Settings = {
   /** Recent_Changes_Window in days, 1 to 365 (Requirements 7.5, 7.6). */
   recentChangesWindowDays: number
+  /** "Show managed package components" in change lists (Requirement 7.6 of pipeline-project-ux-and-org-tracking). */
+  showManagedComponents: boolean
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = {
   recentChangesWindowDays: 30,
+  showManagedComponents: false,
 }
 
 /** Per-project Git settings, cached so the UI need not run Git on every render. */
@@ -570,5 +575,148 @@ export interface AgentStorage {
   }
 }
 
-/** The Storage_Interface: the core namespaces plus the agent namespaces. */
-export interface Storage extends CoreStorage, AgentStorage {}
+// --- Org history tracking (pipeline-project-ux-and-org-tracking, migration 5) ---
+
+export type { TrackingSelection }
+
+/** Interval bounds in minutes between scheduled Syncs (R10.1). */
+export const TRACKING_INTERVAL_MIN_MINUTES = 5
+export const TRACKING_INTERVAL_MAX_MINUTES = 1440
+
+/** One Environment's tracking settings (`tracking_settings`, R9.9). */
+export type TrackingSettings = {
+  envId: string
+  enabled: boolean
+  /** 5 to 1,440 (R10.1). */
+  intervalMinutes: number
+  selection: TrackingSelection
+  /** When the scheduler last checked the Environment, or null before the first check. */
+  lastCheckAt: string | null
+  updatedAt: string
+}
+
+/** The Audit_Trail part of an Environment's Sync_Point (`tracking_sync_points`). */
+export type StoredSyncPoint = Omit<SyncPoint, 'lastModified'> & { envId: string }
+
+/** One Tracked_Component stored on the History_Branch (`tracked_components`). */
+export type TrackedComponent = {
+  envId: string
+  /** `Type:FullName`. */
+  changeId: string
+  lastModified: string
+  /** Retrieve-relative paths of the component's files in the worktree. */
+  paths: string[]
+  /** The History_Branch commit that last wrote the component. */
+  lastCommit: string
+}
+
+export type OrgSyncKind = 'scheduled' | 'manual' | 'full' | 'pre_compare' | 'initial'
+export type OrgSyncStatus = 'running' | 'succeeded' | 'failed'
+
+/** One Sync record (`org_syncs`, R9.9). */
+export type OrgSync = {
+  id: string
+  envId: string
+  kind: OrgSyncKind
+  status: OrgSyncStatus
+  changedCount: number
+  deletedCount: number
+  unmappedSections: string[]
+  commitSha: string | null
+  errorMessage: string | null
+  /** The process that runs the Sync (the Monitor_Lease owner id), for the startup sweep. */
+  ownerId: string | null
+  startedAt: string
+  finishedAt: string | null
+}
+
+/** How a Sync ended, written by `orgSyncs.finish`. */
+export type OrgSyncOutcome = {
+  status: Exclude<OrgSyncStatus, 'running'>
+  changedCount: number
+  deletedCount: number
+  unmappedSections: string[]
+  commitSha: string | null
+  errorMessage: string | null
+}
+
+/**
+ * Tracking rows `orgSyncs.finish` writes in the same transaction as the
+ * outcome, so the Sync_Point and tracked components only move when the Sync
+ * record does (R10.8, R10.9).
+ */
+export type OrgSyncCommit = {
+  upsert: Omit<TrackedComponent, 'envId'>[]
+  /** Change ids whose `tracked_components` rows are deleted. */
+  remove: string[]
+  /** Replaces the Sync_Point; null leaves it unchanged. */
+  syncPoint: Omit<StoredSyncPoint, 'envId'> | null
+}
+
+/** Default and maximum page sizes for `orgSyncs.listRecent`. */
+export const ORG_SYNCS_RECENT_DEFAULT = 20
+export const ORG_SYNCS_RECENT_MAX = 100
+
+export interface TrackingStorage {
+  trackingSettings: {
+    get(envId: string): Promise<TrackingSettings | null>
+    /** Every Environment with settings, ordered by env id. */
+    list(): Promise<TrackingSettings[]>
+    /**
+     * Upsert. Keeps `lastCheckAt`. Throws StorageConstraintError
+     * `environment_unknown` or `tracking_interval_range`.
+     */
+    save(input: {
+      envId: string
+      enabled: boolean
+      intervalMinutes: number
+      selection: TrackingSelection
+    }): Promise<TrackingSettings>
+    /** Records a scheduler check. No-op when the Environment has no settings. */
+    setLastCheck(envId: string, at: string): Promise<void>
+  }
+  trackingSyncPoints: {
+    get(envId: string): Promise<StoredSyncPoint | null>
+    /** Upsert. Throws StorageConstraintError `environment_unknown`. */
+    save(point: StoredSyncPoint): Promise<void>
+  }
+  trackedComponents: {
+    /** One Environment's components, ordered by change id. */
+    list(envId: string): Promise<TrackedComponent[]>
+    get(envId: string, changeId: string): Promise<TrackedComponent | null>
+    /** Upsert keyed by (env, change id). Throws StorageConstraintError `environment_unknown`. */
+    upsert(component: TrackedComponent): Promise<void>
+    remove(envId: string, changeId: string): Promise<void>
+  }
+  orgSyncs: {
+    /**
+     * Inserts a `running` Sync. Throws StorageConstraintError `sync_running`
+     * when the Environment already has one (R9.7), or `environment_unknown`.
+     */
+    start(input: { envId: string; kind: OrgSyncKind; ownerId: string | null }): Promise<OrgSync>
+    /**
+     * Compare-and-set from `running`: writes the outcome and `finishedAt`, and
+     * applies `commit` in the same transaction. Returns null, writing nothing,
+     * when the Sync does not exist or is no longer running.
+     */
+    finish(id: string, outcome: OrgSyncOutcome, commit?: OrgSyncCommit): Promise<OrgSync | null>
+    get(id: string): Promise<OrgSync | null>
+    /** The Environment's running Sync, if any. */
+    running(envId: string): Promise<OrgSync | null>
+    /** Newest first; `limit` defaults to 20 and is clamped to 1 to 100. */
+    listRecent(envId: string, limit?: number): Promise<OrgSync[]>
+    /** Every running Sync, oldest first, for the startup sweep. */
+    listRunning(): Promise<OrgSync[]>
+  }
+  trackingHistory: {
+    /**
+     * Deletes the Environment's Sync_Point, tracked components, and Sync
+     * records, keeping its settings (R9.8). Throws StorageConstraintError
+     * `sync_running` when a Sync is running for it, deleting nothing.
+     */
+    deleteAllForEnv(envId: string): Promise<void>
+  }
+}
+
+/** The Storage_Interface: the core namespaces plus the agent and tracking namespaces. */
+export interface Storage extends CoreStorage, AgentStorage, TrackingStorage {}

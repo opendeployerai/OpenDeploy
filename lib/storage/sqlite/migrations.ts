@@ -540,9 +540,94 @@ const MIGRATION_4_SQL = [
   MIGRATION_4_COORDINATION_SQL,
 ].join('\n')
 
+// Migration 5, pipeline graph part (pipeline-project-ux-and-org-tracking,
+// R2.1, R2.6): each stage gets a Stage_Type and a Destination_Stage. The data
+// step converts existing linear pipelines exactly as `fromLinear` in
+// lib/pipeline/graph.ts does: within each pipeline, a stage promotes into the
+// stage at the next position; the last stage is production, the first build,
+// and the ones between test. A one-stage pipeline is a single production stage.
+// Positions are unique per pipeline (pipeline_stages_position), so "next
+// position" is well defined.
+const MIGRATION_5_PIPELINE_GRAPH_SQL = `
+alter table pipeline_stages add column stage_type text not null default 'test'
+  check (stage_type in ('build', 'test', 'production'));
+alter table pipeline_stages add column destination_stage_id text references pipeline_stages(id);
+
+update pipeline_stages set
+  destination_stage_id = (
+    select n.id from pipeline_stages n
+    where n.pipeline_id = pipeline_stages.pipeline_id and n.position > pipeline_stages.position
+    order by n.position limit 1
+  ),
+  stage_type = case
+    when not exists (
+      select 1 from pipeline_stages n
+      where n.pipeline_id = pipeline_stages.pipeline_id and n.position > pipeline_stages.position
+    ) then 'production'
+    when not exists (
+      select 1 from pipeline_stages p
+      where p.pipeline_id = pipeline_stages.pipeline_id and p.position < pipeline_stages.position
+    ) then 'build'
+    else 'test'
+  end;
+`
+
+// Migration 5, org tracking part (R9.7, R9.9): per-Environment Org_Tracking
+// settings, the Audit_Trail sync point, the tracked components and their last
+// commit, and the Sync records. At most one Sync runs per Environment.
+const MIGRATION_5_TRACKING_SQL = `
+create table tracking_settings (
+  env_id text primary key references environments(id),
+  enabled integer not null check (enabled in (0, 1)),
+  interval_minutes integer not null check (interval_minutes between 5 and 1440),
+  selection_json text not null check (json_valid(selection_json)),
+  last_check_at text,
+  updated_at text not null
+);
+
+-- audit_at is the CreatedDate of the newest processed Audit_Entry; audit_id
+-- breaks ties at the same CreatedDate.
+create table tracking_sync_points (
+  env_id text primary key references environments(id),
+  audit_at text,
+  audit_id text,
+  synced_at text not null
+);
+
+-- change_id is Type:FullName; paths_json lists retrieve-relative paths in the worktree.
+create table tracked_components (
+  env_id text not null references environments(id),
+  change_id text not null,
+  last_modified text not null,
+  paths_json text not null check (json_type(paths_json) = 'array'),
+  last_commit text not null,
+  primary key (env_id, change_id)
+);
+
+create table org_syncs (
+  id text primary key,
+  env_id text not null references environments(id),
+  kind text not null check (kind in ('scheduled', 'manual', 'full', 'pre_compare', 'initial')),
+  status text not null check (status in ('running', 'succeeded', 'failed')),
+  changed_count integer not null default 0,
+  deleted_count integer not null default 0,
+  unmapped_sections_json text not null default '[]' check (json_type(unmapped_sections_json) = 'array'),
+  commit_sha text,
+  error_message text,
+  owner_id text,
+  started_at text not null,
+  finished_at text
+);
+-- One running Sync per Environment.
+create unique index org_syncs_one_active on org_syncs (env_id) where status = 'running';
+`
+
+const MIGRATION_5_SQL = [MIGRATION_5_PIPELINE_GRAPH_SQL, MIGRATION_5_TRACKING_SQL].join('\n')
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial_schema', sql: MIGRATION_1_SQL },
   { version: 2, name: 'local_projects', sql: MIGRATION_2_SQL },
   { version: 3, name: 'version_control', sql: MIGRATION_3_SQL },
   { version: 4, name: 'mcp_server', sql: MIGRATION_4_SQL },
+  { version: 5, name: 'pipeline_graph_and_org_tracking', sql: MIGRATION_5_SQL },
 ]

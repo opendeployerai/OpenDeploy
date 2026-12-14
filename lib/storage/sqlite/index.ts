@@ -50,7 +50,9 @@ import {
   type MergeResult,
   type PipelineRunStatus,
   type StageStatusValue,
+  type StageType,
 } from '../../pipeline/types'
+import { reorderedStageGraph, resolveStageGraph } from '../stage-graph'
 import {
   DEFAULT_SETTINGS,
   type NewPipelineRun,
@@ -83,11 +85,13 @@ import {
   type Storage,
   type TestFailure,
   type TestLevel,
+  type TrackingStorage,
   type ValidationOutcome,
   type ValidationStatus,
 } from '../types'
 import { redactGitText, redactRemoteUrl } from '../../git/redact'
 import { SqliteAgentStore } from './agent'
+import { SqliteTrackingStore } from './tracking'
 import { migrate, openDatabase } from './migrate'
 import { MIGRATIONS } from './migrations'
 
@@ -365,6 +369,8 @@ type StageRow = {
   environment_id: string
   env_branch: string
   auto_validate: number
+  stage_type: StageType
+  destination_stage_id: string | null
 }
 
 type PromotionRow = {
@@ -441,6 +447,8 @@ function toPipeline(row: PipelineRow, stages: StageRow[]): Pipeline {
       environmentId: stage.environment_id,
       envBranch: stage.env_branch,
       autoValidate: Number(stage.auto_validate) === 1,
+      stageType: stage.stage_type,
+      destinationStageId: stage.destination_stage_id,
     })),
   }
 }
@@ -647,6 +655,21 @@ export class SqliteStorage implements Storage {
   readonly monitorLease: AgentStorage['monitorLease'] = this.agent.monitorLease
   readonly projectLocks: AgentStorage['projectLocks'] = this.agent.projectLocks
   readonly sampleJobs: AgentStorage['sampleJobs'] = this.agent.sampleJobs
+
+  // Org history tracking namespaces (migration 5), implemented in ./tracking.ts.
+  private readonly tracking = new SqliteTrackingStore({
+    one: (sql, ...params) => this.one(sql, ...params),
+    all: (sql, ...params) => this.all(sql, ...params),
+    run: (sql, ...params) => this.run(sql, ...params),
+    transaction: (fn) => this.transaction(fn),
+    timestamp: () => this.timestamp(),
+    newId: () => this.newId(),
+  })
+  readonly trackingSettings: TrackingStorage['trackingSettings'] = this.tracking.trackingSettings
+  readonly trackingSyncPoints: TrackingStorage['trackingSyncPoints'] = this.tracking.trackingSyncPoints
+  readonly trackedComponents: TrackingStorage['trackedComponents'] = this.tracking.trackedComponents
+  readonly orgSyncs: TrackingStorage['orgSyncs'] = this.tracking.orgSyncs
+  readonly trackingHistory: TrackingStorage['trackingHistory'] = this.tracking.trackingHistory
 
   constructor(options: SqliteStorageOptions) {
     this.now = options.now ?? (() => new Date())
@@ -1570,15 +1593,21 @@ export class SqliteStorage implements Storage {
         const existing = existingRow ? this.pipelineFor(existingRow) : null
         // Same id order as MemoryStorage: the pipeline, then each new stage.
         const pipelineId = existing?.id ?? this.newId()
+        const ids = input.stages.map(
+          (stage) => existing?.stages.find((s) => s.environmentId === stage.environmentId)?.id ?? this.newId(),
+        )
+        const graph = resolveStageGraph(input.stages, ids)
         const stages = input.stages.map((stage, position) => ({
-          id:
-            existing?.stages.find((s) => s.environmentId === stage.environmentId)?.id ??
-            this.newId(),
+          id: ids[position],
           position,
           environmentId: stage.environmentId,
           envBranch: stage.envBranch,
           autoValidate: stage.autoValidate ?? false,
+          ...graph[position],
         }))
+        // A stage may promote into one inserted after it; check the
+        // destination_stage_id references when the transaction commits.
+        this.db.exec('PRAGMA defer_foreign_keys = ON')
         if (existing) {
           this.run('UPDATE pipelines SET main_branch = ? WHERE id = ?', input.mainBranch, pipelineId)
           this.run('DELETE FROM pipeline_stages WHERE pipeline_id = ?', pipelineId)
@@ -1596,14 +1625,17 @@ export class SqliteStorage implements Storage {
         for (const stage of stages) {
           try {
             this.run(
-              `INSERT INTO pipeline_stages (id, pipeline_id, position, environment_id, env_branch, auto_validate)
-               VALUES (?, ?, ?, ?, ?, ?)`,
+              `INSERT INTO pipeline_stages
+                 (id, pipeline_id, position, environment_id, env_branch, auto_validate, stage_type, destination_stage_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
               stage.id,
               pipelineId,
               stage.position,
               stage.environmentId,
               stage.envBranch,
               stage.autoValidate ? 1 : 0,
+              stage.stageType,
+              stage.destinationStageId,
             )
           } catch (error) {
             throw stageConstraintError(error, stage.envBranch)
@@ -1645,9 +1677,17 @@ export class SqliteStorage implements Storage {
         }
         // Move every stage to a negative position first so the
         // pipeline_stages_position unique index never sees two equal positions.
+        const graph = reorderedStageGraph(pipeline.stages, orderedStageIds)
         this.run('UPDATE pipeline_stages SET position = -1 - position WHERE pipeline_id = ?', pipelineId)
         orderedStageIds.forEach((id, position) => {
-          this.run('UPDATE pipeline_stages SET position = ? WHERE id = ?', position, id)
+          const { stageType, destinationStageId } = graph.get(id)!
+          this.run(
+            'UPDATE pipeline_stages SET position = ?, stage_type = ?, destination_stage_id = ? WHERE id = ?',
+            position,
+            stageType,
+            destinationStageId,
+            id,
+          )
         })
         return this.pipelineFor(this.pipelineRowById(pipelineId))
       }),

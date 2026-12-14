@@ -4,6 +4,10 @@
 // layer can all share them. Every read and write of these records goes through
 // the Storage_Interface (R2.5).
 
+import type { StageType } from './graph'
+
+export type { StageType } from './graph'
+
 // --- User stories (lib/pipeline/stories.ts) ---------------------------------
 
 /** A `Type:FullName` component id. */
@@ -38,6 +42,10 @@ export type PipelineStage = {
   envBranch: string
   /** Per-stage auto-validate flag, off by default (R18.2). */
   autoValidate: boolean
+  /** Build, Test, or Production; `production` exactly on the Production_Stage (R2.1, R2.5). */
+  stageType: StageType
+  /** The stage this one promotes into; null only for the Production_Stage (R2.1). */
+  destinationStageId: string | null
 }
 
 export type Pipeline = {
@@ -51,11 +59,28 @@ export type Pipeline = {
   stages: PipelineStage[]
 }
 
-/** One stage as supplied to `pipelines.save`, in order; storage assigns ids and positions. */
+/**
+ * One stage as supplied to `pipelines.save`, in order; storage assigns ids and
+ * positions (the index in the list).
+ *
+ * New stages have no id yet, so a stage names its Destination_Stage by that
+ * stage's `environmentId`, which is unique within a pipeline and is also the
+ * key `save` uses to keep existing stage ids. Storage resolves it to
+ * `destinationStageId`.
+ *
+ * Both graph fields are optional so linear callers keep working: an omitted
+ * `destinationEnvironmentId` means the stage at the next index (none for the
+ * last stage), and an omitted `stageType` means `production` for a stage
+ * without a destination, `build` for the first stage, and `test` otherwise.
+ * For a list that omits both, the result equals `fromLinear` (R2.6).
+ */
 export type NewStage = {
   environmentId: string
   envBranch: string
   autoValidate?: boolean
+  stageType?: StageType
+  /** The `environmentId` of the stage this one promotes into; null for the Production_Stage. */
+  destinationEnvironmentId?: string | null
 }
 
 // --- Promotions (lib/pipeline/promotion-runner.ts) --------------------------

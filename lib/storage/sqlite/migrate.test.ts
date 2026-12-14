@@ -12,6 +12,7 @@ import {
 } from './migrate'
 import { SqliteStorage } from './index'
 import { MIGRATIONS, type Migration } from './migrations'
+import { fromLinear, validatePipelineGraph, type StageNode, type StageType } from '../../pipeline/graph'
 
 let dir: string
 let dbPath: string
@@ -69,8 +70,8 @@ describe('migrate', () => {
     const db = openTracked()
     const result = migrate(db, MIGRATIONS)
 
-    expect(result).toEqual({ applied: [1, 2, 3, 4], version: 4 })
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4])
+    expect(result).toEqual({ applied: [1, 2, 3, 4, 5], version: 5 })
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5])
     expect(tableNames(db)).toEqual(
       expect.arrayContaining([
         'conversations',
@@ -84,7 +85,7 @@ describe('migrate', () => {
         'settings',
       ]),
     )
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 4 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 5 })
   })
 
   it('migration 3 adds project_git with defaults and cascades it on project removal', () => {
@@ -306,7 +307,7 @@ describe('migrate', () => {
       `INSERT INTO projects (id, mode, label, root, default_package_dir, version_control, created_at)
        VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', 1, '2026-01-01T00:00:00Z')`,
     ).run()
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3, 4], version: 4 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3, 4, 5], version: 5 })
     expect(db.prepare("SELECT version_control FROM projects WHERE id = 'p1'").get()).toEqual({
       version_control: 1,
     })
@@ -355,7 +356,7 @@ describe('migrate', () => {
     ).run()
 
     const storage = new SqliteStorage({ db })
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5])
     expect(
       db
         .prepare(
@@ -457,9 +458,9 @@ describe('migrate', () => {
       return row ? Number(row.seq) : undefined
     }
 
-    it('a new database applies versions 1 to 4 and creates every agent table', () => {
+    it('a new database applies every version and creates every agent table', () => {
       const db = openTracked()
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [1, 2, 3, 4], version: 4 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [1, 2, 3, 4, 5], version: 5 })
       expect(tableNames(db)).toEqual(expect.arrayContaining(AGENT_TABLES))
     })
 
@@ -473,7 +474,7 @@ describe('migrate', () => {
       ).run(T)
       db.prepare("INSERT INTO settings (key, value) VALUES ('recentChangesWindowDays', '30')").run()
 
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [4], version: 4 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [4, 5], version: 5 })
       expect(db.prepare("SELECT name, status FROM deployments WHERE id = 'd1'").get()).toEqual({
         name: 'First',
         status: 'draft',
@@ -569,6 +570,103 @@ describe('migrate', () => {
     })
   })
 
+  describe('migration 5 (pipeline_graph_and_org_tracking)', () => {
+    const T = '2026-01-01T00:00:00Z'
+
+    // R2.6: an existing linear pipeline upgrades to the graph `fromLinear` makes of it.
+    it('upgrades version-4 linear pipelines to valid graphs equal to fromLinear', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS.filter((m) => m.version <= 4))
+      const project = db.prepare(
+        `INSERT INTO projects (id, mode, label, root, default_package_dir, created_at)
+         VALUES (?, 'cli', ?, ?, 'force-app', ?)`,
+      )
+      const pipeline = db.prepare('INSERT INTO pipelines (id, project_id, created_at) VALUES (?, ?, ?)')
+      const stage = db.prepare(
+        `INSERT INTO pipeline_stages (id, pipeline_id, position, environment_id, env_branch)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      for (const p of ['p1', 'p2', 'p3']) {
+        project.run(p, `Label ${p}`, `/work/${p}`, T)
+        pipeline.run(`pl-${p}`, p, T)
+      }
+      // Multi-stage, with position gaps, inserted out of position order.
+      stage.run('m-qa', 'pl-p1', 7, 'qa', 'qa')
+      stage.run('m-dev', 'pl-p1', 0, 'dev', 'dev1')
+      stage.run('m-prod', 'pl-p1', 12, 'prod', 'main')
+      stage.run('m-int', 'pl-p1', 3, 'int', 'int')
+      // Single stage.
+      stage.run('s-prod', 'pl-p2', 0, 'prod', 'main')
+      // Two stages.
+      stage.run('t-prod', 'pl-p3', 5, 'prod', 'main')
+      stage.run('t-dev', 'pl-p3', 2, 'dev', 'dev1')
+
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [5], version: 5 })
+
+      const read = db.prepare(
+        `SELECT id, position, destination_stage_id, stage_type FROM pipeline_stages
+         WHERE pipeline_id = ? ORDER BY position`,
+      )
+      const expected: Record<string, string[]> = {
+        'pl-p1': ['m-dev', 'm-int', 'm-qa', 'm-prod'],
+        'pl-p2': ['s-prod'],
+        'pl-p3': ['t-dev', 't-prod'],
+      }
+      for (const [pipelineId, ids] of Object.entries(expected)) {
+        const rows = read.all(pipelineId) as {
+          id: string
+          position: number
+          destination_stage_id: string | null
+          stage_type: StageType
+        }[]
+        const graph: StageNode[] = rows.map((r) => ({
+          id: r.id,
+          position: Number(r.position),
+          destinationStageId: r.destination_stage_id,
+          stageType: r.stage_type,
+        }))
+        expect(graph.map((s) => s.id), pipelineId).toEqual(ids)
+        expect(graph, pipelineId).toEqual(fromLinear(graph.map(({ id, position }) => ({ id, position }))))
+        expect(validatePipelineGraph(graph), pipelineId).toEqual([])
+      }
+      expect(read.all('pl-p1').map((r) => (r as { stage_type: string }).stage_type)).toEqual([
+        'build',
+        'test',
+        'test',
+        'production',
+      ])
+      expect(read.all('pl-p2')).toEqual([
+        { id: 's-prod', position: 0, destination_stage_id: null, stage_type: 'production' },
+      ])
+      expect(read.all('pl-p3')).toEqual([
+        { id: 't-dev', position: 2, destination_stage_id: 't-prod', stage_type: 'build' },
+        { id: 't-prod', position: 5, destination_stage_id: null, stage_type: 'production' },
+      ])
+    })
+
+    it('creates the org tracking tables and allows one running sync per environment', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      expect(tableNames(db)).toEqual(
+        expect.arrayContaining(['org_syncs', 'tracked_components', 'tracking_settings', 'tracking_sync_points']),
+      )
+      expect(
+        db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'org_syncs_one_active'").get(),
+      ).toEqual({ name: 'org_syncs_one_active' })
+
+      db.prepare(
+        `INSERT INTO environments (id, username, label, org_type, position, mode, created_at)
+         VALUES ('dev', 'dev@example.com', 'Dev', 'sandbox', 0, 'cli', ?)`,
+      ).run(T)
+      const sync = db.prepare(
+        "INSERT INTO org_syncs (id, env_id, kind, status, started_at) VALUES (?, 'dev', 'manual', ?, ?)",
+      )
+      sync.run('o1', 'running', T)
+      expect(() => sync.run('o2', 'running', T)).toThrow(/UNIQUE constraint failed/)
+      sync.run('o3', 'succeeded', T)
+    })
+  })
+
   it('rolls back a failing migration and keeps the last applied version', () => {
     const db = openTracked()
     const migrations: Migration[] = [
@@ -613,6 +711,6 @@ describe('migrate', () => {
 
     expect(() => migrate(db, MIGRATIONS)).toThrow(DatabaseTooNewError)
     expect(() => migrate(db, MIGRATIONS)).toThrow(/newer version of OpenDeploy/)
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 99])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 99])
   })
 })

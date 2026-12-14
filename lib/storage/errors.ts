@@ -18,6 +18,8 @@ export type StorageConstraint =
   | 'pipeline_environment_duplicate'
   | 'pipeline_branch_duplicate'
   | 'pipeline_branch_reserved'
+  /** A stage's `destinationEnvironmentId` names no stage of the same save (pipeline graph, R2.1). */
+  | 'pipeline_destination_unknown'
   | 'promotion_active'
   | 'deployment_unknown'
   | 'pipeline_run_unknown'
@@ -30,6 +32,13 @@ export type StorageConstraint =
   | 'agent_job_exists'
   /** A value broke a CHECK on an agent table (lengths, JSON shape, size caps). */
   | 'agent_value_invalid'
+  // Org history tracking tables (migration 5).
+  /** A Sync is already running for the Environment (R9.7). */
+  | 'sync_running'
+  /** Tracking interval outside 5 to 1,440 minutes (R10.1). */
+  | 'tracking_interval_range'
+  /** A tracking value has the wrong shape (selection, paths, counts, kind). */
+  | 'tracking_value_invalid'
 
 export class StorageConstraintError extends Error {
   constructor(
