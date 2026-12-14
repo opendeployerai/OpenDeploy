@@ -32,6 +32,8 @@ export const ALLOWED_SUBCOMMANDS = [
   // Read-only history and remote inspection/configuration.
   'log',
   'remote',
+  // Reads one file at HEAD for the Source_Viewer diff (`show HEAD:./<path>`).
+  'show',
   // Used by the pipeline engine (Part 2b): promotion merges, ancestry checks, internal worktrees.
   'merge',
   'merge-base',

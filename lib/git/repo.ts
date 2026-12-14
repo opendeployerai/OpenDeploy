@@ -187,6 +187,31 @@ export async function diffFile(root: string, file: string, opts: { staged: boole
   return res.ok ? ok(res.stdout) : fromGit(res)
 }
 
+/** Messages of `git show HEAD:<path>` when HEAD has no such file or there is no HEAD yet. */
+const NOT_AT_HEAD = /does not exist in|exists on disk, but not in|invalid object name|bad revision|unknown revision/i
+
+/**
+ * The text of one file at HEAD, from `git show HEAD:./<path>` (Source_Viewer diff baseline).
+ * `null` when the file is not in HEAD or the branch is unborn. The path is contained in the
+ * Project_Root and addressed relative to it, so a project inside a larger repository works.
+ */
+export async function readFileAtHead(root: string, file: string): Promise<RepoResult<string | null>> {
+  if (typeof file !== 'string' || file === '') return fail('invalid_path', 'A file path is empty.')
+  const base = path.resolve(root)
+  let resolved: string
+  try {
+    resolved = await resolveProjectPath(base, file)
+  } catch {
+    return fail('invalid_path', 'A file path is outside the project folder.')
+  }
+  const rel = path.relative(base, resolved).split(path.sep).join('/')
+  if (rel === '') return fail('invalid_path', 'Choose a file.')
+  const res = await git(root, ['show', `HEAD:./${rel}`])
+  if (res.ok) return ok(res.stdout)
+  if (res.error.kind === 'command_failed' && NOT_AT_HEAD.test(res.error.message)) return ok(null)
+  return fromGit(res)
+}
+
 /** `git diff <from> <to> [-- <paths>]` between two refs (compare and promotion review). */
 export async function diffRefs(root: string, from: string, to: string, paths?: string[]): Promise<RepoResult<string>> {
   if (!isSafeRef(from) || !isSafeRef(to)) return fail('invalid_ref', 'A ref to compare is not valid.')
