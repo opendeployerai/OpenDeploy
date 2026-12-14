@@ -196,6 +196,7 @@ describe('sample mode over MCP (R26)', () => {
       await call('list_environments', {})
       const changes = await call('list_changes', { environment: 'Dev' })
       const changeId: string = valueOf(changes).items?.[0]?.id ?? 'ApexClass:Missing'
+      await call('get_tracking_status', { environment: 'Dev' })
       await call('list_deployments', {})
       const created = await call('create_deployment', { name: 'MCP sample', target: 'QA', source: { environment: 'Dev' } })
       const deploymentId: string = valueOf(created).deploymentId ?? 'D_missing'

@@ -14,9 +14,11 @@ import { jobTools } from './jobs'
 import { pipelineTools } from './pipelines'
 import { projectTools } from './projects'
 import { storyTools } from './stories'
+import { trackingTools } from './tracking'
 
 export const TOOL_CATALOG: readonly AnyToolDefinition[] = [
   ...environmentTools,
+  ...trackingTools,
   ...deploymentTools,
   ...projectTools,
   ...gitTools,

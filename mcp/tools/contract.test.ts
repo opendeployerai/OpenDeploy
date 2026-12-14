@@ -29,6 +29,7 @@ import { SAMPLE_PROJECT_LABEL, SAMPLE_STORIES } from '@/lib/pipeline/sample'
 import { SAMPLE_RUN_DURATION_MS } from '@/lib/salesforce/sample-gateway'
 
 import { resetServiceAvailabilityForTests, setServiceAvailabilityForTests } from '../availability'
+import { JOB_STALE_MESSAGE } from '../jobs/fold'
 import { createTestHarness, type Json, type TestHarness, type ToolAnswer } from '../testing/harness'
 import { ANNOTATION_KEYS, type AnyToolDefinition } from '../tool'
 import { annotationsOf, CATALOG_TABLE } from './catalog-table'
@@ -133,11 +134,24 @@ async function settleJob(jobId: string): Promise<Json> {
   let view: Json = {}
   for (let i = 0; i < 120; i++) {
     view = okValue(await h.callTool('get_job', { jobId }), 'get_job').job as Json
-    if (view.status !== 'running') return view
+    if (view.status !== 'running' && !fakeStale(view)) return view
     await h.advance(RUN)
     await new Promise((resolve) => setTimeout(resolve, 500))
   }
   throw new Error(`job ${jobId} is still running: ${JSON.stringify(view)}`)
+}
+
+/**
+ * A job folded `failed` as stale while its run is still in flight here. The
+ * heartbeat renews every 5 s of real time, but settleJob moves the fake clock
+ * by RUN every 0.5 s, so a start that is slow on a loaded machine (still in the
+ * `starting` phase, nothing linked yet) passes JOB_STALE_MS of fake time and
+ * reads as stopped. The process is this one and is alive, so keep waiting:
+ * once the run links its Pipeline_Run, the fold follows that instead.
+ */
+function fakeStale(view: Json): boolean {
+  const error = view.error as Json | null
+  return view.status === 'failed' && typeof error?.message === 'string' && error.message.includes(JOB_STALE_MESSAGE)
 }
 
 const SETTLED_PROMOTION = ['completed', 'failed', 'canceled', 'conflict', 'blocked_merge']
@@ -155,11 +169,25 @@ async function settlePromotions(): Promise<void> {
   throw new Error(`promotions still in progress: ${active.join(', ')}`)
 }
 
-/** Calls a tool, waiting while a finishing job still holds the Project_Lock (project_busy). */
+/**
+ * Calls a tool, waiting while a finishing job still holds the Project_Lock (project_busy).
+ *
+ * Each refused retry is still an accepted mutating call for the per-session
+ * limiter (30 a minute), and the fake clock does not move while we wait, so on
+ * a loaded machine the retries alone can fill the window. A `rate_limited`
+ * from the mutation limit then moves the fake clock past the window, as the
+ * fixtures do between tools, and the wait goes on.
+ */
 async function callWhenFree(name: string, args: Json): Promise<ToolAnswer> {
   let answer = await h.callTool(name, args)
-  for (let i = 0; i < 40 && !answer.ok && answer.errorCode === 'project_busy'; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 500))
+  for (let i = 0; i < 40 && !answer.ok; i++) {
+    if (answer.errorCode === 'rate_limited' && answer.error.details.limit === 'mutations') {
+      await h.advance(((answer.error.details.retryAfterSeconds as number) + 1) * 1000)
+    } else if (answer.errorCode === 'project_busy') {
+      await new Promise((resolve) => setTimeout(resolve, 500))
+    } else {
+      break
+    }
     answer = await h.callTool(name, args)
   }
   return answer
@@ -231,7 +259,9 @@ const promotion = () =>
     // promotionId is linked once the runner has started the promotion, which can
     // be after the start window on a loaded machine; the settled job holds it.
     const settled = await settleJob(out.jobId as string)
-    return (out.promotionId ?? settled.promotionId) as string
+    const promotionId = out.promotionId ?? settled.promotionId
+    if (typeof promotionId !== 'string') throw new Error(`the US-0001 promotion job ended without a promotion: ${JSON.stringify(settled)}`)
+    return promotionId
   })
 
 // --- Fixtures ---------------------------------------------------------------------
@@ -256,6 +286,7 @@ const FIXTURES: Record<string, Fixture> = {
   // Environments and deployments.
   list_environments: { valid: async () => ({}) },
   list_changes: { valid: async () => ({ environment: 'Dev' }), notFound: () => ({ environment: UNKNOWN_ENV }) },
+  get_tracking_status: { valid: async () => ({ environment: 'Dev' }), notFound: () => ({ environment: UNKNOWN_ENV }) },
   list_deployments: { valid: async () => ({}) },
   get_deployment: {
     valid: async () => ({ deploymentId: (await worldDeployment()).deploymentId }),

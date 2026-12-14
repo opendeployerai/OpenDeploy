@@ -12,6 +12,7 @@ export type CatalogRow = { group: ToolGroup; cat: ToolCategory; rdio: string; ap
 export const CATALOG_TABLE: Record<string, CatalogRow> = {
   list_environments: { group: 'environment', cat: 'read', rdio: 'TFTF' },
   list_changes: { group: 'environment', cat: 'read', rdio: 'TFTT' },
+  get_tracking_status: { group: 'environment', cat: 'read', rdio: 'TFTF' },
   list_deployments: { group: 'deployment', cat: 'read', rdio: 'TFTF' },
   get_deployment: { group: 'deployment', cat: 'read', rdio: 'TFTF' },
   create_deployment: { group: 'deployment', cat: 'write-local', rdio: 'FFFF' },

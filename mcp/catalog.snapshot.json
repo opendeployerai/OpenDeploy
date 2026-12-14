@@ -2,6 +2,7 @@
   "tools": [
     "list_environments",
     "list_changes",
+    "get_tracking_status",
     "list_deployments",
     "get_deployment",
     "create_deployment",
