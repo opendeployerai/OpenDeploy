@@ -85,6 +85,29 @@ export async function promotionsAwaitingApproval(storage: Storage, projectId: st
   return ids
 }
 
+/**
+ * Every Pipeline_Run of the project, each with its derived `viewStatus` (R7.5).
+ * The stored `status` is kept so Stage_Status reads the stored value.
+ */
+export async function projectRunsWithView(
+  storage: Storage,
+  projectId: string,
+): Promise<(PipelineRun & { viewStatus: PipelineRunViewStatus })[]> {
+  const [promotions, approvals] = await Promise.all([
+    storage.promotions.list(projectId),
+    pendingPromotionApprovals(storage, projectId),
+  ])
+  const lists = await Promise.all(
+    promotions.map(async (promotion) =>
+      (await storage.pipelineRuns.listForPromotion(projectId, promotion.id)).map((run) => ({
+        ...run,
+        viewStatus: deriveRunStatus(run, promotion, approvals),
+      })),
+    ),
+  )
+  return lists.flat()
+}
+
 /** Pending Approval_Requests bound to some promotion of the project. */
 export async function pendingPromotionApprovals(storage: Storage, projectId: string): Promise<ApprovalRequest[]> {
   const pending = await storage.approvals.list({ status: ['pending'] })
