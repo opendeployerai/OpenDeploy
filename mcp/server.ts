@@ -50,7 +50,7 @@ import { TOOL_CATALOG } from './tools/index'
 // --- Constants -------------------------------------------------------------------
 
 export const SERVER_NAME = 'opendeploy'
-export const SERVER_VERSION = '0.1.0'
+export const SERVER_VERSION = '0.2.0'
 
 /** The protocol revisions the server supports, newest first (R1.7). */
 export const SUPPORTED_REVISIONS = ['2025-11-25', '2025-06-18'] as const
