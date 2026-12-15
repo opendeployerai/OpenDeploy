@@ -22,6 +22,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { getStorage, type Storage } from '../storage'
+import { startMigrationExecutor, stopMigrationExecutor } from '../data-migration/executor'
 import { startOrgOperationMonitor, stopOrgOperationMonitor } from '../orgs/operation-monitor'
 import { startJobMonitor, stopJobMonitor, type JobMonitor } from './job-monitor'
 
@@ -96,12 +97,14 @@ export function createLeaseKeeper(deps: LeaseKeeperDeps): LeaseKeeper {
   const ownerId = deps.ownerId ?? randomUUID()
   const pid = deps.pid ?? process.pid
   const log = deps.log ?? ((message, error) => console.error(`[monitor-lease] ${message}`, error ?? ''))
-  // The OrgOperationMonitor runs next to the Job_Monitor with the same lease gate (org-lifecycle R12.6).
+  // The OrgOperationMonitor (org-lifecycle R12.6) and the MigrationExecutor
+  // (bulk-data-migration R7.4, R8.5) run next to the Job_Monitor with the same lease gate.
   const startMonitor =
     deps.startMonitor ??
     (() => {
       const gated = { ...(deps.storage ? { storage: deps.storage } : {}), shouldTick: () => keeper.isOwner }
       startOrgOperationMonitor(gated)
+      startMigrationExecutor(gated)
       return startJobMonitor(gated)
     })
   const stopMonitor =
@@ -109,6 +112,7 @@ export function createLeaseKeeper(deps: LeaseKeeperDeps): LeaseKeeper {
     (() => {
       stopJobMonitor()
       stopOrgOperationMonitor()
+      stopMigrationExecutor()
     })
 
   const duties = new Map<string, Duty>()
