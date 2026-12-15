@@ -22,6 +22,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { resetConfigForTests } from '@/lib/config'
 import { SAMPLE_PROJECT_LABEL, seedSampleEnvironments, seedSampleGit } from '@/lib/pipeline/sample'
 import { resetOrgGatewayForTests } from '@/lib/salesforce'
+import { SAMPLE_DEV_HUB_USERNAME } from '@/lib/salesforce/sample-orgs'
 import { resetStorageForTests, setStorageForTests } from '@/lib/storage'
 import { MemoryStorage } from '@/lib/storage/memory'
 import { PROMPT_NAMES } from './prompts'
@@ -255,6 +256,17 @@ describe('sample mode over MCP (R26)', () => {
       await call('get_settings', {})
       await call('get_agent_access', {})
       await call('get_workflow_guide', {})
+
+      // Scratch orgs, with the sample Dev Hub (saved as Production) designated.
+      await storage.devHubs.set('sample', SAMPLE_DEV_HUB_USERNAME)
+      await call('get_dev_hub', {})
+      await call('list_scratch_orgs', {})
+      const scratch = await call('create_scratch_org', { alias: 'mcp-sample-scratch', idempotencyKey: 'e2e-create-1' })
+      expect(scratch, JSON.stringify(scratch)).toMatchObject({ ok: true })
+      await call('get_org_operation', { operationId: valueOf(scratch).operation?.id ?? 'op_missing' })
+      await call('push_to_scratch_org', { project, org: 'mcp-sample-scratch' })
+      await call('start_apex_tests', { org: 'mcp-sample-scratch' })
+      await call('delete_scratch_org', { org: 'mcp-sample-scratch' })
 
       expect([...answers.keys()].sort()).toEqual(TOOL_CATALOG.map((t) => t.name).sort())
       for (const [name, answer] of answers) {

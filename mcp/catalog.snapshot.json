@@ -46,7 +46,14 @@
     "get_workflow_guide",
     "get_job",
     "wait_for_job",
-    "cancel_job"
+    "cancel_job",
+    "get_dev_hub",
+    "list_scratch_orgs",
+    "create_scratch_org",
+    "delete_scratch_org",
+    "push_to_scratch_org",
+    "start_apex_tests",
+    "get_org_operation"
   ],
   "errorCodes": [
     "agent_access_off",
@@ -60,6 +67,8 @@
     "approval_expired",
     "approval_invalidated",
     "environment_unavailable",
+    "devhub_not_saved",
+    "not_managed_scratch_org",
     "target_busy",
     "project_busy",
     "working_tree_dirty",

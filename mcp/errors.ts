@@ -25,6 +25,7 @@ import type {
   RetryResult,
   StartFailure,
 } from '@/lib/pipeline/promotion-runner'
+import type { OrgLifecycleError } from '@/lib/orgs/service'
 import type { RetrieveRefusal } from '@/lib/projects/retrieve'
 import type { ProjectBusy } from '@/lib/projects/lock'
 import type { CliError } from '@/lib/salesforce/cli-runner'
@@ -49,6 +50,8 @@ export const ERROR_CODES = [
   'approval_expired',
   'approval_invalidated',
   'environment_unavailable',
+  'devhub_not_saved',
+  'not_managed_scratch_org',
   'target_busy',
   'project_busy',
   'working_tree_dirty',
@@ -114,6 +117,14 @@ export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; next
   environment_unavailable: {
     message: 'Environment "<label>" is not available: <removed, not authorized, or disconnected>.',
     nextAction: 'ask the Local_User to run `<login command>` (omitted for a removed Environment)',
+  },
+  devhub_not_saved: {
+    message: 'The Dev Hub must be saved as an Environment before agents can use scratch org tools.',
+    nextAction: 'ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeploy',
+  },
+  not_managed_scratch_org: {
+    message: 'Scratch org "<org>" was not created by OpenDeploy; agents can delete, push to, or test only those.',
+    nextAction: 'call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org`',
   },
   target_busy: {
     message: 'Deployment "<name>" is already running on <target>.',
@@ -248,6 +259,8 @@ export type ErrorSource =
   | { from: 'promotion'; failure: PromotionFailure; projectLabel?: string; promotionId?: string; gateReasons?: RunGateReason[] }
   | { from: 'retrieve'; failure: RetrieveFailure; projectLabel?: string }
   | { from: 'project_busy'; busy: ProjectBusy; projectLabel?: string }
+  /** An OrgLifecycleService refusal from a scratch org tool (org-lifecycle R13). `projectLabel` names the project in `project_busy`. */
+  | { from: 'org_lifecycle'; error: OrgLifecycleError | OrgOperationMissing; projectLabel?: string }
   | { from: 'approval'; result: ApprovalFailure }
   /** `action` fills the `protected_branch` message, such as "commit" or "push". */
   | { from: 'denial'; denial: Denial; action?: string }
@@ -334,6 +347,8 @@ const LIST_TOOL: Record<string, string> = {
   story: 'call `list_user_stories`',
   stage: 'call `get_pipeline` to see the stage names',
   file: 'call `list_local_changes` to see the project files',
+  'scratch org': 'call `list_scratch_orgs`',
+  'org operation': 'use the operationId returned by the scratch org tool that started the operation',
 }
 const DEFAULT_NOT_FOUND_NEXT = 'call `list_environments`, `list_projects`, or the matching list tool'
 
@@ -392,6 +407,23 @@ function environmentUnavailable(
   if (label) extra.label = label
   if (loginCommand) extra.loginCommand = loginCommand
   return fail('environment_unavailable', `${subject} is not available: ${why}.`, nextAction, extra)
+}
+
+function devhubNotSaved(): ToolFailure {
+  return fail(
+    'devhub_not_saved',
+    'The Dev Hub must be saved as an Environment before agents can use scratch org tools.',
+    'ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeploy',
+  )
+}
+
+function notManagedScratchOrg(org: string): ToolFailure {
+  return fail(
+    'not_managed_scratch_org',
+    `Scratch org "${org}" was not created by OpenDeploy; agents can delete, push to, or test only those.`,
+    'call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org`',
+    { org },
+  )
 }
 
 function targetBusy(name: string | null | undefined, target: string, details: Record<string, unknown> = {}): ToolFailure {
@@ -932,6 +964,79 @@ function fromRetrieve(source: Extract<ErrorSource, { from: 'retrieve' }>): ToolF
   }
 }
 
+/** `get_org_operation` with an id that is not a scratch org Org_Operation of this mode. */
+export type OrgOperationMissing = { code: 'unknown_operation'; operationId: string; message: string }
+
+/** The tool input field each org lifecycle validator code is about. */
+const ORG_LIFECYCLE_FIELD: Partial<Record<OrgLifecycleError['code'], string>> = {
+  invalid_alias: 'alias',
+  invalid_duration: 'durationDays',
+  invalid_definition: 'definition',
+  invalid_label: 'label',
+  invalid_class_name: 'classNames',
+  not_scratch_org: 'org',
+  not_test_org: 'org',
+}
+
+/**
+ * OrgLifecycleService codes (design "Error Handling") to Error_Codes. Codes of
+ * the sandbox and login operations cannot come from an agent tool (R13.9);
+ * they still map, to `invalid_input`, so the switch stays exhaustive.
+ */
+function fromOrgLifecycle(source: Extract<ErrorSource, { from: 'org_lifecycle' }>): ToolFailure {
+  if (source.error.code === 'unknown_operation') return notFound('org operation', source.error.operationId)
+  const error = source.error as OrgLifecycleError
+  const rule = error.rule !== undefined ? { rule: error.rule } : {}
+  const operation = error.operationId ? { operationId: error.operationId } : {}
+  switch (error.code) {
+    case 'invalid_alias':
+    case 'invalid_duration':
+    case 'invalid_definition':
+    case 'invalid_label':
+    case 'invalid_class_name':
+    case 'not_scratch_org':
+    case 'not_test_org':
+    case 'not_dev_hub':
+    case 'not_production_org':
+    case 'invalid_sandbox_name':
+    case 'invalid_license_type':
+    case 'invalid_description':
+    case 'confirmation_required':
+    case 'confirmation_mismatch':
+      return invalidInput(error.message, { field: ORG_LIFECYCLE_FIELD[error.code], details: { code: error.code, ...rule, ...operation } })
+    case 'unknown_org':
+      return notFound('scratch org', undefined, { message: error.message })
+    case 'unknown_project':
+      return notFound('project', undefined, { message: error.message })
+    case 'devhub_missing':
+      return devhubNotSaved()
+    case 'devhub_unavailable':
+    case 'org_unavailable':
+    case 'sandbox_not_authorized':
+      return environmentUnavailable(undefined, 'not authorized or disconnected', null, {
+        reason: error.message,
+        ...(error.reconnect ? { reconnect: error.reconnect } : {}),
+      })
+    case 'quota_exhausted':
+      // The Dev Hub's own limit: the same refusal `sf org create scratch` gives.
+      return cliFailed(error.message, { code: error.code, exhausted: [...(error.exhausted ?? [])], ...operation })
+    case 'org_busy': {
+      const blocker = error.blocker
+      const nextAction =
+        blocker?.kind === 'deployment'
+          ? "call `wait_for_job` on that deployment's job, or `cancel_deployment`"
+          : 'call `get_org_operation` on the running operation until it finishes, then try again'
+      return fail('target_busy', error.message, nextAction, blocker ? { blocker } : undefined)
+    }
+    case 'project_busy':
+      return projectBusy(source.projectLabel ?? 'the project', error.heldBy?.operation ?? 'another operation', error.heldBy ? { heldBy: error.heldBy } : {})
+    case 'cli_error':
+      return error.cliError ? fromCli(error.cliError, operation) : cliFailed(error.message, operation)
+    default:
+      return unmapped(error.code, 'org lifecycle error')
+  }
+}
+
 const INVALIDATED_FIELD: Record<ApprovalInvalidation, string> = {
   selection: 'selection',
   validation: 'validation',
@@ -1017,6 +1122,10 @@ function fromDenial(denial: Denial, action: string | undefined): ToolFailure {
       return permissionDenied(denial.label, denial.level, denial.needs, denial.scope)
     case 'protected_branch':
       return protectedBranch(denial.branch, action ?? 'commit, switch, or push')
+    case 'devhub_not_saved':
+      return devhubNotSaved()
+    case 'not_managed_scratch_org':
+      return notManagedScratchOrg(denial.org)
     default:
       return unmapped(denial, 'access denial')
   }
@@ -1115,6 +1224,8 @@ export function toToolError(source: ErrorSource, options: ToToolErrorOptions = {
       return fromRetrieve(source)
     case 'project_busy':
       return fromProjectBusy(source.busy, source.projectLabel)
+    case 'org_lifecycle':
+      return fromOrgLifecycle(source)
     case 'approval':
       return fromApproval(source.result)
     case 'denial':

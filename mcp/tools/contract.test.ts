@@ -27,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { SAMPLE_PROJECT_LABEL, SAMPLE_STORIES } from '@/lib/pipeline/sample'
 import { SAMPLE_RUN_DURATION_MS } from '@/lib/salesforce/sample-gateway'
+import { putSimulatedOrg, SAMPLE_DEV_HUB_USERNAME } from '@/lib/salesforce/sample-orgs'
 
 import { resetServiceAvailabilityForTests, setServiceAvailabilityForTests } from '../availability'
 import { JOB_STALE_MESSAGE } from '../jobs/fold'
@@ -488,7 +489,71 @@ const FIXTURES: Record<string, Fixture> = {
     },
     notFound: () => ({ project: UNKNOWN_PROJECT, environment: 'Dev', changes: [SECOND_STORY_CHANGE] }),
   },
+
+  // Scratch orgs (org-lifecycle R13): the sample Dev Hub (saved as Production) and two Managed_Scratch_Orgs.
+  get_dev_hub: { valid: async () => (await scratchWorld(), {}) },
+  list_scratch_orgs: { valid: async () => (await scratchWorld(), {}) },
+  create_scratch_org: {
+    valid: async () => (await scratchWorld(), { alias: 'contract-created', idempotencyKey: 'contract-create-1' }),
+    notFound: () => ({ alias: 'contract-other', definition: { project: UNKNOWN_PROJECT, path: 'def.json' }, idempotencyKey: 'contract-create-2' }),
+  },
+  push_to_scratch_org: {
+    git: true,
+    valid: async () => {
+      await scratchWorld()
+      await settlePromotions()
+      return { project: PROJECT, org: SCRATCH_ALIAS }
+    },
+    notFound: () => ({ project: UNKNOWN_PROJECT, org: SCRATCH_ALIAS }),
+  },
+  start_apex_tests: { valid: async () => (await scratchWorld(), { org: TESTS_ALIAS }) },
+  get_org_operation: {
+    valid: async () => {
+      await scratchWorld()
+      const ops = await h.storage.orgOperations.list('sample')
+      const op = ops.find((o) => o.kind === 'scratch_create')
+      if (!op) throw new Error('create_scratch_org left no Org_Operation')
+      return { operationId: op.id }
+    },
+    notFound: () => ({ operationId: 'op_missing' }),
+  },
+  delete_scratch_org: { valid: async () => (await scratchWorld(), { org: DELETE_ALIAS }) },
 }
+
+const SCRATCH_ALIAS = 'contract-scratch'
+const DELETE_ALIAS = 'contract-doomed'
+const TESTS_ALIAS = 'contract-tests'
+
+/** Designates the sample Dev Hub and seeds authorized Managed_Scratch_Orgs: one each for push, tests, and delete. */
+const scratchWorld = () =>
+  once('scratchWorld', async () => {
+    await h.storage.devHubs.set('sample', SAMPLE_DEV_HUB_USERNAME)
+    for (const [i, alias] of [SCRATCH_ALIAS, DELETE_ALIAS, TESTS_ALIAS].entries()) {
+      const username = `${alias}@opendeploy-scratch.sample`
+      const orgId = `00D00000000SCR${i}AAA`
+      putSimulatedOrg({
+        username,
+        alias,
+        orgId,
+        instanceUrl: null,
+        isSandbox: false,
+        isScratch: true,
+        connectedStatus: 'Connected',
+        isDevHub: false,
+        isExpired: false,
+        expirationDate: '2099-01-01',
+      })
+      await h.storage.managedScratchOrgs.create({
+        mode: 'sample',
+        username,
+        orgId,
+        alias,
+        devHubUsername: SAMPLE_DEV_HUB_USERNAME,
+        expirationDate: '2099-01-01',
+        operationId: null,
+      })
+    }
+  })
 
 // --- Validation helpers -------------------------------------------------------------
 

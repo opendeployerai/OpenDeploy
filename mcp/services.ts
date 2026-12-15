@@ -14,6 +14,7 @@ import { getDeploymentService, type DeploymentService } from '@/lib/deployments/
 import { getOrgRegistry, type OrgRegistry } from '@/lib/environments/registry'
 import * as repo from '@/lib/git/repo'
 import { defaultHistoryTracker } from '@/lib/org-history/history-sides'
+import { getOrgLifecycleService, type OrgLifecycleService } from '@/lib/orgs/service'
 import { getPipelineService, type PipelineService } from '@/lib/pipeline/pipelines'
 import { getPromotionRunner, type PromotionRunner } from '@/lib/pipeline/promotion-runner'
 import { createRunRecorder, type RunRecorder } from '@/lib/pipeline/runs'
@@ -78,6 +79,12 @@ export type McpServices = {
    * Absent in fakes, which then compare live.
    */
   orgTracker?: () => Promise<HistoryTracker>
+  /**
+   * The Org_Lifecycle_Manager the scratch org tools call, the same service the
+   * Orgs_Screen uses (org-lifecycle R13.2). Absent in fakes; the tools then use
+   * the process-wide service.
+   */
+  orgs?: OrgLifecycleService
 }
 
 /** The members `null` stands in for while their area is missing. */
@@ -134,6 +141,7 @@ export function createWiredMcpServices(): WiredMcpServices {
     storage: getStorage(),
     clock: { now: () => new Date() },
     orgTracker: defaultHistoryTracker,
+    orgs: getOrgLifecycleService(),
   }
 }
 

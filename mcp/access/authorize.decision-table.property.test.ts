@@ -80,6 +80,9 @@ function oracleRow(tool: ToolDescriptor, targets: TargetFacts): Row {
       return 'org-prod-validate'
     case 'org-prod-write':
       return 'org-prod-write'
+    case 'scratch-org-write':
+      // Not in this table: scratchToolGate decides these calls (scratch-gate.test.ts).
+      throw new Error('scratch-org-write is outside the decision table')
   }
 }
 

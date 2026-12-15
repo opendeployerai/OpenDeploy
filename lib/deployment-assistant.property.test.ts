@@ -32,11 +32,21 @@ const ALLOWED = [
   'listPipelineStages',
   'showPromotionStatus',
   'createUserStory',
+  // org-lifecycle-management R13.1: scratch org tools.
+  'showDevHub',
+  'listScratchOrgs',
+  'createScratchOrg',
+  'deleteScratchOrg',
+  'pushToScratchOrg',
+  'runApexTests',
+  'getOrgOperation',
 ]
 
 const FORBIDDEN = /commit|merge|push|promot|branch|checkout|reset|rebase|versionControl|enableVersionControl|disableVersionControl|startDeployment|^start/i
 /** Names that match the forbidden pattern but are read-only by design. */
 const READ_ONLY_EXCEPTIONS = new Set(['showPromotionStatus'])
+/** A Scratch_Push deploys source to a Managed_Scratch_Org; it is not a Git push (org-lifecycle R13.1). */
+const SCRATCH_EXCEPTIONS = new Set(['pushToScratchOrg'])
 
 const stubModel = { specificationVersion: 'v3', provider: 'stub', modelId: 'stub' } as never
 
@@ -132,8 +142,10 @@ describe('Property 31: assistant tool set', () => {
     for (const name of ALLOWED) expect(names).toContain(name)
     expect([...names].sort()).toEqual([...ALLOWED].sort())
     for (const name of names) {
-      if (!READ_ONLY_EXCEPTIONS.has(name)) expect(name).not.toMatch(FORBIDDEN)
+      if (!READ_ONLY_EXCEPTIONS.has(name) && !SCRATCH_EXCEPTIONS.has(name)) expect(name).not.toMatch(FORBIDDEN)
     }
+    // No org login, Dev Hub designation, or sandbox tool (org-lifecycle R13.9).
+    for (const name of names) expect(name).not.toMatch(/login|designate|sandbox|setDevHub|clearDevHub|reconnect/i)
     // createUserStory is the only mutating pipeline tool.
     const pipelineTools = names.filter((n) => /Story|Stage|Promotion|Git|Project/.test(n))
     const mutating = pipelineTools.filter((n) => /^(create|update|delete|set|add|remove|run|start)/i.test(n))

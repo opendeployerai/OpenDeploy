@@ -25,6 +25,7 @@ import type {
 import type { ClientIdentity, TargetRef, ToolDescriptor, ToolTargets } from '../tool'
 import { type AgentAccessLevel, lowest, rank, type ToolCategory } from './levels'
 import { BRANCH_GUARDED_TOOLS, type BranchClass, classifyBranch } from './protected-branches'
+import { type ScratchDenial, scratchToolGate } from './scratch-gate'
 
 /** The two tools that answer while Agent_Access is off (R6.2). */
 export const META_TOOL_NAMES: ReadonlySet<string> = new Set(['get_workflow_guide', 'get_agent_access'])
@@ -52,6 +53,15 @@ export type TargetFacts = {
   branch?: { name: string; kind: BranchClass; inPromotion: boolean }
   /** True when the call promotes into, or cancels work for, a Production_Stage. */
   destinationIsProductionStage?: boolean
+  /** Set when the call names the Designated_Dev_Hub or a scratch org; `scratchToolGate` decides it. */
+  scratch?: ScratchFacts
+}
+
+/** The Dev Hub Environment and the named scratch org, read now (org-lifecycle R13.3 to R13.7). */
+export type ScratchFacts = {
+  /** Null when no Dev Hub is designated in this mode or it is not saved as an Environment. */
+  devHub: EnvironmentFact | null
+  scratchOrg?: { org: string; managed: boolean; environment: EnvironmentFact | null }
 }
 
 export type AuthorizeContext = {
@@ -74,6 +84,7 @@ export type Denial =
       needs: AgentAccessLevel
     }
   | { code: 'protected_branch'; errorCode: 'protected_branch'; branch: string }
+  | Extract<ScratchDenial, { code: 'devhub_not_saved' | 'not_managed_scratch_org' }>
 
 export type Decision =
   | { allow: true; effective: AgentAccessLevel; route: 'direct' | 'approval' }
@@ -118,6 +129,9 @@ export function requirementFor(
       return { needs: 'full-with-approval', route: 'direct' }
     case 'org-prod-write':
       return { needs: 'full-with-approval', route: 'approval' }
+    case 'scratch-org-write':
+      // No Approval_Request, even for a scratch org (org-lifecycle R13.5); `scratchToolGate` decides these calls.
+      return { needs: 'non-production', route: 'direct' }
   }
 }
 
@@ -141,6 +155,11 @@ export function authorize(tool: ToolDescriptor, ctx: AuthorizeContext): Decision
     })
   }
   if (isMeta) return { allow: true, effective: lowest(allLevels(ctx.targets)), route: 'direct' }
+
+  // Scratch org tools follow their own gate (org-lifecycle R13.3 to R13.7). A
+  // `scratch-org-write` tool without scratch facts fails closed as `devhub_not_saved`.
+  const category = effectiveCategory(tool)
+  if (category === 'scratch-org-write' || ctx.targets.scratch) return authorizeScratch(tool, category, ctx)
 
   // Rule 2: a target at `off` looks absent, before any other denial (R6.7).
   const hiddenEnv = environments.find((env) => env.level === 'off')
@@ -171,6 +190,21 @@ export function authorize(tool: ToolDescriptor, ctx: AuthorizeContext): Decision
 
   // Rule 6: an allowed Approval_Gated_Action goes through an Approval_Request (R6.10).
   return { allow: true, effective, route }
+}
+
+function authorizeScratch(tool: ToolDescriptor, category: ToolCategory, ctx: AuthorizeContext): Decision {
+  const scratch = ctx.targets.scratch
+  // Only a read tool with readOnlyHint reads at `read-only`; anything else needs what a write needs.
+  const isRead = category === 'read' && tool.annotations.readOnlyHint
+  const decision = scratchToolGate({
+    settings: ctx.settings,
+    category: isRead ? 'read' : 'scratch-org-write',
+    devHub: scratch?.devHub ?? null,
+    projects: ctx.targets.projects,
+    scratchOrg: scratch?.scratchOrg,
+    settingsAddress: ctx.settingsAddress,
+  })
+  return decision.allow ? decision : deny(decision.denial)
 }
 
 function allLevels(targets: TargetFacts): AgentAccessLevel[] {
@@ -245,6 +279,7 @@ class FactLoader {
   private readonly projects = new Map<string, ProjectFact>()
   private branch: TargetFacts['branch']
   private productionStage = false
+  private scratch: ScratchFacts | undefined
   private envList: Environment[] | null = null
   private projectList: LocalProject[] | null = null
 
@@ -258,6 +293,7 @@ class FactLoader {
     const facts: TargetFacts = { environments: [...this.envs.values()], projects: [...this.projects.values()] }
     if (this.branch) facts.branch = this.branch
     if (this.productionStage) facts.destinationIsProductionStage = true
+    if (this.scratch) facts.scratch = this.scratch
     return facts
   }
 
@@ -301,7 +337,42 @@ class FactLoader {
         }
         return
       }
+      case 'dev_hub':
+        await this.addDevHub()
+        return
+      case 'scratch_org':
+        return this.addScratchOrg(ref.org)
     }
+  }
+
+  // --- Dev Hub and scratch orgs (org-lifecycle R13.3 to R13.7) ---
+
+  /** Reads the Designated_Dev_Hub of this mode and its saved Environment, once per call. */
+  private async addDevHub(): Promise<ScratchFacts> {
+    if (this.scratch) return this.scratch
+    const designation = await this.storage.devHubs.get(this.mode)
+    const env = designation ? (await this.environments()).find((e) => e.username === designation.username) : undefined
+    this.scratch = { devHub: env ? await this.environmentFact(env) : null }
+    return this.scratch
+  }
+
+  /**
+   * Resolves a scratch org by username or alias. It is a Managed_Scratch_Org
+   * when this mode has a record of it that is not deleted; its Environment is
+   * the saved Environment with its username, when there is one.
+   */
+  private async addScratchOrg(org: string): Promise<void> {
+    const scratch = await this.addDevHub()
+    const managed = (await this.storage.managedScratchOrgs.list(this.mode)).find(
+      (record) => record.deletedAt === null && (record.username === org || record.alias === org),
+    )
+    const username = managed?.username ?? org
+    const env = (await this.environments()).find((e) => e.username === username)
+    scratch.scratchOrg = { org, managed: managed !== undefined, environment: env ? await this.environmentFact(env) : null }
+  }
+
+  private async environmentFact(env: Environment): Promise<EnvironmentFact> {
+    return { id: env.id, label: env.label, orgType: env.orgType, level: await this.level('environment', env.id) }
   }
 
   // --- Environments and projects ---

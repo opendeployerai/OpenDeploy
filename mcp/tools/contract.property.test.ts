@@ -31,6 +31,8 @@ const TABLE = CATALOG_TABLE
 const VERBS = [
   'list', 'get', 'create', 'select', 'validate', 'deploy', 'cancel', 'compare', 'register', 'retrieve', 'read',
   'commit', 'switch', 'fetch', 'pull', 'push', 'promote', 'back_promote', 'retry', 'wait',
+  // Scratch org tools (org-lifecycle R13.1); catalog-safety allows only delete_scratch_org among deletes.
+  'delete', 'start',
 ]
 
 const SNAKE_CASE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/

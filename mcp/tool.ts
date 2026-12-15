@@ -23,7 +23,7 @@ export type ServiceArea = 'projects' | 'git' | 'pipeline'
 export const SERVICE_AREAS = ['projects', 'git', 'pipeline'] as const satisfies readonly ServiceArea[]
 
 /** The catalog section a tool belongs to (README table, Workflow_Guide). */
-export type ToolGroup = 'environment' | 'deployment' | 'project' | 'git' | 'story' | 'pipeline' | 'approval' | 'job' | 'meta'
+export type ToolGroup = 'environment' | 'deployment' | 'project' | 'git' | 'story' | 'pipeline' | 'approval' | 'job' | 'org' | 'meta'
 
 /** The client name and version an MCP_Client reports at initialize. Self-reported, not authenticated. */
 export type ClientIdentity = { name: string; version: string }
@@ -78,6 +78,10 @@ export type ToolDescriptor = {
  *   label), for promotion tools before a Promotion exists.
  * - `branch` names the branch a Git tool would change, for the
  *   protected-branch guard (R9.5).
+ * - `dev_hub` is the current mode's Designated_Dev_Hub, for every scratch
+ *   org tool (org-lifecycle R13.3, R13.4).
+ * - `scratch_org` names a scratch org by username or alias; it also adds the
+ *   Dev Hub and, when the org is saved, its Environment (org-lifecycle R13.6, R13.7).
  */
 export type TargetRef =
   | { scope: 'environment'; label: string; role?: 'read' | 'change' }
@@ -87,6 +91,8 @@ export type TargetRef =
   | { scope: 'promotion' | 'story'; project: string; id: string }
   | { scope: 'stage'; project: string; stage: string }
   | { scope: 'branch'; project: string; name: string }
+  | { scope: 'dev_hub' }
+  | { scope: 'scratch_org'; org: string }
 
 /** The part of a tool definition `loadTargetFacts` calls. */
 export type ToolTargets<I> = {
@@ -182,7 +188,7 @@ export type AnyToolDefinition = ToolDefinition<any, any>
 export const IDEMPOTENCY_KEY_FIELD = 'idempotencyKey'
 
 const TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
-const TOOL_GROUPS: ReadonlySet<string> = new Set<ToolGroup>(['environment', 'deployment', 'project', 'git', 'story', 'pipeline', 'approval', 'job', 'meta'])
+const TOOL_GROUPS: ReadonlySet<string> = new Set<ToolGroup>(['environment', 'deployment', 'project', 'git', 'story', 'pipeline', 'approval', 'job', 'org', 'meta'])
 const TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategory>([
   'meta',
   'read',
@@ -191,6 +197,7 @@ const TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategory>([
   'org-nonprod-write',
   'org-prod-validate',
   'org-prod-write',
+  'scratch-org-write',
 ])
 const AREAS: ReadonlySet<string> = new Set<string>(SERVICE_AREAS)
 

@@ -13,6 +13,7 @@ import { gitTools } from './git'
 import { jobTools } from './jobs'
 import { pipelineTools } from './pipelines'
 import { projectTools } from './projects'
+import { scratchOrgTools } from './scratch-orgs'
 import { storyTools } from './stories'
 import { trackingTools } from './tracking'
 
@@ -26,6 +27,7 @@ export const TOOL_CATALOG: readonly AnyToolDefinition[] = [
   ...pipelineTools,
   ...approvalTools,
   ...jobTools,
+  ...scratchOrgTools,
 ]
 
 // Two groups registering the same name would make tools/call ambiguous.

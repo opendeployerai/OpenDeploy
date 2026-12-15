@@ -162,6 +162,13 @@ const FORBIDDEN_MUTATING_SEGMENTS = new Set([
 const FORBIDDEN_VERBS = ['approve', 'reject', 'answer', 'set', 'update', 'rotate', 'enable', 'disable', 'toggle', 'delete', 'remove', 'rename', 'reorder', 'login', 'logout', 'configure', 'change', 'edit']
 
 /** Objects of the safeguards an Agent must never reach. */
+/**
+ * Tools whose forbidden verb is sanctioned: deleting a scratch org OpenDeploy
+ * created (org-lifecycle R13.1, R13.6). It changes no safeguard; the scratch
+ * gate allows it only for Managed_Scratch_Orgs.
+ */
+const SANCTIONED_DELETES = new Set(['delete_scratch_org'])
+
 const SAFEGUARD_OBJECTS = [
   'approval_request',
   'approval',
@@ -215,9 +222,18 @@ describe('Property 9: the MCP tool catalog contains no tool able to weaken a saf
       RUNS,
     )
     for (const tool of TOOL_CATALOG) {
+      if (SANCTIONED_DELETES.has(tool.name)) continue
       const verb = tool.name.split('_')[0]
       expect(FORBIDDEN_VERBS, `${tool.name} starts with a forbidden verb`).not.toContain(verb)
     }
+  })
+
+  it('the only delete tool removes a Managed_Scratch_Org, never a setting or a record of OpenDeploy itself', () => {
+    const deletes = TOOL_CATALOG.filter((t) => FORBIDDEN_VERBS.includes(t.name.split('_')[0]))
+    expect(deletes.map((t) => t.name)).toEqual([...SANCTIONED_DELETES])
+    const tool = findTool('delete_scratch_org')!
+    expect(tool.category).toBe('scratch-org-write')
+    expect(FACTS.find((f) => f.tool === tool)!.fields.sort()).toEqual(['idempotencyKey', 'org'])
   })
 
   it('no mutating tool name names a safeguard, and the only mutating approval tool cancels', () => {

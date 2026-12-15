@@ -11,6 +11,9 @@
 import { tool, ToolLoopAgent, type InferAgentUIMessage, type LanguageModel } from 'ai'
 import { z } from 'zod'
 
+import { loadTargetFacts } from '../mcp/access/authorize'
+import { scratchToolGate, type ScratchDenial } from '../mcp/access/scratch-gate'
+import type { TargetRef } from '../mcp/tool'
 import { createModel } from './ai/model'
 import { listChanges as defaultListChanges, type FinderListing } from './changes/finder'
 import { getConfig, type AiSettings } from './config'
@@ -19,6 +22,8 @@ import { getOrgRegistry, type EnvironmentWithStatus } from './environments/regis
 import { redactGitText } from './git/redact'
 import { listBranches, listRemotes, readStatus } from './git/repo'
 import { featureBranchName } from './git/refs'
+import { isExpiringSoon, type ScratchOrgRow } from './orgs/dev-hub'
+import { getOrgLifecycleService, type Actor, type OrgLifecycleError, type OrgLifecycleService } from './orgs/service'
 import { getPipelineService, type PipelineService } from './pipeline/pipelines'
 import { createRunRecorder, type RunRecorder } from './pipeline/runs'
 import { createStageStatusService, statusFor, type StageStatusService } from './pipeline/status'
@@ -30,6 +35,7 @@ import {
   getStorage,
   type ComponentError,
   type Deployment,
+  type OrgOperation,
   type OrgSourceMode,
   type Storage,
   type TestFailure,
@@ -63,7 +69,12 @@ Outcomes:
 Projects and pipelines:
 - Projects are local Salesforce DX folders, named by their saved labels from listProjects. Use showLocalChanges, showGit, listUserStories, listPipelineStages, and showPromotionStatus to answer questions about them.
 - To deploy from a project, use createDeployment with sourceProject, select ids from showLocalChanges, and call validateAndDeploy. For a project source it only starts a check-only validation, whatever the target. Tell the user to start the deployment themselves on the review screen at the returned reviewUrl.
-- createUserStory is the only thing you can create in a pipeline. You cannot commit, merge, push, start a promotion or back-promotion, create or delete other branches, or turn version control on or off. Tell the user to do those on the screens.
+- createUserStory is the only thing you can create in a pipeline. You cannot commit, merge, Git push, start a promotion or back-promotion, create or delete other branches, or turn version control on or off. Tell the user to do those on the screens.
+
+Scratch orgs:
+- Use showDevHub and listScratchOrgs to report the Dev Hub, its quota, and its scratch orgs. createScratchOrg, pushToScratchOrg, and runApexTests start an org operation and return at once; use getOrgOperation to report its progress and result when the user asks.
+- You can delete, push to, and run tests in only the scratch orgs OpenDeploy created (managed true). deleteScratchOrg deletes one org; only use it when the user asked for that org to be deleted.
+- These tools follow the user's agent access settings. If one is refused, explain the reason it gives. You cannot log in to orgs, designate a Dev Hub, save a scratch org as an environment, or create, refresh, or delete sandboxes; tell the user to do those on the Orgs screen.
 
 Rules:
 - Never invent environment labels, change ids, or deployment ids. Use only values returned by tools.
@@ -92,6 +103,14 @@ export type AssistantStories = Pick<StoryService, 'list' | 'create'>
 export type AssistantPipelines = Pick<PipelineService, 'describe'>
 export type AssistantStatuses = Pick<StageStatusService, 'forProject'>
 export type AssistantRuns = Pick<RunRecorder, 'listPromotions'>
+/**
+ * The Org_Lifecycle_Manager operations the scratch org tools call: the same ones the Orgs_Screen
+ * uses (org-lifecycle R13.2). No login, Dev Hub designation, or sandbox operation (R13.9).
+ */
+export type AssistantOrgs = Pick<
+  OrgLifecycleService,
+  'getDevHub' | 'readQuota' | 'createScratchOrg' | 'deleteScratchOrgs' | 'push' | 'startTests'
+>
 
 export type DeploymentAssistantDeps = {
   service?: AssistantService
@@ -102,6 +121,10 @@ export type DeploymentAssistantDeps = {
   pipelines?: AssistantPipelines
   statuses?: AssistantStatuses
   runs?: AssistantRuns
+  /** Defaults to `getOrgLifecycleService()`. */
+  orgs?: AssistantOrgs
+  /** Recorded as the `agent` actor's session id on Org_Operations it starts. Defaults to `deployment-assistant`. */
+  sessionId?: string
   registry?: AssistantRegistry
   finder?: AssistantFinder
   storage?: () => Storage
@@ -204,6 +227,86 @@ function failureResult(failure: ServiceFailure) {
   }
 }
 
+// --- Scratch org results (org-lifecycle R13) --------------------------------
+
+/** The Org_Operation kinds the assistant can read: everything but the sandbox kinds (R13.9). */
+const SCRATCH_OPERATION_KINDS: readonly OrgOperation['kind'][] = ['scratch_create', 'scratch_delete', 'push', 'pull', 'test_run']
+
+const ASSISTANT_SESSION_ID = 'deployment-assistant'
+
+const OPERATION_NOT_FOUND = 'Org operation not found.'
+
+/** An Org_Operation for the model. `params` stay out: they hold internal ids. */
+function operationView(op: OrgOperation) {
+  return {
+    id: op.id,
+    kind: op.kind,
+    status: op.status,
+    target: op.targetLabel,
+    devHub: op.parentOrg,
+    startedBy: op.actor,
+    progress: op.progress ?? null,
+    result: op.result ?? null,
+    error: op.errorMessage,
+    startedAt: op.startedAt,
+    finishedAt: op.finishedAt,
+    final: op.status !== 'pending' && op.status !== 'running',
+  }
+}
+
+function scratchOrgView(row: ScratchOrgRow, now: number) {
+  return {
+    username: row.username,
+    alias: row.alias,
+    edition: row.edition,
+    createdBy: row.createdBy,
+    createdDate: row.createdDate,
+    expirationDate: row.expirationDate,
+    expiringSoon: !row.expired && isExpiringSoon(row.expirationDate, now),
+    expired: row.expired,
+    managed: row.managed,
+    authorized: row.authorized,
+    saved: row.environment,
+  }
+}
+
+/** A failed Org_Lifecycle_Manager call as a tool result. */
+function orgFailure(error: OrgLifecycleError) {
+  return {
+    error: error.message,
+    code: error.code,
+    ...(error.exhausted ? { exhausted: [...error.exhausted] } : {}),
+    ...(error.operationId ? { operationId: error.operationId } : {}),
+    ...(error.reconnect ? { reconnect: error.reconnect } : {}),
+  }
+}
+
+/** A `scratchToolGate` refusal in plain language, with the same Error_Code the MCP_Server returns. */
+function gateFailure(denial: ScratchDenial) {
+  switch (denial.code) {
+    case 'not_enabled':
+      return {
+        error: `Agent access is off, so scratch org tools are not available. The user can turn it on at ${denial.settingsAddress}.`,
+        code: denial.errorCode,
+      }
+    case 'devhub_not_saved':
+      return {
+        error: 'The Dev Hub must be saved as an environment before scratch org tools can be used. Ask the user to designate a Dev Hub on the Orgs screen and save it as an environment.',
+        code: denial.errorCode,
+      }
+    case 'access_denied':
+      return {
+        error: `The ${denial.scope} ${denial.label} has agent access ${denial.level}; this needs ${denial.needs} or higher. The user can change it in the agent access settings.`,
+        code: denial.errorCode,
+      }
+    case 'not_managed_scratch_org':
+      return {
+        error: `${denial.org} was not created by OpenDeploy. Only scratch orgs OpenDeploy created can be deleted, pushed to, or tested from here.`,
+        code: denial.errorCode,
+      }
+  }
+}
+
 // --- Actions ---------------------------------------------------------------
 
 type EnvironmentLookup =
@@ -260,6 +363,31 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
   const pipelines = () => deps.pipelines ?? getPipelineService()
   const statuses = () => deps.statuses ?? createStageStatusService()
   const runs = () => deps.runs ?? createRunRecorder()
+  const orgs = () => deps.orgs ?? getOrgLifecycleService()
+  const agent: Actor = { kind: 'agent', sessionId: deps.sessionId ?? ASSISTANT_SESSION_ID }
+
+  /**
+   * The MCP_Server's scratch org gate, with facts read the same way (org-lifecycle R13.3 to R13.7):
+   * Agent_Access, the Designated_Dev_Hub's Environment, and the named projects and scratch org with
+   * their current Agent_Access_Levels. Returns a refusal result, or null when the call may go ahead.
+   */
+  async function scratchGate(category: 'read' | 'scratch-org-write', refs: TargetRef[]) {
+    const settings = await storage().agentSettings.get()
+    const loaded = await loadTargetFacts({ targets: () => refs }, undefined, { storage, mode })
+    if (!loaded.ok) {
+      const { scope, label, validLabels } = loaded.failure
+      return { error: `No ${scope} named "${label}" is available.`, code: 'not_found', ...(validLabels ? { validLabels } : {}) }
+    }
+    const scratch = loaded.facts.scratch
+    const decision = scratchToolGate({
+      settings: { enabled: settings.enabled },
+      category,
+      devHub: scratch?.devHub ?? null,
+      projects: loaded.facts.projects,
+      scratchOrg: scratch?.scratchOrg,
+    })
+    return decision.allow ? null : gateFailure(decision.denial)
+  }
 
   /** Finds a registered project by label (ignoring case and spaces) or by id. */
   async function resolveProject(ref: string): Promise<{ ok: true; project: LocalProjectView } | { ok: false; error: string; validLabels: string[] }> {
@@ -556,6 +684,157 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
         if (!created.ok) return { created: false, reason: created.reason, error: 'message' in created ? created.message : 'The project is busy with another operation. Try again shortly.' }
         return { created: true, story: created.story, featureBranch: featureBranchName(created.story.id) }
       }),
+
+    // --- Scratch orgs (org-lifecycle R13): the Orgs_Screen's operations behind the MCP gate ---
+
+    showDevHub: ({ refreshQuota }: { refreshQuota?: boolean } = {}) =>
+      safely(async () => {
+        const denied = await scratchGate('read', [{ scope: 'dev_hub' }])
+        if (denied) return denied
+        const view = await orgs().getDevHub()
+        if (!view.designation) return { error: 'No Dev Hub is designated.', code: 'devhub_missing' }
+        const environmentId = view.designation.environmentId
+        const label = environmentId ? (await storage().environments.get(environmentId))?.label ?? null : null
+        const available = view.availability?.available === true
+        let section = view.quota
+        if (available && refreshQuota) {
+          const fresh = await orgs().readQuota({ refresh: true })
+          section = fresh.ok ? { ok: true, value: fresh.value } : { ok: false, error: fresh.error }
+        }
+        return {
+          devHub: { username: view.designation.username, alias: view.designation.alias, label },
+          available,
+          unavailableReason: view.availability && !view.availability.available ? view.availability.message : null,
+          quota:
+            section && section.ok
+              ? {
+                  active: section.value.active,
+                  daily: section.value.daily,
+                  canCreate: section.value.gate.allowed,
+                  exhausted: section.value.gate.allowed ? [] : [...section.value.gate.exhausted],
+                  readAt: section.value.readAt,
+                }
+              : null,
+          quotaError: section && !section.ok ? section.error.message : null,
+        }
+      }),
+
+    listScratchOrgs: () =>
+      safely(async () => {
+        const denied = await scratchGate('read', [{ scope: 'dev_hub' }])
+        if (denied) return denied
+        const view = await orgs().getDevHub()
+        if (!view.designation) return { error: 'No Dev Hub is designated.', code: 'devhub_missing' }
+        if (view.availability && !view.availability.available) {
+          return orgFailure({ code: 'devhub_unavailable', message: view.availability.message, ...(view.reconnect ? { reconnect: view.reconnect } : {}) })
+        }
+        if (!view.scratchOrgs) return { error: 'The Dev Hub is not available.', code: 'devhub_unavailable' }
+        if (!view.scratchOrgs.ok) return orgFailure(view.scratchOrgs.error)
+        const now = Date.now()
+        const scratchOrgs = view.scratchOrgs.value.map((row) => scratchOrgView(row, now))
+        return {
+          devHub: view.designation.alias ?? view.designation.username,
+          total: scratchOrgs.length,
+          managed: scratchOrgs.filter((org) => org.managed).length,
+          scratchOrgs,
+        }
+      }),
+
+    createScratchOrg: (input: {
+      alias: string
+      durationDays?: number
+      definition?: { project: string; path: string }
+      pushProject?: string
+    }) =>
+      safely(async () => {
+        const definitionProject = input.definition ? await resolveProject(input.definition.project) : null
+        if (definitionProject && !definitionProject.ok) return { error: definitionProject.error, validLabels: definitionProject.validLabels }
+        const pushProject = input.pushProject !== undefined ? await resolveProject(input.pushProject) : null
+        if (pushProject && !pushProject.ok) return { error: pushProject.error, validLabels: pushProject.validLabels }
+        const refs: TargetRef[] = [{ scope: 'dev_hub' }]
+        for (const found of new Set([definitionProject, pushProject].map((p) => (p?.ok ? p.project.label : null)))) {
+          if (found !== null) refs.push({ scope: 'project', label: found })
+        }
+        const denied = await scratchGate('scratch-org-write', refs)
+        if (denied) return denied
+        const result = await orgs().createScratchOrg(
+          {
+            alias: input.alias,
+            definition:
+              definitionProject?.ok && input.definition
+                ? { kind: 'project', projectId: definitionProject.project.id, path: input.definition.path }
+                : { kind: 'default' },
+            durationDays: input.durationDays ?? null,
+            // Only the Local_User saves a scratch org as an Environment.
+            saveAsEnvironment: null,
+            pushProjectId: pushProject?.ok ? pushProject.project.id : null,
+          },
+          agent,
+        )
+        if (!result.ok) return orgFailure(result.error)
+        return { started: true, operation: operationView(result.value) }
+      }),
+
+    deleteScratchOrg: ({ org }: { org: string }) =>
+      safely(async () => {
+        const denied = await scratchGate('scratch-org-write', [{ scope: 'scratch_org', org }])
+        if (denied) return denied
+        const result = await orgs().deleteScratchOrgs([org], agent)
+        if (!result.ok) return orgFailure(result.error)
+        const outcome = result.value[0]
+        if (!outcome) return { error: `${org} is not an authorized org.`, code: 'unknown_org' }
+        if (!outcome.ok) return orgFailure(outcome.error)
+        return {
+          deleted: true,
+          org,
+          username: outcome.username,
+          method: outcome.method,
+          operationId: outcome.operationId,
+          savedEnvironmentRemoved: outcome.environmentId !== null,
+        }
+      }),
+
+    pushToScratchOrg: (input: { project: string; org: string; ignoreConflicts?: boolean }) =>
+      safely(async () => {
+        const found = await resolveProject(input.project)
+        if (!found.ok) return { error: found.error, validLabels: found.validLabels }
+        const denied = await scratchGate('scratch-org-write', [
+          { scope: 'scratch_org', org: input.org },
+          { scope: 'project', label: found.project.label },
+        ])
+        if (denied) return denied
+        const result = await orgs().push(
+          { projectId: found.project.id, org: input.org, ignoreConflicts: input.ignoreConflicts === true },
+          agent,
+        )
+        if (!result.ok) return orgFailure(result.error)
+        return { started: true, operation: operationView(result.value) }
+      }),
+
+    runApexTests: (input: { org: string; classNames?: string[] }) =>
+      safely(async () => {
+        const denied = await scratchGate('scratch-org-write', [{ scope: 'scratch_org', org: input.org }])
+        if (denied) return denied
+        const result = await orgs().startTests(
+          input.classNames && input.classNames.length > 0
+            ? { org: input.org, classNames: input.classNames }
+            : { org: input.org, level: 'RunLocalTests' },
+          agent,
+        )
+        if (!result.ok) return orgFailure(result.error)
+        return { started: true, operation: operationView(result.value) }
+      }),
+
+    getOrgOperation: ({ operationId }: { operationId: string }) =>
+      safely(async () => {
+        const denied = await scratchGate('read', [{ scope: 'dev_hub' }])
+        if (denied) return denied
+        const op = await storage().orgOperations.get(operationId)
+        if (!op || op.mode !== mode() || !SCRATCH_OPERATION_KINDS.includes(op.kind)) {
+          return { error: OPERATION_NOT_FOUND, code: 'unknown_operation' }
+        }
+        return { operation: operationView(op) }
+      }),
   }
 }
 
@@ -681,6 +960,75 @@ function createTools(actions: AssistantActions) {
         startStageId: z.string().optional().describe('Stage id to start in; defaults to the first non-production stage'),
       }),
       execute: (input) => actions.createUserStory(input),
+    }),
+
+    showDevHub: tool({
+      description:
+        'Show the designated Dev Hub, whether it is connected, and its scratch org quota: used, remaining, and max active and daily scratch orgs, and whether a creation is allowed now. Changes nothing.',
+      inputSchema: z.object({
+        refreshQuota: z.boolean().optional().describe('Read the quota from the Dev Hub now instead of the 60 second cache'),
+      }),
+      execute: (input) => actions.showDevHub(input),
+    }),
+
+    listScratchOrgs: tool({
+      description:
+        'List the scratch orgs of the Dev Hub with alias, username, expiration date, expiringSoon, and managed (true for the scratch orgs OpenDeploy created). Only managed scratch orgs can be deleted, pushed to, or tested. Changes nothing.',
+      inputSchema: z.object({}),
+      execute: () => actions.listScratchOrgs(),
+    }),
+
+    createScratchOrg: tool({
+      description:
+        'Start creating a scratch org in the Dev Hub from the default definition or a definition JSON file inside a project. Returns an org operation at once; read its progress with getOrgOperation. With pushProject, that project is pushed to the new org when it is ready. Uses one active and one daily scratch org of the quota.',
+      inputSchema: z.object({
+        alias: z.string().min(1).max(80).describe('Alias for the new org: a letter or digit, then letters, digits, _, ., or -'),
+        durationDays: z.number().int().min(1).max(30).optional().describe('Days until the org expires, 1 to 30; default 7'),
+        definition: z
+          .object({
+            project: z.string().min(1).describe('Label of the project that holds the definition file'),
+            path: z.string().min(1).max(1024).describe("Path of the definition JSON file inside the project's folder"),
+          })
+          .optional()
+          .describe("A definition file inside a project; omitted means OpenDeploy's default definition"),
+        pushProject: z.string().min(1).optional().describe('Label of a project to push to the new org when it is ready'),
+      }),
+      execute: (input) => actions.createScratchOrg(input),
+    }),
+
+    deleteScratchOrg: tool({
+      description:
+        'Delete one scratch org that OpenDeploy created, named by its alias or username from listScratchOrgs. Its saved environment, if any, is removed too.',
+      inputSchema: z.object({ org: z.string().min(1).max(255).describe('Alias or username of a managed scratch org') }),
+      execute: (input) => actions.deleteScratchOrg(input),
+    }),
+
+    pushToScratchOrg: tool({
+      description:
+        "Start deploying a project's source to a scratch org that OpenDeploy created (a scratch push, not a Git push). Returns an org operation at once; read it with getOrgOperation. If it fails on source conflicts, call again with ignoreConflicts true only when the user agrees to overwrite them.",
+      inputSchema: z.object({
+        project: z.string().min(1).describe('Label of the project'),
+        org: z.string().min(1).max(255).describe('Alias or username of a managed scratch org'),
+        ignoreConflicts: z.boolean().optional().describe('Overwrite source conflicts in the scratch org; default false'),
+      }),
+      execute: (input) => actions.pushToScratchOrg(input),
+    }),
+
+    runApexTests: tool({
+      description:
+        'Start an Apex test run in a scratch org that OpenDeploy created: all local tests, or the named test classes. Returns an org operation at once; read the counts, failures, and coverage with getOrgOperation.',
+      inputSchema: z.object({
+        org: z.string().min(1).max(255).describe('Alias or username of a managed scratch org'),
+        classNames: z.array(z.string().min(1).max(255)).min(1).max(100).optional().describe('Apex test class names; omitted runs all local tests'),
+      }),
+      execute: (input) => actions.runApexTests(input),
+    }),
+
+    getOrgOperation: tool({
+      description:
+        'Get one scratch org operation (creation, deletion, push, pull, or test run) by id: its status, progress, result, and error. final is true once it succeeded, failed, or was canceled.',
+      inputSchema: z.object({ operationId: z.string().min(1).max(200) }),
+      execute: (input) => actions.getOrgOperation(input),
     }),
   }
 }

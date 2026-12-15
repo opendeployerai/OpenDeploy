@@ -58,6 +58,14 @@ export const CATALOG_TABLE: Record<string, CatalogRow> = {
   get_job: { group: 'job', cat: 'read', rdio: 'TFTF' },
   wait_for_job: { group: 'job', cat: 'read', rdio: 'TFTF' },
   cancel_job: { group: 'job', cat: 'org-nonprod-write', rdio: 'FFTT' },
+  // Scratch org tools (org-lifecycle-management design, "MCP tools"); never an Approval_Request.
+  get_dev_hub: { group: 'org', cat: 'read', rdio: 'TFTT' },
+  list_scratch_orgs: { group: 'org', cat: 'read', rdio: 'TFTT' },
+  create_scratch_org: { group: 'org', cat: 'scratch-org-write', rdio: 'FFFT' },
+  delete_scratch_org: { group: 'org', cat: 'scratch-org-write', rdio: 'FTTT' },
+  push_to_scratch_org: { group: 'org', cat: 'scratch-org-write', rdio: 'FFFT' },
+  start_apex_tests: { group: 'org', cat: 'scratch-org-write', rdio: 'FFFT' },
+  get_org_operation: { group: 'org', cat: 'read', rdio: 'TFTF' },
 }
 
 /** The four Tool_Annotations a table row encodes. */
