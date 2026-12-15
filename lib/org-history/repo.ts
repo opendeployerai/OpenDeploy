@@ -277,7 +277,7 @@ export function createHistoryRepository(options: HistoryRepositoryOptions): Hist
     } else {
       await gitOrThrow(repoDir, ['init', '-b', 'main'], 'The history repository could not be created')
     }
-    // Local settings only: OpenDeploy's own identity, files stored byte for byte,
+    // Local settings only: OpenDeployer's own identity, files stored byte for byte,
     // no signing prompts, and no hooks from the Local_User's global config.
     const settings: Array<[string, string]> = [
       ['user.name', HISTORY_IDENTITY.name],

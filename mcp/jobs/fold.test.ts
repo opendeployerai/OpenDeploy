@@ -15,7 +15,7 @@ import type { AgentJobKind, AgentJobRecord } from './service'
 
 const NOW = Date.parse('2026-05-04T12:00:00.000Z')
 const options: FoldOptions = { now: NOW, addresses: createAddresses('http://127.0.0.1:3000') }
-const STOPPED = 'the OpenDeploy MCP process stopped; start the operation again'
+const STOPPED = 'the OpenDeployer MCP process stopped; start the operation again'
 
 function job(kind: AgentJobKind, patch: Partial<AgentJobRecord> = {}): AgentJobRecord {
   return {
@@ -197,7 +197,7 @@ describe('foldJob: deployment', () => {
     const folded = foldJob(record, linked({ deployment: deployment(), approval: approval('pending') }), options)
     expect(folded.status).toBe('awaiting_approval')
     expect(folded.error).toBeNull()
-    expect(folded.nextAction).toBe('ask the user to approve in OpenDeploy at http://127.0.0.1:3000/approvals/AP0001')
+    expect(folded.nextAction).toBe('ask the user to approve in OpenDeployer at http://127.0.0.1:3000/approvals/AP0001')
   })
 
   it.each([

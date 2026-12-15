@@ -1,6 +1,6 @@
 // Storage_Interface and the domain types it reads and writes.
 //
-// Everything here is expressed in OpenDeploy domain types. No SQL strings,
+// Everything here is expressed in OpenDeployer domain types. No SQL strings,
 // connections, or SQLite types appear in this module (Requirement 3.3), so a
 // remote implementation can satisfy the same interface later.
 
@@ -64,7 +64,7 @@ export type OrgSourceMode = 'cli' | 'sample'
 /** Org type as reported by the Salesforce CLI's sandbox and scratch flags. */
 export type OrgType = 'production' | 'sandbox' | 'scratch'
 
-/** Apex test levels OpenDeploy offers for validations and deployments. */
+/** Apex test levels OpenDeployer offers for validations and deployments. */
 export type TestLevel = 'NoTestRun' | 'RunLocalTests' | 'RunAllTestsInOrg'
 
 /** An Authorized_Org the Local_User saved with a label. */
@@ -810,7 +810,7 @@ export type OrgOperationPatch = Partial<
   >
 >
 
-/** A scratch org OpenDeploy created (`managed_scratch_orgs`). */
+/** A scratch org OpenDeployer created (`managed_scratch_orgs`). */
 export type ManagedScratchOrg = {
   id: string
   mode: OrgSourceMode

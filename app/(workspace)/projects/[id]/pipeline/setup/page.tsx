@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { PipelineSetupScreen } from '@/components/pipeline-setup-screen'
 
 export const metadata: Metadata = {
-  title: 'Pipeline setup · OpenDeploy',
+  title: 'Pipeline setup · OpenDeployer',
 }
 
 type PipelineSetupPageProps = {

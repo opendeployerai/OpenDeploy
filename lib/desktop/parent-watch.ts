@@ -113,7 +113,7 @@ export function startParentWatch(options: ParentWatchOptions = {}): ParentWatch 
   const lost = (reason: string) => {
     if (!active) return
     stop()
-    log(`OpenDeploy: ${reason}; the server is exiting.`)
+    log(`OpenDeployer: ${reason}; the server is exiting.`)
     proc.exit(PARENT_LOST_EXIT_CODE)
   }
 

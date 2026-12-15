@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { STARTUP_ERROR_TAIL_LINES } from '../lib/desktop/log-tail'
 
 export interface ErrorPageInput {
-  /** Heading, e.g. "OpenDeploy could not start". */
+  /** Heading, e.g. "OpenDeployer could not start". */
   heading?: string
   /** One-sentence explanation (`describeFailure`). */
   message: string
@@ -48,7 +48,7 @@ export function scriptHash(script: string): string {
   return `sha256-${createHash('sha256').update(script, 'utf8').digest('base64')}`
 }
 
-export const DEFAULT_ERROR_HEADING = 'OpenDeploy could not start'
+export const DEFAULT_ERROR_HEADING = 'OpenDeployer could not start'
 
 export function renderErrorPage(input: ErrorPageInput): string {
   const heading = escapeHtml(input.heading ?? DEFAULT_ERROR_HEADING)
@@ -61,7 +61,7 @@ export function renderErrorPage(input: ErrorPageInput): string {
   return [
     '<!doctype html><html lang="en"><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
-    `<title>OpenDeploy</title>`,
+    `<title>OpenDeployer</title>`,
     '<style>',
     'html,body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:#0f172a;color:#e2e8f0;}',
     'main{padding:24px 28px;display:flex;flex-direction:column;gap:14px;}',

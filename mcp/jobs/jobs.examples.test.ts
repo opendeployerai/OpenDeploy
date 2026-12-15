@@ -379,7 +379,7 @@ describe('stdio shutdown with a fake clock (R16.8, R16.9)', () => {
       nextAction: JOB_STOPPED_NEXT_ACTION,
       finishedAt: iso(closedAt + SHUTDOWN_GRACE_MS),
     })
-    expect(JOB_STOPPED_NEXT_ACTION).toBe('the OpenDeploy MCP process stopped; start the operation again')
+    expect(JOB_STOPPED_NEXT_ACTION).toBe('the OpenDeployer MCP process stopped; start the operation again')
     expect(lockReleases).toBe(1)
     expect(service.local.list()).toEqual([])
 

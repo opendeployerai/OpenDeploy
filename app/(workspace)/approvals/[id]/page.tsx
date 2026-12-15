@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { ApprovalDetail } from '@/components/approval-detail'
 
 export const metadata: Metadata = {
-  title: 'Approval request · OpenDeploy',
+  title: 'Approval request · OpenDeployer',
 }
 
 type ApprovalPageProps = {

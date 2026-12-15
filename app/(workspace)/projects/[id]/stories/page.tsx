@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { StoriesScreen } from '@/components/stories-screen'
 
 export const metadata: Metadata = {
-  title: 'User stories · OpenDeploy',
+  title: 'User stories · OpenDeployer',
 }
 
 type StoriesPageProps = {

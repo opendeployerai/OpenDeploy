@@ -136,7 +136,7 @@ describe('gate', () => {
     expect(errorCode(await dispatch(listScratchOrgs, {}, extra(), deps))).toBe('devhub_not_saved')
   })
 
-  it('refuses to delete a scratch org OpenDeploy did not create (R13.6)', async () => {
+  it('refuses to delete a scratch org OpenDeployer did not create (R13.6)', async () => {
     await designateHub()
     const result = await dispatch(deleteScratchOrg, { org: 'stranger@example.com', idempotencyKey: 'del-1' }, extra(), deps)
     expect(errorCode(result)).toBe('not_managed_scratch_org')

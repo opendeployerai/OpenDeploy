@@ -10,7 +10,7 @@ import { buildClientConfig, type ClientConfig, type ConfigContext } from './mcp-
 import { applyEntry, backupStamp, runMcpInstall, type InstallFs, type McpInstallCommand } from './mcp-install'
 
 const ENTRY = { command: '/usr/bin/node', args: ['/opt/od/bin/opendeploy.mjs', 'mcp'], env: { A: 'b' } }
-const INPUT = { type: 'promptString', id: 'opendeploy-token', description: 'OpenDeploy MCP token', password: true }
+const INPUT = { type: 'promptString', id: 'opendeploy-token', description: 'OpenDeployer MCP token', password: true }
 
 describe('applyEntry', () => {
   it('creates a document from blank text', () => {

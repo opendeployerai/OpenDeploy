@@ -86,8 +86,8 @@ describe('entry labels', () => {
   it('shows the client with its version, or who decided an approval without one', () => {
     expect(activityClientLabel({ clientName: 'Cursor', clientVersion: '1.2', channel: null })).toBe('Cursor 1.2')
     expect(activityClientLabel({ clientName: 'Cursor', clientVersion: null, channel: null })).toBe('Cursor')
-    expect(activityClientLabel({ clientName: null, clientVersion: null, channel: 'ui' })).toBe('You, in OpenDeploy')
-    expect(activityClientLabel({ clientName: null, clientVersion: null, channel: 'system' })).toBe('OpenDeploy')
+    expect(activityClientLabel({ clientName: null, clientVersion: null, channel: 'ui' })).toBe('You, in OpenDeployer')
+    expect(activityClientLabel({ clientName: null, clientVersion: null, channel: 'system' })).toBe('OpenDeployer')
   })
 })
 

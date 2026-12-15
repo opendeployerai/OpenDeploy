@@ -119,7 +119,7 @@ export function elicitationMessage(request: ApprovalRequest, deployment: TryElic
     `Components: ${count}`,
     `Test level: ${binding.testLevel}`,
     `Check-only validation: ${validationText}`,
-    `To approve, type the target label "${binding.targetLabel}" exactly. Decline or cancel to leave the request pending in OpenDeploy.`,
+    `To approve, type the target label "${binding.targetLabel}" exactly. Decline or cancel to leave the request pending in OpenDeployer.`,
   ].join('\n')
   return redactResult(text)
 }

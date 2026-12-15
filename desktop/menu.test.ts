@@ -41,7 +41,7 @@ describe('buildMenuTemplate', () => {
         'Check for Updates\u2026',
         'Check for Updates Automatically',
         'Open Logs Folder',
-        'About OpenDeploy',
+        'About OpenDeployer',
         'Quit',
       ]),
     )
@@ -69,7 +69,7 @@ describe('buildMenuTemplate', () => {
     expect(actions.setAutoUpdate).toHaveBeenCalledWith(false)
     click(byLabel(t, 'Open Logs Folder'))
     expect(actions.openLogsFolder).toHaveBeenCalledOnce()
-    click(byLabel(t, 'About OpenDeploy'))
+    click(byLabel(t, 'About OpenDeployer'))
     expect(actions.showAbout).toHaveBeenCalledOnce()
     click(byLabel(t, 'Quit'))
     expect(actions.quit).toHaveBeenCalledOnce()
@@ -77,7 +77,7 @@ describe('buildMenuTemplate', () => {
 })
 
 describe('aboutDetail', () => {
-  it('names the OpenDeploy version and the runtime versions', () => {
+  it('names the OpenDeployer version and the runtime versions', () => {
     const text = aboutDetail({ version: '0.1.0', electron: '45.6.2', chrome: '140.0', node: '22.20.0' })
     expect(text).toContain('Version 0.1.0')
     expect(text).toContain('Electron 45.6.2')

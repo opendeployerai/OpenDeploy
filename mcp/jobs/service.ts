@@ -300,7 +300,7 @@ export const SHUTDOWN_GRACE_MS = 10_000
 /** After the abort, how long shutdown waits for a run to record its own outcome before writing it. */
 export const SHUTDOWN_ABORT_SETTLE_MS = 1_000
 /** R16.9: the message (and the view's next action) of a run canceled by the stdio shutdown. */
-export const JOB_STOPPED_NEXT_ACTION = 'the OpenDeploy MCP process stopped; start the operation again'
+export const JOB_STOPPED_NEXT_ACTION = 'the OpenDeployer MCP process stopped; start the operation again'
 
 export type ShutdownOptions = {
   /** Defaults to SHUTDOWN_GRACE_MS. */
@@ -833,7 +833,7 @@ export function createAgentJobService(deps: AgentJobServiceDeps): AgentJobServic
                 ok: true,
                 job: before,
                 requested: false,
-                nextAction: `approval ${approval.id} was requested by another client; ask the Local_User to reject it in OpenDeploy at ${before.address}`,
+                nextAction: `approval ${approval.id} was requested by another client; ask the Local_User to reject it in OpenDeployer at ${before.address}`,
               }
             }
             await cancelApproval(s, record, approval, ctx)

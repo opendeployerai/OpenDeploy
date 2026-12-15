@@ -163,7 +163,7 @@ const FORBIDDEN_VERBS = ['approve', 'reject', 'answer', 'set', 'update', 'rotate
 
 /** Objects of the safeguards an Agent must never reach. */
 /**
- * Tools whose forbidden verb is sanctioned: deleting a scratch org OpenDeploy
+ * Tools whose forbidden verb is sanctioned: deleting a scratch org OpenDeployer
  * created (org-lifecycle R13.1, R13.6). It changes no safeguard; the scratch
  * gate allows it only for Managed_Scratch_Orgs.
  */
@@ -228,7 +228,7 @@ describe('Property 9: the MCP tool catalog contains no tool able to weaken a saf
     }
   })
 
-  it('the only delete tool removes a Managed_Scratch_Org, never a setting or a record of OpenDeploy itself', () => {
+  it('the only delete tool removes a Managed_Scratch_Org, never a setting or a record of OpenDeployer itself', () => {
     const deletes = TOOL_CATALOG.filter((t) => FORBIDDEN_VERBS.includes(t.name.split('_')[0]))
     expect(deletes.map((t) => t.name)).toEqual([...SANCTIONED_DELETES])
     const tool = findTool('delete_scratch_org')!

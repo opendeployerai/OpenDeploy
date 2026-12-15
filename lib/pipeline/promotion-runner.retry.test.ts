@@ -47,7 +47,7 @@ async function g(cwd: string, args: string[]): Promise<string> {
   return res.stdout.trim()
 }
 
-/** Moves a branch the way a user's own Git would; OpenDeploy's runner does not allow update-ref. */
+/** Moves a branch the way a user's own Git would; OpenDeployer's runner does not allow update-ref. */
 function moveBranch(root: string, branch: string, sha: string): void {
   execFileSync('git', ['update-ref', `refs/heads/${branch}`, sha], { cwd: root, env: process.env })
 }

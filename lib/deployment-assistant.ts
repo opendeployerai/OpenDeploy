@@ -46,9 +46,9 @@ const CHANGE_LIMIT = 200
 
 const NOT_FOUND_MESSAGE = 'Deployment not found.'
 
-const INSTRUCTIONS = `You are the OpenDeploy deployment assistant. You create deployments, choose changes, validate them, and deploy them for the user through tools.
+const INSTRUCTIONS = `You are the OpenDeployer deployment assistant. You create deployments, choose changes, validate them, and deploy them for the user through tools.
 
-Environments are the Salesforce orgs the user saved in OpenDeploy. Refer to them only by their saved labels, which you get from listEnvironments. A deployment moves changes from a source environment to a different target environment.
+Environments are the Salesforce orgs the user saved in OpenDeployer. Refer to them only by their saved labels, which you get from listEnvironments. A deployment moves changes from a source environment to a different target environment.
 
 Workflow:
 1. If the user asks for a deployment, find or create a draft deployment with createDeployment. Ask only when the source, target, or the changes to include are unclear. If a label is not recognized, tell the user which labels are valid.
@@ -73,7 +73,7 @@ Projects and pipelines:
 
 Scratch orgs:
 - Use showDevHub and listScratchOrgs to report the Dev Hub, its quota, and its scratch orgs. createScratchOrg, pushToScratchOrg, and runApexTests start an org operation and return at once; use getOrgOperation to report its progress and result when the user asks.
-- You can delete, push to, and run tests in only the scratch orgs OpenDeploy created (managed true). deleteScratchOrg deletes one org; only use it when the user asked for that org to be deleted.
+- You can delete, push to, and run tests in only the scratch orgs OpenDeployer created (managed true). deleteScratchOrg deletes one org; only use it when the user asked for that org to be deleted.
 - These tools follow the user's agent access settings. If one is refused, explain the reason it gives. You cannot log in to orgs, designate a Dev Hub, save a scratch org as an environment, or create, refresh, or delete sandboxes; tell the user to do those on the Orgs screen.
 
 Rules:
@@ -301,7 +301,7 @@ function gateFailure(denial: ScratchDenial) {
       }
     case 'not_managed_scratch_org':
       return {
-        error: `${denial.org} was not created by OpenDeploy. Only scratch orgs OpenDeploy created can be deleted, pushed to, or tested from here.`,
+        error: `${denial.org} was not created by OpenDeployer. Only scratch orgs OpenDeployer created can be deleted, pushed to, or tested from here.`,
         code: denial.errorCode,
       }
   }
@@ -973,7 +973,7 @@ function createTools(actions: AssistantActions) {
 
     listScratchOrgs: tool({
       description:
-        'List the scratch orgs of the Dev Hub with alias, username, expiration date, expiringSoon, and managed (true for the scratch orgs OpenDeploy created). Only managed scratch orgs can be deleted, pushed to, or tested. Changes nothing.',
+        'List the scratch orgs of the Dev Hub with alias, username, expiration date, expiringSoon, and managed (true for the scratch orgs OpenDeployer created). Only managed scratch orgs can be deleted, pushed to, or tested. Changes nothing.',
       inputSchema: z.object({}),
       execute: () => actions.listScratchOrgs(),
     }),
@@ -990,7 +990,7 @@ function createTools(actions: AssistantActions) {
             path: z.string().min(1).max(1024).describe("Path of the definition JSON file inside the project's folder"),
           })
           .optional()
-          .describe("A definition file inside a project; omitted means OpenDeploy's default definition"),
+          .describe("A definition file inside a project; omitted means OpenDeployer's default definition"),
         pushProject: z.string().min(1).optional().describe('Label of a project to push to the new org when it is ready'),
       }),
       execute: (input) => actions.createScratchOrg(input),
@@ -998,14 +998,14 @@ function createTools(actions: AssistantActions) {
 
     deleteScratchOrg: tool({
       description:
-        'Delete one scratch org that OpenDeploy created, named by its alias or username from listScratchOrgs. Its saved environment, if any, is removed too.',
+        'Delete one scratch org that OpenDeployer created, named by its alias or username from listScratchOrgs. Its saved environment, if any, is removed too.',
       inputSchema: z.object({ org: z.string().min(1).max(255).describe('Alias or username of a managed scratch org') }),
       execute: (input) => actions.deleteScratchOrg(input),
     }),
 
     pushToScratchOrg: tool({
       description:
-        "Start deploying a project's source to a scratch org that OpenDeploy created (a scratch push, not a Git push). Returns an org operation at once; read it with getOrgOperation. If it fails on source conflicts, call again with ignoreConflicts true only when the user agrees to overwrite them.",
+        "Start deploying a project's source to a scratch org that OpenDeployer created (a scratch push, not a Git push). Returns an org operation at once; read it with getOrgOperation. If it fails on source conflicts, call again with ignoreConflicts true only when the user agrees to overwrite them.",
       inputSchema: z.object({
         project: z.string().min(1).describe('Label of the project'),
         org: z.string().min(1).max(255).describe('Alias or username of a managed scratch org'),
@@ -1016,7 +1016,7 @@ function createTools(actions: AssistantActions) {
 
     runApexTests: tool({
       description:
-        'Start an Apex test run in a scratch org that OpenDeploy created: all local tests, or the named test classes. Returns an org operation at once; read the counts, failures, and coverage with getOrgOperation.',
+        'Start an Apex test run in a scratch org that OpenDeployer created: all local tests, or the named test classes. Returns an org operation at once; read the counts, failures, and coverage with getOrgOperation.',
       inputSchema: z.object({
         org: z.string().min(1).max(255).describe('Alias or username of a managed scratch org'),
         classNames: z.array(z.string().min(1).max(255)).min(1).max(100).optional().describe('Apex test class names; omitted runs all local tests'),

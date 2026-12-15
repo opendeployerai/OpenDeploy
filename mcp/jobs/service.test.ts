@@ -211,13 +211,13 @@ describe('AgentJobService.start (R16.1, R16.7)', () => {
     await vi.advanceTimersByTimeAsync(START_RACE_MS)
     const { job } = await pending
     const settled = service.local.get(job.id)!.settled
-    expect(service.local.abort(job.id, 'the OpenDeploy MCP process stopped; start the operation again')).toBe(true)
+    expect(service.local.abort(job.id, 'the OpenDeployer MCP process stopped; start the operation again')).toBe(true)
     await settled
     expect(await storage.agentJobs.get(job.id)).toMatchObject({ storedStatus: 'canceled', errorCode: null })
     expect(await service.view(job.id)).toMatchObject({
       status: 'canceled',
       error: null,
-      nextAction: 'the OpenDeploy MCP process stopped; start the operation again',
+      nextAction: 'the OpenDeployer MCP process stopped; start the operation again',
     })
     expect(service.local.abort(job.id)).toBe(false)
   })

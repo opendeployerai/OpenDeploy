@@ -443,7 +443,7 @@ describe('promote_user_stories', () => {
 
     const job = await until(() => jobs.view(out.jobId), (j) => j?.status === 'awaiting_approval')
     expect(job?.approvalId).toBeTruthy()
-    expect(job?.nextAction).toContain('approve in OpenDeploy')
+    expect(job?.nextAction).toContain('approve in OpenDeployer')
     const [request] = await storage.approvals.list({ status: ['pending'] })
     expect(request).toMatchObject({
       kind: 'promotion',

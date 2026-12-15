@@ -271,7 +271,7 @@ describe('registerNodeServer', () => {
     expect(result).toBeNull()
     expect(exits).toEqual([1])
     expect(logged).toHaveLength(1)
-    expect(logged[0]).toContain('OpenDeploy could not start.')
+    expect(logged[0]).toContain('OpenDeployer could not start.')
     expect(logged[0]).toContain('OPENDEPLOY_ORG_SOURCE')
   })
 

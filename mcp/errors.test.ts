@@ -31,7 +31,7 @@ describe('ERROR_CODES', () => {
 describe('toToolError: one example per Error_Code', () => {
   it('agent_access_off names the settings address', () => {
     const f = map({ from: 'denial', denial: { code: 'not_enabled', errorCode: 'agent_access_off', settingsAddress: '/settings/agent' } })
-    expect(f).toMatchObject({ errorCode: 'agent_access_off', message: 'Agent access is off in OpenDeploy.' })
+    expect(f).toMatchObject({ errorCode: 'agent_access_off', message: 'Agent access is off in OpenDeployer.' })
     expect(f.nextAction).toContain('/settings/agent')
   })
 
@@ -167,7 +167,7 @@ describe('toToolError: one example per Error_Code', () => {
   it('git_identity_missing from the commit check and from a story (R13.4)', () => {
     const f = map({ from: 'git_identity', projectLabel: 'Core', missing: ['email'] })
     expect(f).toMatchObject({ errorCode: 'git_identity_missing', message: 'Git user name or email is not set for project Core.' })
-    expect(f.nextAction).toContain('OpenDeploy')
+    expect(f.nextAction).toContain('OpenDeployer')
     expect(code({ from: 'story', failure: { ok: false, reason: 'identity_required', missing: ['name'], message: 'm' } })).toBe(
       'git_identity_missing',
     )
@@ -226,7 +226,7 @@ describe('toToolError: one example per Error_Code', () => {
     const error = new Error('boom force://PlatformCLI::abc123@example.my.salesforce.com')
     const f = toToolError({ from: 'thrown', error }, { stderr: (line) => lines.push(line) })
     expect(f.errorCode).toBe('internal_error')
-    expect(f.message.startsWith('Something went wrong in OpenDeploy: boom')).toBe(true)
+    expect(f.message.startsWith('Something went wrong in OpenDeployer: boom')).toBe(true)
     expect(f.message).not.toContain('abc123')
     expect(lines).toHaveLength(1)
     expect(lines[0]).toContain('boom')

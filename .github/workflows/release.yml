@@ -536,11 +536,11 @@ jobs:
             if [ "$PRERELEASE" = "true" ]; then prerelease_flag=(--prerelease); fi
             # A draft creates no tag; the tag is created on GITHUB_SHA when the draft is published.
             gh release create "$TAG" "${assets[@]}" --draft --target "$GITHUB_SHA" \
-              --title "OpenDeploy ${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" "${prerelease_flag[@]}"
+              --title "OpenDeployer ${VERSION}" --notes-file "$RUNNER_TEMP/notes.md" "${prerelease_flag[@]}"
           else
             # A draft left by an earlier run whose npm publish never happened: reuse it.
             gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${DRAFT_ID}" \
-              -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="OpenDeploy ${VERSION}" \
+              -f tag_name="$TAG" -f target_commitish="$GITHUB_SHA" -f name="OpenDeployer ${VERSION}" \
               -F body=@"$RUNNER_TEMP/notes.md" -F prerelease="$PRERELEASE" >/dev/null
             gh release upload "$TAG" "${assets[@]}" --clobber
           fi

@@ -1,11 +1,11 @@
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="brand/rocket-logo-horizontal-white.svg">
-  <img alt="OpenDeploy" src="brand/rocket-logo-horizontal.svg" width="360">
+  <img alt="OpenDeployer" src="brand/rocket-logo-horizontal.svg" width="360">
 </picture>
 
-# OpenDeploy
+# OpenDeployer
 
-OpenDeploy is a local web app for moving Salesforce metadata between orgs. It runs on your own machine, uses the Salesforce CLI (`sf`) for every org operation, and stores its data in a SQLite file. There are no accounts, no sign-in, and no hosted services. An AI assistant is available if you configure a model provider.
+OpenDeployer is a local web app for moving Salesforce metadata between orgs. It runs on your own machine, uses the Salesforce CLI (`sf`) for every org operation, and stores its data in a SQLite file. There are no accounts, no sign-in, and no hosted services. An AI assistant is available if you configure a model provider.
 
 ## Ways to install
 
@@ -28,9 +28,9 @@ All three run the same server, use the same Data_Directory (`~/.opendeploy` unle
 
 - **The Salesforce CLI** (`sf`), installed from <https://developer.salesforce.com/tools/salesforcecli>. No distribution includes it.
 - **Git** (optional). No distribution includes it. Needed only for version control, user stories, and pipelines. Org-to-org deployments and local projects without version control work without it. See [Version control](#version-control).
-- **Node.js 24.15 or later** (npm package and clone only). OpenDeploy uses the built-in `node:sqlite` module, so no native build step is needed.
+- **Node.js 24.15 or later** (npm package and clone only). OpenDeployer uses the built-in `node:sqlite` module, so no native build step is needed.
 - **pnpm** (clone only). The version is pinned in `package.json` (`packageManager`). Running `corepack enable` installs it.
-- **At least one authorized org.** OpenDeploy does not sign in to orgs. Authorize them in a terminal:
+- **At least one authorized org.** OpenDeployer does not sign in to orgs. Authorize them in a terminal:
 
   ```sh
   # Production or Developer Edition org
@@ -69,18 +69,18 @@ If the running Node.js is older than 24.15, `opendeploy start` names both versio
 ### Windows desktop app
 
 1. Download `OpenDeploy-Setup-<version>.exe` from the latest release on [GitHub Releases](https://github.com/opendeployerai/OpenDeploy/releases).
-2. Run it. It installs for your Windows user only, so no administrator rights are needed, into `%LOCALAPPDATA%\Programs\OpenDeploy`. It adds an **OpenDeploy** Start menu shortcut, and a desktop shortcut if you tick that box on the last page.
-3. Open **OpenDeploy** from the Start menu. A small window shows while the server starts, then OpenDeploy opens in its own window. There is no address to type and no browser involved; links to other sites open in your default browser.
+2. Run it. It installs for your Windows user only, so no administrator rights are needed, into `%LOCALAPPDATA%\Programs\OpenDeploy`. It adds an **OpenDeployer** Start menu shortcut, and a desktop shortcut if you tick that box on the last page.
+3. Open **OpenDeployer** from the Start menu. A small window shows while the server starts, then OpenDeployer opens in its own window. There is no address to type and no browser involved; links to other sites open in your default browser.
 
 **SmartScreen.** Unless a release says it is signed, the installer is unsigned, and Windows SmartScreen may say "Windows protected your PC". Choose **More info**, then **Run anyway**. The `SHA256SUMS.txt` file on each release lists the installer's SHA-256 hash; check a download with `Get-FileHash .\OpenDeploy-Setup-<version>.exe`.
 
 The app includes its own Node.js, so you do not install Node.js. You still install the Salesforce CLI, and Git if you want version control (see [Prerequisites](#prerequisites)). The app finds them on `PATH` like the other distributions. To set [configuration](#configuration) variables, such as `OPENDEPLOY_DATA_DIR` or the `OPENDEPLOY_AI_*` variables, add them as Windows user environment variables and restart the app.
 
-- **Menus.** File has Open Logs Folder and Quit. View has Reload and zoom. Help has Check for Updates, Check for Updates Automatically, and About OpenDeploy (which shows the version).
+- **Menus.** File has Open Logs Folder and Quit. View has Reload and zoom. Help has Check for Updates, Check for Updates Automatically, and About OpenDeployer (which shows the version).
 - **Updates.** The app checks GitHub Releases for a newer version when it opens and every 24 hours after that. A dialog offers **Download and Install**, **Later**, or **Skip This Version**. A downloaded installer is verified against the release's SHA-512 hash before it runs, and **Restart and Update** stops the server first. Turn automatic checks off with Help → Check for Updates Automatically. Help → Check for Updates checks right away, including skipped versions. A stable install ignores prereleases.
 - **Logs.** Server output goes to `<Data_Directory>/logs/desktop-server.log` (renamed to `desktop-server.1.log` once it passes 5 MB), and update checks to `desktop-updater.log` in the same folder. File → Open Logs Folder opens it. If the server cannot start, a window shows the last lines of its error output, the log path, and Retry, Open Logs Folder, and Quit.
-- **Quitting.** Closing the window or choosing Quit stops the server. If a deployment is still queued or running, the app asks first; the deployment continues in Salesforce, and OpenDeploy resumes tracking it on the next start. Opening the app again while it runs brings back the existing window.
-- **Uninstall.** Use Windows Settings → Apps → Installed apps → OpenDeploy → Uninstall. This removes the program files and shortcuts. It keeps the Data_Directory (`~/.opendeploy`, or the folder in `OPENDEPLOY_DATA_DIR`) with your database and logs, and the app's window and update settings in `%APPDATA%\OpenDeploy`. Delete those folders yourself if you want them gone. Close the app before installing a new version or uninstalling; the installer asks you to.
+- **Quitting.** Closing the window or choosing Quit stops the server. If a deployment is still queued or running, the app asks first; the deployment continues in Salesforce, and OpenDeployer resumes tracking it on the next start. Opening the app again while it runs brings back the existing window.
+- **Uninstall.** Use Windows Settings → Apps → Installed apps → OpenDeployer → Uninstall. This removes the program files and shortcuts. It keeps the Data_Directory (`~/.opendeploy`, or the folder in `OPENDEPLOY_DATA_DIR`) with your database and logs, and the app's window and update settings in `%APPDATA%\OpenDeploy`. Delete those folders yourself if you want them gone. Close the app before installing a new version or uninstalling; the installer asks you to.
 
 ### From a clone
 
@@ -94,7 +94,7 @@ Open <http://127.0.0.1:3000>. For development with hot reload, run `pnpm dev` in
 
 Every distribution binds the server to `127.0.0.1`, so it is not reachable from other machines. API routes also reject requests whose `Host` header is not `127.0.0.1:<port>` or `localhost:<port>`, and state-changing requests from another origin, with status 403.
 
-On first start, OpenDeploy creates the Data_Directory, creates the database, and applies its schema migrations. If startup fails (an invalid environment variable, a failed migration, or a database created by a newer OpenDeploy version), the server prints a message naming the cause and exits.
+On first start, OpenDeployer creates the Data_Directory, creates the database, and applies its schema migrations. If startup fails (an invalid environment variable, a failed migration, or a database created by a newer OpenDeployer version), the server prints a message naming the cause and exits.
 
 ### First steps
 
@@ -124,7 +124,7 @@ The repository's `.gitignore` excludes `*.db`, `*.db-wal`, `*.db-shm`, and `.ope
 
 ## Configuration
 
-OpenDeploy reads these variables from the environment. Next.js also loads them from `.env` or `.env.local` in the project folder (both are git-ignored). Values are trimmed, and a blank value counts as unset. An invalid value stops the server with a message naming the variable.
+OpenDeployer reads these variables from the environment. Next.js also loads them from `.env` or `.env.local` in the project folder (both are git-ignored). Values are trimmed, and a blank value counts as unset. An invalid value stops the server with a message naming the variable.
 
 | Variable | Default | Allowed values | Purpose |
 |---|---|---|---|
@@ -138,7 +138,7 @@ OpenDeploy reads these variables from the environment. Next.js also loads them f
 | `OPENDEPLOY_AI_API_KEY` | unset | Any string | Provider API key. Optional for local servers such as Ollama |
 | `OPENDEPLOY_AI_BASE_URL` | unset (provider default) | An `http://` or `https://` URL | Provider endpoint. Required for `openai-compatible`, optional for the others |
 
-When `OPENDEPLOY_SF_PATH` is unset, OpenDeploy searches `PATH` for `sf` (on Windows: `sf.cmd`, `sf.ps1`, `sf.exe`). Windows shims are resolved to the CLI's `run.js` and started with the current Node.js executable, so no shell is used. Every CLI process runs with `SF_DISABLE_TELEMETRY=true` and `SF_AUTOUPDATE_DISABLE=true`.
+When `OPENDEPLOY_SF_PATH` is unset, OpenDeployer searches `PATH` for `sf` (on Windows: `sf.cmd`, `sf.ps1`, `sf.exe`). Windows shims are resolved to the CLI's `run.js` and started with the current Node.js executable, so no shell is used. Every CLI process runs with `SF_DISABLE_TELEMETRY=true` and `SF_AUTOUPDATE_DISABLE=true`.
 
 If the CLI cannot be found, the dashboard shows "Salesforce CLI is not installed" with a link to the installation guide.
 
@@ -146,7 +146,7 @@ Other settings, such as the number of days to look back for changes in orgs with
 
 ### Sample mode
 
-Set `OPENDEPLOY_ORG_SOURCE=sample` to try OpenDeploy without the Salesforce CLI or an org. The app then uses five built-in orgs (`sample-dev`, `sample-qa`, `sample-uat`, `sample-hotfix`, `sample-prod`) and simulated validation and deployment jobs, and never starts an `sf` process. The dashboard shows the banner "Sample data is in use".
+Set `OPENDEPLOY_ORG_SOURCE=sample` to try OpenDeployer without the Salesforce CLI or an org. The app then uses five built-in orgs (`sample-dev`, `sample-qa`, `sample-uat`, `sample-hotfix`, `sample-prod`) and simulated validation and deployment jobs, and never starts an `sf` process. The dashboard shows the banner "Sample data is in use".
 
 Deployments are tied to the mode they were created in: `cli` mode lists only `cli` deployments, and `sample` mode lists only `sample` deployments. Both share the same database file.
 
@@ -156,7 +156,7 @@ Open **Orgs** in the header (`/orgs`). The screen has three sections: Connected 
 
 ### Connect an org
 
-**Connect org** runs `sf org login web` for you. The Salesforce login page opens in your system browser; when you finish logging in there, the org appears in the list. The CLI stores the authorization as it does in the terminal. OpenDeploy never sees your password or tokens.
+**Connect org** runs `sf org login web` for you. The Salesforce login page opens in your system browser; when you finish logging in there, the org appears in the list. The CLI stores the authorization as it does in the terminal. OpenDeployer never sees your password or tokens.
 
 - **Login type.** Production (`https://login.salesforce.com`), Sandbox (`https://test.salesforce.com`), or Custom domain. A custom domain must be an `https://` URL on a Salesforce domain, such as `https://<name>.my.salesforce.com`.
 - **Alias.** 1 to 80 characters (letters, digits, `_`, `.`, `-`), starting with a letter or digit.
@@ -165,12 +165,12 @@ Open **Orgs** in the header (`/orgs`). The screen has three sections: Connected 
 
 ### Dev Hub
 
-Pick one Dev Hub enabled org (one the CLI reports as `isDevHub`) as the Dev Hub for creating and listing scratch orgs. OpenDeploy stores this choice itself, once per mode (`cli` or `sample`), and never runs `sf config set`, so your CLI's default Dev Hub is unchanged. The section shows the active and daily scratch org quota from `sf org list limits`, cached for 60 seconds; **Refresh** reads it again.
+Pick one Dev Hub enabled org (one the CLI reports as `isDevHub`) as the Dev Hub for creating and listing scratch orgs. OpenDeployer stores this choice itself, once per mode (`cli` or `sample`), and never runs `sf config set`, so your CLI's default Dev Hub is unchanged. The section shows the active and daily scratch org quota from `sf org list limits`, cached for 60 seconds; **Refresh** reads it again.
 
 ### Scratch orgs
 
-- **Create.** Choose a definition: OpenDeploy's Default_Definition (a Developer edition org with no extra features, written to `<Data_Directory>/scratch-defs/default.json`) or a JSON file inside a local project. Picking a project preselects its `config/project-scratch-def.json` when it exists. The duration is 1 to 30 days (default 7). You can save the new org as an environment and, with a project chosen, push the project's source to it once it is ready.
-- **List.** The section lists the Dev Hub's scratch orgs with their expiration dates. Badges mark orgs that are expiring soon or expired, and orgs that OpenDeploy created ("Created by OpenDeploy").
+- **Create.** Choose a definition: OpenDeployer's Default_Definition (a Developer edition org with no extra features, written to `<Data_Directory>/scratch-defs/default.json`) or a JSON file inside a local project. Picking a project preselects its `config/project-scratch-def.json` when it exists. The duration is 1 to 30 days (default 7). You can save the new org as an environment and, with a project chosen, push the project's source to it once it is ready.
+- **List.** The section lists the Dev Hub's scratch orgs with their expiration dates. Badges mark orgs that are expiring soon or expired, and orgs that OpenDeployer created ("Created by OpenDeployer").
 - **Delete.** Delete a scratch org with the CLI, or delete its record in the Dev Hub when the CLI no longer has it. **Clean up expired** removes every expired one in a single action.
 - **Push and pull.** Push a local project's source to a scratch org (`sf project deploy start`), or pull the org's changes into the project (`sf project retrieve start`). Both run in the project folder, so source tracking sends only what changed. When the CLI reports conflicts, the operation lists the conflicting components, and you can rerun it to overwrite them.
 - **Apex tests.** Run all local tests (`RunLocalTests`) or the classes you name in a scratch org. The result shows the test counts, code coverage, and each failure.
@@ -181,7 +181,7 @@ Choose a connected production org to list its sandboxes, with license type and s
 
 - **Create.** Enter a name (1 to 10 letters and digits, starting with a letter) and a license type (Developer, Developer Pro, Partial, or Full), then confirm. The CLI does not report how many sandbox licenses remain, so check Setup > Sandboxes in the production org first; a creation over the limit fails with the Salesforce error.
 - **Refresh and delete.** Both ask you to type the sandbox name.
-- **Ready.** When a creation or refresh finishes, OpenDeploy authorizes the sandbox. Its username is the production username with `.<name>` appended.
+- **Ready.** When a creation or refresh finishes, OpenDeployer authorizes the sandbox. Its username is the production username with `.<name>` appended.
 
 ### Org operations
 
@@ -193,8 +193,8 @@ Each long-running action is an org operation, listed with its status, start time
 
 A local project is a Salesforce DX project folder on your disk. Use it as a deployment source instead of an org. Open **Projects** in the header (`/projects`).
 
-- **Create or register.** Create runs `sf project generate` in a parent folder you choose. Register points at an existing folder and reads its `sfdx-project.json` (which needs valid JSON and at least one package directory). A leading `~` in a path means your home directory. OpenDeploy stores the real path (symlinks and junctions resolved) and refuses to read or write anything outside it. It rejects roots inside the `staging/` folder, and roots equal to or inside another registered project. Removing a project only deletes the registration, never your files.
-- **Retrieve.** Pick changes from an org and retrieve them into the project. OpenDeploy runs `sf project retrieve start` inside the project, so the CLI writes new components into the default package directory and leaves other files alone. After a successful retrieve, OpenDeploy saves a snapshot of file hashes for every package directory.
+- **Create or register.** Create runs `sf project generate` in a parent folder you choose. Register points at an existing folder and reads its `sfdx-project.json` (which needs valid JSON and at least one package directory). A leading `~` in a path means your home directory. OpenDeployer stores the real path (symlinks and junctions resolved) and refuses to read or write anything outside it. It rejects roots inside the `staging/` folder, and roots equal to or inside another registered project. Removing a project only deletes the registration, never your files.
+- **Retrieve.** Pick changes from an org and retrieve them into the project. OpenDeployer runs `sf project retrieve start` inside the project, so the CLI writes new components into the default package directory and leaves other files alone. After a successful retrieve, OpenDeployer saves a snapshot of file hashes for every package directory.
 - **Project page.** The header shows the label, the folder, the availability and version control badges, the current branch, and Retrieve. The tabs are Local changes (the default), Files, Git, User stories, Pipeline, and Settings. Git, User stories, and Pipeline are hidden while version control is off. The selected tab and file are kept in the page address, so a reload or a shared link opens the same view.
 - **Files and source viewer.** The Files tab shows each package directory as a tree that loads folders as you expand them, marks changed files, and searches file names (up to 200 matches). Selecting a file opens a read-only source viewer with line numbers and syntax highlighting for Apex, Visualforce, JavaScript, TypeScript, HTML, CSS, XML, JSON, YAML, and Markdown. For a changed file it can show the differences from the baseline, side by side or inline. Files over 2 MB and binary files show only their size and type. Only files inside the project's package directories are served.
 - **Local changes.** The project page lists components added, modified, or deleted since the last retrieve, by comparing current file hashes to the snapshot. This needs no org and no CLI. Files that do not belong to a supported component appear as one "unknown component" entry.
@@ -202,12 +202,12 @@ A local project is a Salesforce DX project folder on your disk. Use it as a depl
 
 ## Version control
 
-Version control is a per-project switch, off by default. It requires Git. OpenDeploy looks for `git` on `PATH`; set `OPENDEPLOY_GIT_PATH` to use a specific executable. If Git is missing, the switch and every Git feature report that Git is not installed, and nothing else is affected.
+Version control is a per-project switch, off by default. It requires Git. OpenDeployer looks for `git` on `PATH`; set `OPENDEPLOY_GIT_PATH` to use a specific executable. If Git is missing, the switch and every Git feature report that Git is not installed, and nothing else is affected.
 
-- **Turn it on.** On the project page, enable version control. If the folder is not a Git repository, OpenDeploy runs `git init`. If it is one already, OpenDeploy adopts it. To start from a remote, clone into a new folder and register the result.
-- **Identity.** A commit needs a name and email. OpenDeploy reads the effective Git identity, including your global one. If either is missing, it asks for them before the first commit or merge and saves them to the repository's local config only.
+- **Turn it on.** On the project page, enable version control. If the folder is not a Git repository, OpenDeployer runs `git init`. If it is one already, OpenDeployer adopts it. To start from a remote, clone into a new folder and register the result.
+- **Identity.** A commit needs a name and email. OpenDeployer reads the effective Git identity, including your global one. If either is missing, it asks for them before the first commit or merge and saves them to the repository's local config only.
 - **Git tab.** With version control on, the project page's Git tab shows the current branch and its upstream, the branch list, and working-tree status. You can switch or create branches, view diffs, stage and unstage files, commit, and fetch, pull, and push. Fetch, pull, and push are disabled when the repository has no remote. Pull is fast-forward only. Push uses the configured upstream, and sets one only when you confirm.
-- **Credentials.** OpenDeploy never stores, sets, or prompts for Git credentials. Remotes authenticate through your own Git configuration (credential helper, SSH keys). If authentication fails, the error says so, and OpenDeploy does not retry. Credentials embedded in remote URLs are removed from all output.
+- **Credentials.** OpenDeployer never stores, sets, or prompts for Git credentials. Remotes authenticate through your own Git configuration (credential helper, SSH keys). If authentication fails, the error says so, and OpenDeployer does not retry. Credentials embedded in remote URLs are removed from all output.
 - **Safety rules.** Every Git command passes an allow-list before it runs. These never run: `reset`, `rebase`, `stash`, `clean`, `gc`, `reflog`, `filter-branch`, force or force-with-lease push, `--hard`, `--squash`, and branch deletion. Switching branches never discards uncommitted changes. If Git would overwrite them, the switch fails and nothing is lost. Git runs without a shell and with a timeout.
 
 ## User stories
@@ -220,17 +220,17 @@ A pipeline is a set of stages. Each stage pairs an environment with an environme
 
 - **Branching.** Each stage has a Stage_Type (Build, Test, or Production) and a **Promotes into** stage. Several stages can promote into the same stage, for example a test lane and a hotfix lane that both lead to production. Exactly one stage, the production stage, promotes into nothing, and only it has the Production type. Setup rejects a pipeline with no production stage or more than one, and names the stages of any loop. A destination cannot change while a promotion from that stage is in progress. Pipelines created before this version become a straight line in their old order.
 - **Pipeline_Diagram.** Each stage is a card with its latest run status, environment label, branch, and type, placed in columns with production on the right. Each arrow to a destination shows how many stories are ready to promote (→) and how many could be back-promoted (←); click a number to open the matching dialog. Click a card to see its stories and latest runs. The diagram scrolls sideways when it is wider than the window, refreshes within 5 seconds of a run status change, and has a selector to switch between projects with a pipeline.
-- **Promotion.** Choose stories to move to the stage's destination. OpenDeploy creates a promotion branch (`promotion/P0001-<env>`) in an internal worktree under `<Data_Directory>/worktrees/` and merges each story's feature branch with `git merge --no-ff`, in story id order. Your own working folder is not touched. It then validates and deploys with the same gates as any deployment, and merges the promotion into the stage's environment branch when the deployment succeeds. When a remote is set, the promotion branch is pushed.
-- **Merge conflicts.** On a conflict OpenDeploy aborts that merge, keeps the merges that succeeded, marks the run blocked, and lists the conflicting files and stories. Retry merges only the feature branches not yet contained in the promotion branch.
-- **Back-promotion.** Move stories to an earlier stage with the same mechanism. OpenDeploy flags stories missing from a stage, using Git ancestry checks.
+- **Promotion.** Choose stories to move to the stage's destination. OpenDeployer creates a promotion branch (`promotion/P0001-<env>`) in an internal worktree under `<Data_Directory>/worktrees/` and merges each story's feature branch with `git merge --no-ff`, in story id order. Your own working folder is not touched. It then validates and deploys with the same gates as any deployment, and merges the promotion into the stage's environment branch when the deployment succeeds. When a remote is set, the promotion branch is pushed.
+- **Merge conflicts.** On a conflict OpenDeployer aborts that merge, keeps the merges that succeeded, marks the run blocked, and lists the conflicting files and stories. Retry merges only the feature branches not yet contained in the promotion branch.
+- **Back-promotion.** Move stories to an earlier stage with the same mechanism. OpenDeployer flags stories missing from a stage, using Git ancestry checks.
 - **Run records.** Each run keeps a state and a log, which persist across restarts.
-- **Auto-validate.** An opt-in setting per pipeline, off by default. OpenDeploy watches the environment branch of each enabled stage. When it finds a commit that has not been validated and you refresh the pipeline view, it offers a check-only validation for that stage. It never deploys. A deployment always needs a separate action from you.
+- **Auto-validate.** An opt-in setting per pipeline, off by default. OpenDeployer watches the environment branch of each enabled stage. When it finds a commit that has not been validated and you refresh the pipeline view, it offers a check-only validation for that stage. It never deploys. A deployment always needs a separate action from you.
 
 The assistant can read projects, stories, and pipelines, and can create a story. It cannot run any other Git or pipeline action.
 
 ## Namespaces and managed packages
 
-Components that belong to a namespace show the name without the `<prefix>__` part, with the namespace as a separate badge, in change lists, the deployment review, Local changes, and the source viewer. Selection, retrieve, deployment, and storage still use the full `Type:FullName`, and search matches both names. OpenDeploy reads installed package namespaces with `sf package installed list` and reuses the result for 10 minutes.
+Components that belong to a namespace show the name without the `<prefix>__` part, with the namespace as a separate badge, in change lists, the deployment review, Local changes, and the source viewer. Selection, retrieve, deployment, and storage still use the full `Type:FullName`, and search matches both names. OpenDeployer reads installed package namespaces with `sf package installed list` and reuses the result for 10 minutes.
 
 Components of installed managed packages are hidden from change lists by default. The list says how many are hidden; **Show managed package components** shows them, and the choice is saved. A namespace filter lists "No namespace" and each namespace with its count. Selecting an installed component for a deployment shows a warning, because such components usually cannot be retrieved or deployed. Components in the org's own namespace are not treated as installed.
 
@@ -238,9 +238,9 @@ Components of installed managed packages are hidden from change lists by default
 
 Tracking is off for every environment until you turn it on. Open **Environments**, click **Tracking** on an environment, and choose what to track: individual components (`Type:FullName`), whole metadata types, or **All supported metadata**, which shows how many components it covers before you save. You can also add selected changes from a change list. The check interval is 15 minutes by default, and you can set 5 to 1,440 minutes.
 
-- **History_Repository.** OpenDeploy keeps the last retrieved version of each tracked component in a Git repository at `<Data_Directory>/org-history` (`org-history-sample` in sample mode), on one branch per environment (`org/<environment id>`, source format under `force-app`). The repository is local only: OpenDeploy never adds a remote to it.
+- **History_Repository.** OpenDeployer keeps the last retrieved version of each tracked component in a Git repository at `<Data_Directory>/org-history` (`org-history-sample` in sample mode), on one branch per environment (`org/<environment id>`, source format under `force-app`). The repository is local only: OpenDeployer never adds a remote to it.
 - **Syncs.** Turning tracking on runs a first sync of every tracked component. After that, each check reads SetupAuditTrail entries newer than the last sync, works out which tracked metadata types they may affect, lists those types with `sf org list metadata`, and retrieves only components with a newer last-modified date (plus source-tracking changes, where the org has source tracking). Each sync with changes is one commit; a sync with no changes makes none. A failed sync keeps the previous sync point and retries at the next interval. The tracking sheet shows recent syncs and has **Sync now**, **Full resync** (retrieve everything tracked), and **Delete history** (deletes the environment's branch and sync point, after confirmation). Turning tracking off stops syncing and keeps the history.
-- **Hybrid comparisons.** Before a comparison, OpenDeploy checks each tracked environment for new audit entries and syncs what they affect, within 30 seconds. Tracked components are then read from history, and everything else is retrieved live, as is any side whose check failed. The review screen and the change source view show each side's origin ("History" with its sync time, or "Live"). **Compare live** retrieves both sides from the orgs and ignores history. Validations and deployments always retrieve the source components live, never from history.
+- **Hybrid comparisons.** Before a comparison, OpenDeployer checks each tracked environment for new audit entries and syncs what they affect, within 30 seconds. Tracked components are then read from history, and everything else is retrieved live, as is any side whose check failed. The review screen and the change source view show each side's origin ("History" with its sync time, or "Live"). **Compare live** retrieves both sides from the orgs and ignores history. Validations and deployments always retrieve the source components live, never from history.
 - **Version history.** For a tracked component, the change source view and the review screen list the commits that changed it, with time, audit users, and files. Pick two versions to see their differences, or an earlier version on either side of a comparison. An untracked component offers to add itself to tracking.
 - **Agents.** The MCP tool `get_tracking_status` reads whether tracking is on, a selection summary, and the last sync, at `read-only` or higher. Comparison tools use history under the same rules as the screens. No tool changes tracking or deletes history.
 
@@ -248,13 +248,13 @@ The connected user needs the "View Setup and Configuration" permission to read S
 
 ## Sample mode and Git
 
-With `OPENDEPLOY_ORG_SOURCE=sample`, OpenDeploy creates a real sample project and a local bare repository as its remote, both in `<Data_Directory>/sample-git/`. They are seeded with the branches `dev1`, `int`, `uat`, `hotfix`, and `main`, sample stories, and a branching pipeline mapped to the five sample orgs: Dev → QA → UAT → Production, plus a HOTFIX stage that promotes straight into Production. The sample changes include namespaced components: `CHANNEL_ORDERS__` ones from an installed managed package (hidden by default) and `myns__` ones in the org's own namespace. Org history tracking is simulated with generated audit entries and never starts `sf`. You can run the full flow with real Git: create a story, commit, promote, and back-promote. Retrieve, validation, and deployment steps are simulated and never start `sf`. Only sample-mode projects, stories, promotions, and runs are listed in sample mode. Without Git, the sample says Git is required for the version control sample, and the other sample flows keep working.
+With `OPENDEPLOY_ORG_SOURCE=sample`, OpenDeployer creates a real sample project and a local bare repository as its remote, both in `<Data_Directory>/sample-git/`. They are seeded with the branches `dev1`, `int`, `uat`, `hotfix`, and `main`, sample stories, and a branching pipeline mapped to the five sample orgs: Dev → QA → UAT → Production, plus a HOTFIX stage that promotes straight into Production. The sample changes include namespaced components: `CHANNEL_ORDERS__` ones from an installed managed package (hidden by default) and `myns__` ones in the org's own namespace. Org history tracking is simulated with generated audit entries and never starts `sf`. You can run the full flow with real Git: create a story, commit, promote, and back-promote. Retrieve, validation, and deployment steps are simulated and never start `sf`. Only sample-mode projects, stories, promotions, and runs are listed in sample mode. Without Git, the sample says Git is required for the version control sample, and the other sample flows keep working.
 
 ## Known limitations
 
 - **Auto-validate needs the stage branch checked out.** The check-only validation reads the project's working folder, so it works only while that stage's environment branch is the branch checked out in the project.
-- **Retrieve isolation with the real CLI.** Because the CLI writes into the default package directory, OpenDeploy guarantees that a retrieve leaves other files untouched only for new components in non-default package directories. Components that already exist are updated where they are, and the CLI decides the placement of the others.
-- **SetupAuditTrail is coarse.** An audit entry names a Setup section, not a component, so a sync lists every possibly affected type and compares last-modified dates. Entries whose section OpenDeploy does not recognize make it check every tracked type, and each sync records those sections. Salesforce keeps about 180 days of SetupAuditTrail; after a longer gap, run **Full resync**.
+- **Retrieve isolation with the real CLI.** Because the CLI writes into the default package directory, OpenDeployer guarantees that a retrieve leaves other files untouched only for new components in non-default package directories. Components that already exist are updated where they are, and the CLI decides the placement of the others.
+- **SetupAuditTrail is coarse.** An audit entry names a Setup section, not a component, so a sync lists every possibly affected type and compares last-modified dates. Entries whose section OpenDeployer does not recognize make it check every tracked type, and each sync records those sections. Salesforce keeps about 180 days of SetupAuditTrail; after a longer gap, run **Full resync**.
 - **Reconnect needs an alias.** An environment whose org has no alias uses its username as the alias for Reconnect, and usernames fail the alias rules (the `@` is not allowed), so Reconnect fails for it. Set an alias in the terminal (`sf alias set <alias>=<username>`) or use **Connect org** with a new alias.
 - **Sample sandboxes are not authorized.** In sample mode, the built-in sandboxes of `sample-prod` are not shown as authorized in the Sandboxes section.
 - **Sample org operations do not survive a restart.** Sample scratch org, sandbox, and test jobs run in memory, so an operation in progress when the server stops does not finish after a restart. Real CLI operations resume.
@@ -295,7 +295,7 @@ The assistant uses the same environments, change list, validation, and deploymen
 
 ## MCP server
 
-OpenDeploy includes an MCP server, so an AI coding agent (Claude Code, Claude Desktop, Cursor, Kiro, VS Code, or any MCP client) can list environments, build and validate deployments, work with local projects, stories, and pipelines, and deploy. The agent uses the same services, database, and safeguards as the screens. Nothing reaches production without your approval in OpenDeploy.
+OpenDeployer includes an MCP server, so an AI coding agent (Claude Code, Claude Desktop, Cursor, Kiro, VS Code, or any MCP client) can list environments, build and validate deployments, work with local projects, stories, and pipelines, and deploy. The agent uses the same services, database, and safeguards as the screens. Nothing reaches production without your approval in OpenDeployer.
 
 The server runs on stdio, started by your MCP client. An optional HTTP endpoint is served by the web app. Both read the same `OPENDEPLOY_*` variables as the web app and work whether or not the web app is running. Approvals and the Agent access settings are screens in the web app, so start it (`pnpm dev` or `pnpm start`) to use them.
 
@@ -450,7 +450,7 @@ Claude Desktop installed from the Microsoft Store can read a virtualized copy of
 
 #### Kiro: auto-approve read-only tools
 
-Kiro asks before every tool call while `autoApprove` is empty, and OpenDeploy leaves it empty. If you want fewer prompts, add the tools that change nothing (those with `readOnlyHint` in the tool table below):
+Kiro asks before every tool call while `autoApprove` is empty, and OpenDeployer leaves it empty. If you want fewer prompts, add the tools that change nothing (those with `readOnlyHint` in the tool table below):
 
 ```json
 "autoApprove": [
@@ -472,7 +472,7 @@ Keep tools that change things out of the list. For them, Kiro's prompt is the on
 Use HTTP for clients that connect to a URL instead of starting a command. It is off by default, and `/mcp` answers 404 while it is off.
 
 1. Start the web app and open **Settings → Agent access** (`/settings/agent`).
-2. Turn on **HTTP**. The first time, OpenDeploy creates a token and shows it once, next to the matching client snippet. Copy it then; OpenDeploy stores only a hash and cannot show it again.
+2. Turn on **HTTP**. The first time, OpenDeployer creates a token and shows it once, next to the matching client snippet. Copy it then; OpenDeployer stores only a hash and cannot show it again.
 3. Print the HTTP snippet with `opendeploy mcp config --client <name> --http`, or copy it from **Connect a client** on the same screen. The address is `http://127.0.0.1:<port>/mcp`, on the web app's own port (3000 by default, or `PORT`).
 4. Give the token to the client as the snippet says.
 
@@ -536,13 +536,13 @@ A call above its level gets `permission_denied`, naming the environment or proje
 An agent cannot deploy to production or promote into a production stage on its own:
 
 1. The agent validates the deployment (check-only). Without a successful validation of the current selection, `deploy` returns `validation_required`.
-2. The agent calls `deploy` (or a promotion reaches a production stage). OpenDeploy creates an approval request and the call returns `awaiting_approval` with the request id, a job id, and the approval address. Asking again returns the same request.
+2. The agent calls `deploy` (or a promotion reaches a production stage). OpenDeployer creates an approval request and the call returns `awaiting_approval` with the request id, a job id, and the approval address. Asking again returns the same request.
 3. The **Approvals** link in the header shows a count of pending requests. Open it (`/approvals`), review the changes, validation, and test level, and type the target environment's label to approve, or reject.
-4. On approval, OpenDeploy checks that nothing changed and starts the deployment through the usual gate, with RunLocalTests and quick deploy when eligible. The agent sees the result through `wait_for_job` or `get_deployment`.
+4. On approval, OpenDeployer checks that nothing changed and starts the deployment through the usual gate, with RunLocalTests and quick deploy when eligible. The agent sees the result through `wait_for_job` or `get_deployment`.
 
 A request expires 24 hours after it was made. It becomes invalid if the selection, validation, target, test level, or promotion branch changes before you approve. In both cases the agent validates and calls `deploy` again. Rejecting leaves the deployment queued and fails a promotion with "rejected by the Local_User". No tool approves, rejects, or answers a request; an agent can only cancel a pending request its own client made, with `cancel_approval_request`. Production deployments you start from the screens keep the typed-label confirmation and create no request.
 
-**Approve in the MCP client** (off by default) lets you approve by typing the label into a prompt your MCP client shows, when the client supports elicitation. Some clients let an agent answer prompts automatically, so a label typed there is weaker proof than one typed in OpenDeploy. Any other answer leaves the request pending for the Approvals screen.
+**Approve in the MCP client** (off by default) lets you approve by typing the label into a prompt your MCP client shows, when the client supports elicitation. Some clients let an agent answer prompts automatically, so a label typed there is weaker proof than one typed in OpenDeployer. Any other answer leaves the request pending for the Approvals screen.
 
 ### Assistant and agent permissions
 
@@ -556,7 +556,7 @@ The in-app assistant (Ask AI) and an MCP agent follow separate rules:
 | Approvals | None. | Reads requests and cancels its own pending ones. No tool approves or rejects. |
 | Git | Reads branches, remotes, and status. Creating a story creates its feature branch. No commit, push, pull, or switch. | Commits, creates and switches branches, fetches, pulls, and pushes, at `non-production` or higher. The safety rules in [Version control](#version-control) apply to both. |
 | Pipelines and promotions | Reads stages and promotion status, and creates a story. Cannot promote, back-promote, or retry. | Promotes, back-promotes, and retries at `non-production` or higher. Promotion into a production stage waits for approval. |
-| Scratch orgs | The same seven scratch org actions as an MCP agent, behind the same gate, including the Agent access levels. See [Scratch org tools](#scratch-org-tools). | Reads the Dev Hub and its scratch orgs; creates, deletes, pushes to, and runs tests in scratch orgs OpenDeploy created. See [Scratch org tools](#scratch-org-tools). |
+| Scratch orgs | The same seven scratch org actions as an MCP agent, behind the same gate, including the Agent access levels. See [Scratch org tools](#scratch-org-tools). | Reads the Dev Hub and its scratch orgs; creates, deletes, pushes to, and runs tests in scratch orgs OpenDeployer created. See [Scratch org tools](#scratch-org-tools). |
 | Org login, Dev Hub, sandboxes | None. | None. |
 | Settings (Agent access, tokens, `OPENDEPLOY_ORG_SOURCE`) | None. | Reads its own levels (`get_agent_access`) and the org source, change window, and MCP-client approval switch (`get_settings`). Cannot change Agent access, levels, tokens, the org source, or any safeguard. |
 
@@ -568,7 +568,7 @@ Seven tools in the `org` group of the tool table work with scratch orgs: `get_de
 
 - **Dev Hub as an environment.** Every scratch org tool needs a designated Dev Hub that is saved as an environment; otherwise the call returns `devhub_not_saved`. The read tools need that environment at `read-only` or higher.
 - **Changes need `non-production`.** Creating, deleting, pushing, and running tests need `non-production` or higher on the Dev Hub environment, and on the scratch org's environment when it has one. A push also needs it on the local project. These calls never create an approval request.
-- **Only OpenDeploy's scratch orgs.** An agent can delete, push to, or run tests in only scratch orgs OpenDeploy created. Any other org returns `not_managed_scratch_org`.
+- **Only OpenDeployer's scratch orgs.** An agent can delete, push to, or run tests in only scratch orgs OpenDeployer created. Any other org returns `not_managed_scratch_org`.
 - **Idempotent creation.** `create_scratch_org` requires an `idempotencyKey`. Calling it again with the same key returns the earlier org operation instead of starting another creation. Follow progress with `get_org_operation`.
 - **Screens only.** No tool logs in to an org, designates the Dev Hub, or creates, refreshes, or deletes a sandbox.
 
@@ -661,35 +661,35 @@ Every failed tool call returns one of these codes with a message and a next acti
 
 | Error_Code | Message | Next action |
 | --- | --- | --- |
-| `agent_access_off` | Agent access is off in OpenDeploy. | ask the Local_User to turn on Agent access at `<settings address>` |
+| `agent_access_off` | Agent access is off in OpenDeployer. | ask the Local_User to turn on Agent access at `<settings address>` |
 | `permission_denied` | &lt;label&gt; is at level &lt;level&gt;; this tool needs &lt;needs&gt;. | only the Local_User can raise the level for `<label>` in Settings → Agent access |
 | `invalid_input` | Invalid input: &lt;field&gt;: &lt;reason&gt;. | fix the named fields and call again |
 | `not_found` | &lt;kind&gt; "&lt;label or id&gt;" was not found. Valid labels: &lt;list&gt;. | call `list_environments`, `list_projects`, or the matching list tool |
 | `not_available` | &lt;area&gt; tools need local-projects-and-version-control, which is not set up. | use the org-to-org flow in `get_workflow_guide` |
 | `validation_required` | No successful Check_Only_Validation of the current selection. | call `validate_deployment` |
-| `awaiting_approval` | Waiting for the Local_User to approve &lt;action&gt; on &lt;target&gt;. | ask the user to approve in OpenDeploy at `<approval address>` |
+| `awaiting_approval` | Waiting for the Local_User to approve &lt;action&gt; on &lt;target&gt;. | ask the user to approve in OpenDeployer at `<approval address>` |
 | `approval_rejected` | The Local_User rejected approval &lt;id&gt;. | ask the Local_User, or change the selection and call `deploy` again |
 | `approval_expired` | Approval &lt;id&gt; expired after 24 hours. | call `validate_deployment`, then `deploy` again |
 | `approval_invalidated` | Approval &lt;id&gt; no longer matches the deployment (&lt;field&gt; changed). | call `validate_deployment`, then `deploy` again |
 | `environment_unavailable` | Environment "&lt;label&gt;" is not available: &lt;removed, not authorized, or disconnected&gt;. | ask the Local_User to run `<login command>` (omitted for a removed Environment) |
-| `devhub_not_saved` | The Dev Hub must be saved as an Environment before agents can use scratch org tools. | ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeploy |
-| `not_managed_scratch_org` | Scratch org "&lt;org&gt;" was not created by OpenDeploy; agents can delete, push to, or test only those. | call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org` |
+| `devhub_not_saved` | The Dev Hub must be saved as an Environment before agents can use scratch org tools. | ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeployer |
+| `not_managed_scratch_org` | Scratch org "&lt;org&gt;" was not created by OpenDeployer; agents can delete, push to, or test only those. | call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org` |
 | `target_busy` | Deployment "&lt;name&gt;" is already running on &lt;target&gt;. | call `wait_for_job` on that deployment's job, or `cancel_deployment` |
 | `project_busy` | Project &lt;label&gt; is busy with &lt;operation&gt;. | call `wait_for_job`, then try again |
 | `working_tree_dirty` | Uncommitted changes would be overwritten: &lt;files&gt;. | commit or discard those files with your own tools, then call again |
 | `merge_conflict` | Merge conflict in &lt;files&gt; for stories &lt;ids&gt;. | for promotions: resolve the conflict on the Promotion_Branch, commit, then call `retry_promotion`; otherwise: resolve the conflict, commit, then call `pull_branch` again |
 | `protected_branch` | &lt;branch&gt; is an Environment_Branch; agents cannot &lt;action&gt; on it. | use a User_Story's Feature_Branch, or `promote_user_stories` |
 | `path_not_allowed` | &lt;path&gt; is outside the project or is a protected file. | read a path inside the project's package directories |
-| `git_identity_missing` | Git user name or email is not set for project &lt;label&gt;. | ask the Local_User to set the Git identity in OpenDeploy, then call again |
+| `git_identity_missing` | Git user name or email is not set for project &lt;label&gt;. | ask the Local_User to set the Git identity in OpenDeployer, then call again |
 | `git_auth_failed` | The Remote rejected the credentials. | ask the Local_User to fix Git credentials for `<remote>` |
-| `git_failed` | Git &lt;operation&gt; failed: &lt;redacted message&gt;. | per `details.kind`: install Git (`not_installed`), call `pull_branch`, then retry (`non_fast_forward`), add a Remote in OpenDeploy (`no_remote`), set an upstream with `push_branch` and `remote` (`no_upstream`), retry (`timeout`), otherwise read the message and fix the cause |
+| `git_failed` | Git &lt;operation&gt; failed: &lt;redacted message&gt;. | per `details.kind`: install Git (`not_installed`), call `pull_branch`, then retry (`non_fast_forward`), add a Remote in OpenDeployer (`no_remote`), set an upstream with `push_branch` and `remote` (`no_upstream`), retry (`timeout`), otherwise read the message and fix the cause |
 | `cli_not_installed` | The Salesforce CLI is not installed or could not be found. | ask the Local_User to install it (`<install url>`) or set `OPENDEPLOY_SF_PATH` |
 | `cli_timeout` | The Salesforce CLI did not respond in time. | retry once; if it repeats, tell the Local_User |
 | `cli_failed` | The Salesforce CLI command failed: &lt;redacted message&gt;. | read the message; fix the input or tell the Local_User |
 | `idempotency_conflict` | Idempotency key &lt;key&gt; was used with different arguments or another tool. | use a new idempotencyKey for a different call |
 | `rate_limited` | Limit reached: &lt;4 calls at a time, 2 waits, 30 changes a minute, or 8 HTTP sessions&gt;. | wait `<retryAfterSeconds>` seconds, then call again |
 | `result_too_large` | The result is &lt;n&gt; KB; the limit is 64 KB. | read it in pages with `<fullAt>` |
-| `internal_error` | Something went wrong in OpenDeploy: &lt;redacted message&gt;. | retry once; if it repeats, tell the Local_User and check the OpenDeploy log |
+| `internal_error` | Something went wrong in OpenDeployer: &lt;redacted message&gt;. | retry once; if it repeats, tell the Local_User and check the OpenDeployer log |
 
 <!-- mcp-errors:end -->
 
@@ -700,7 +700,7 @@ An environment counts as production when the CLI reports its org as neither a sa
 - A deployment can start only after a successful validation (check-only deployment) of its current selection. Changing the selection discards the validation result.
 - Validations and deployments run with the test level `RunLocalTests`. Other targets let you choose `NoTestRun` (default), `RunLocalTests`, or `RunAllTestsInOrg`.
 - Starting the deployment requires typing the target environment's label exactly. A mismatch leaves the deployment queued.
-- When the validation is eligible for quick deploy, OpenDeploy deploys with `sf project deploy quick` using the validation's job id.
+- When the validation is eligible for quick deploy, OpenDeployer deploys with `sf project deploy quick` using the validation's job id.
 
 For every target, only one deployment can run at a time, and environments that are removed or not connected cannot be used for a validation or deployment.
 
@@ -736,12 +736,12 @@ The automated tests use hand-written CLI output, so run this against a real Dev 
 2. **Reconnect.** Log out of a saved environment's org in the terminal (`sf org logout --target-org <alias>`). Its **Reconnect** button on `/settings/environments` opens the browser and makes it available again.
 3. **Open in the browser.** Open an org from the Connected orgs section. Check that `sf org open --json` still opens the browser with the current CLI version.
 4. **Dev Hub.** Designate the Dev Hub. The active and daily quota match `sf org list limits --target-org <devhub>`, and `sf config get target-dev-hub` is unchanged.
-5. **Create a scratch org.** Create one with the Default_Definition and 1 day, saved as an environment. The operation reaches succeeded within a few minutes, the org is listed as "Created by OpenDeploy", and the quota drops by one. Create another from a project's `config/project-scratch-def.json` with a follow-up push.
+5. **Create a scratch org.** Create one with the Default_Definition and 1 day, saved as an environment. The operation reaches succeeded within a few minutes, the org is listed as "Created by OpenDeployer", and the quota drops by one. Create another from a project's `config/project-scratch-def.json` with a follow-up push.
 6. **Push, pull, and tests.** Change a class in the project and push; only the change is deployed. Change a component in the scratch org and pull it. Change both sides of one component and check that the conflict is listed and the rerun overwrites it. Run Apex tests and check counts, coverage, and failures.
 7. **Restart.** Start a scratch org creation, stop the server, and start it again. The operation still reaches its final status.
 8. **Delete.** Delete a scratch org, and use **Clean up expired** after one expires. Both disappear from `sf org list --all`.
 9. **CLI output.** While doing steps 4 to 8, compare the screens with the JSON of `sf org list --json`, `sf org list limits --json`, `sf org create scratch --json`, `sf project deploy start --json`, `sf project retrieve start --json`, and `sf apex run test --json`. Fields the screens show should match the CLI.
-10. **Sandbox.** For the production org, create a Developer sandbox. When it is ready, OpenDeploy authorizes it, and its username is `<production username>.<sandbox name>`. Refresh it and delete it, typing the name each time.
+10. **Sandbox.** For the production org, create a Developer sandbox. When it is ready, OpenDeployer authorizes it, and its username is `<production username>.<sandbox name>`. Refresh it and delete it, typing the name each time.
 11. **Agents.** With Agent access on and the Dev Hub saved at `non-production`, ask an MCP agent to create a scratch org, push a project, run tests, and delete the org. Lower the Dev Hub to `read-only` and check that creation returns `permission_denied`.
 
 ## Development
@@ -777,7 +777,7 @@ node scripts/smoke-npm.mjs --tarball <file.tgz> [--timeout <seconds>]
 node scripts/smoke-installer.mjs [--installer <file.exe>] [--timeout <seconds>] [--skip-shell]
 ```
 
-`smoke-installer.mjs` refuses to run if OpenDeploy is already installed for your Windows user.
+`smoke-installer.mjs` refuses to run if OpenDeployer is already installed for your Windows user.
 
 ## Releasing
 
@@ -817,8 +817,8 @@ Earlier versions used Supabase for sign-in and storage. That code is gone, and e
 
 Copyright (C) 2026 opendeployer.dev
 
-OpenDeploy is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`AGPL-3.0-or-later`). See [LICENSE](https://github.com/opendeployerai/OpenDeploy/blob/main/LICENSE) for the full text.
+OpenDeployer is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version (`AGPL-3.0-or-later`). See [LICENSE](https://github.com/opendeployerai/OpenDeploy/blob/main/LICENSE) for the full text.
 
-This license applies to all of OpenDeploy's source code, including every earlier commit in this repository.
+This license applies to all of OpenDeployer's source code, including every earlier commit in this repository.
 
 You may use, change and redistribute it. If you distribute a changed version, or let other people use a changed version over a network, you must make that version's complete source code available to them under the same license.

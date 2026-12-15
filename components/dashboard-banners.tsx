@@ -30,7 +30,7 @@ export function DashboardBanners({ banners, installUrl, pendingApprovals = 0 }: 
               >
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
                 <p>
-                  Salesforce CLI is not installed. OpenDeploy needs the <code>sf</code> command to read your orgs.{' '}
+                  Salesforce CLI is not installed. OpenDeployer needs the <code>sf</code> command to read your orgs.{' '}
                   <a href={installUrl} target="_blank" rel="noopener noreferrer" className={linkClass}>
                     Installation guide
                   </a>
@@ -75,7 +75,7 @@ export function DashboardBanners({ banners, installUrl, pendingApprovals = 0 }: 
                 className="flex items-start gap-3 rounded-lg border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive"
               >
                 <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <p>Git is required for the version control sample. Install Git and restart OpenDeploy to use it.</p>
+                <p>Git is required for the version control sample. Install Git and restart OpenDeployer to use it.</p>
               </div>
             )
           case 'no_environments':

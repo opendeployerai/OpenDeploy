@@ -126,7 +126,7 @@ export type RequestApprovalResult =
    */
   | { ok: false; reason: 'project_unavailable' | 'branch_unavailable' }
 
-/** Who approved: the OpenDeploy UI, or the MCP elicitation answer of a client (R8.3). */
+/** Who approved: the OpenDeployer UI, or the MCP elicitation answer of a client (R8.3). */
 export type ApprovalChannel = { kind: 'ui' } | { kind: 'mcp-elicitation'; client: ClientIdentity }
 
 export type ApproveResult =
@@ -615,7 +615,7 @@ export function createApprovalService(deps: ApprovalServiceDeps): ApprovalServic
         ...base,
         summary:
           channel.kind === 'ui'
-            ? `Approval ${request.id} approved in OpenDeploy for ${request.binding.targetLabel}.`
+            ? `Approval ${request.id} approved in OpenDeployer for ${request.binding.targetLabel}.`
             : `Approval ${request.id} approved through ${client!.name} for ${request.binding.targetLabel}.`,
       }),
       { expiresAfter: approvedAt },
@@ -682,7 +682,7 @@ export function createApprovalService(deps: ApprovalServiceDeps): ApprovalServic
         binding: request.binding,
         client: null,
         jobId: request.agentJobId,
-        summary: `Approval ${request.id} rejected in OpenDeploy.`,
+        summary: `Approval ${request.id} rejected in OpenDeployer.`,
       }),
     )
     if (!rejected) return { ok: false, reason: 'not_pending' }

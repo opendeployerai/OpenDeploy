@@ -81,13 +81,13 @@ export function describeFailure(snapshot: SupervisorSnapshot): string {
   const code = snapshot.exitCode === null ? '' : ` (exit code ${snapshot.exitCode})`
   switch (snapshot.failure) {
     case 'timeout':
-      return `The OpenDeploy server did not finish starting within ${DESKTOP_START_TIMEOUT_MS / 1000} seconds.`
+      return `The OpenDeployer server did not finish starting within ${DESKTOP_START_TIMEOUT_MS / 1000} seconds.`
     case 'startup-exit':
-      return `The OpenDeploy server stopped while starting${code}.`
+      return `The OpenDeployer server stopped while starting${code}.`
     case 'unexpected-exit':
-      return `The OpenDeploy server stopped unexpectedly${code}.`
+      return `The OpenDeployer server stopped unexpectedly${code}.`
     default:
-      return 'The OpenDeploy server is not running.'
+      return 'The OpenDeployer server is not running.'
   }
 }
 

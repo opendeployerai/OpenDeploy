@@ -1,5 +1,5 @@
 /**
- * Maps a `sf project deploy report` result to OpenDeploy's four-step progress,
+ * Maps a `sf project deploy report` result to OpenDeployer's four-step progress,
  * an outcome, and the reported component errors and test failures
  * (Req 9.5, 9.6, 10.5, 10.6, 10.7, 10.9).
  */

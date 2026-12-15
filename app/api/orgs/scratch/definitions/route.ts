@@ -15,7 +15,7 @@ export async function GET(request: Request) {
   return withApiErrors(async () => {
     const projectId = new URL(request.url).searchParams.get('projectId') ?? ''
     const project = projectId ? await getProjectRegistry().get(projectId) : null
-    if (!project) return jsonError(404, 'not_found', 'The project is not registered with OpenDeploy.')
+    if (!project) return jsonError(404, 'not_found', 'The project is not registered with OpenDeployer.')
     return NextResponse.json({ projectId: project.id, path: await findProjectScratchDef(project.root) })
   })
 }

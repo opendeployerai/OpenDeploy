@@ -65,7 +65,7 @@ export function isValidRemoteName(name: string): RefCheck {
   return OK
 }
 
-/** The reserved prefixes OpenDeploy owns. Environment_Branch names may not use them (R13.4). */
+/** The reserved prefixes OpenDeployer owns. Environment_Branch names may not use them (R13.4). */
 export const RESERVED_BRANCH_PREFIXES = ['feature/', 'promotion/'] as const
 
 /** True when `name` begins with a reserved prefix (R13.4). */
@@ -97,7 +97,7 @@ const SCP_LIKE = /^([A-Za-z0-9_.][A-Za-z0-9_.-]*)@([A-Za-z0-9_.][A-Za-z0-9_.-]*)
  * `file://…` only when `allowFile` is true (sample mode's local bare Remote,
  * R16.1). Rejects everything else (for example `http://`, `ext::`, `git://`,
  * bare local paths, and anything starting with `-`) so a crafted URL cannot
- * select a transport OpenDeploy does not intend. Returns the detected kind on
+ * select a transport OpenDeployer does not intend. Returns the detected kind on
  * success.
  */
 export function validateRemoteUrl(url: string, opts: { allowFile: boolean }): RemoteUrlCheck {

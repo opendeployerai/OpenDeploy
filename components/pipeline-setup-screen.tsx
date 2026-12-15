@@ -572,7 +572,7 @@ export function AutoValidatePanel({
         Auto-validate this pipeline
       </label>
       <p className="text-xs text-muted-foreground">
-        When on, OpenDeploy offers a validation for an environment branch whose latest commit has none. A validation only checks;
+        When on, OpenDeployer offers a validation for an environment branch whose latest commit has none. A validation only checks;
         it never deploys.
       </p>
       {offers.length > 0 ? (

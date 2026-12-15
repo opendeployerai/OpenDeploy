@@ -1,7 +1,7 @@
 // The domain services MCP tools call (R4.1).
 //
 // The MCP_Server calls the same services, Storage_Interface, CLI_Runner, and
-// Git_Runner as the Web_App and keeps no copy of OpenDeploy data. Handlers
+// Git_Runner as the Web_App and keeps no copy of OpenDeployer data. Handlers
 // reach them only through `ctx.services`, so tests pass fakes.
 //
 // `projects`, `stories`, `pipelines`, and `promotions` are `null` while

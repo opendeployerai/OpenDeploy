@@ -208,7 +208,7 @@ export async function startServer(deps: StartupDeps = {}): Promise<StartupResult
 
 /** A one-line message naming why the server could not start. */
 export function formatStartupError(error: unknown): string {
-  const prefix = 'OpenDeploy could not start.'
+  const prefix = 'OpenDeployer could not start.'
   if (error instanceof ConfigError) {
     return `${prefix} ${error.name}: invalid environment variable ${error.variable}. ${error.message}`
   }

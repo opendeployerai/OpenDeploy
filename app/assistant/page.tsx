@@ -14,7 +14,7 @@ export default async function AssistantPage() {
       <h1 className="text-lg font-semibold">The assistant is not configured</h1>
       <p className="text-sm text-muted-foreground">
         Set <code>OPENDEPLOY_AI_PROVIDER</code> and <code>OPENDEPLOY_AI_MODEL</code> in your environment, then
-        restart OpenDeploy to use Ask AI.
+        restart OpenDeployer to use Ask AI.
       </p>
       <Link href="/dashboard" className="text-sm underline underline-offset-4">
         Back to the dashboard

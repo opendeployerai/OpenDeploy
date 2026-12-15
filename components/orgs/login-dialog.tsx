@@ -67,9 +67,9 @@ export function LoginDialog({
         <DialogHeader>
           <DialogTitle>Connect org</DialogTitle>
           <DialogDescription>
-            Authorize an org for the Salesforce CLI. OpenDeploy runs{' '}
+            Authorize an org for the Salesforce CLI. OpenDeployer runs{' '}
             <code className="font-mono text-xs">sf org login web</code>, which opens the Salesforce login page in your
-            browser. You sign in there; OpenDeploy never sees your password or tokens.
+            browser. You sign in there; OpenDeployer never sees your password or tokens.
           </DialogDescription>
         </DialogHeader>
         {view === 'form' ? (
@@ -476,7 +476,7 @@ export function LoginSucceeded({
           ) : (
             <>
               <p className="text-xs text-muted-foreground">
-                This org is a Dev Hub. Make it the Dev Hub OpenDeploy uses to create scratch orgs?
+                This org is a Dev Hub. Make it the Dev Hub OpenDeployer uses to create scratch orgs?
               </p>
               <Button variant="outline" className="w-fit" disabled={isDesignating} onClick={onUseAsDevHub}>
                 {isDesignating ? 'Saving…' : 'Use as Dev Hub'}

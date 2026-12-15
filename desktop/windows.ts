@@ -16,7 +16,7 @@ import { BrowserWindow, shell, type WebPreferences } from 'electron'
 import { denyAllPermissions, isolateNavigation, lockNavigation } from './isolation'
 import { compensateBounds, DEFAULT_APP_WINDOW_SIZE, type WindowPlacement } from './window-state'
 
-export const APP_TITLE = 'OpenDeploy'
+export const APP_TITLE = 'OpenDeployer'
 
 export function secureWebPreferences(preload?: string): WebPreferences {
   return {
@@ -56,7 +56,7 @@ export function splashHtml(): string {
     '.bar i{display:block;width:40%;height:100%;background:#38bdf8;animation:s 1.2s ease-in-out infinite;}',
     '@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}',
     '</style></head><body>',
-    `${SPLASH_MARK_SVG}<h1>${APP_TITLE}</h1><div class="bar"><i></i></div><p>Starting OpenDeploy\u2026</p>`,
+    `${SPLASH_MARK_SVG}<h1>${APP_TITLE}</h1><div class="bar"><i></i></div><p>Starting OpenDeployer\u2026</p>`,
     '</body></html>',
   ].join('')
 }
@@ -119,7 +119,7 @@ export function createAppWindow({ origin, mainDir, note, placement }: AppWindowO
     const actual = win.getBounds()
     if (actual.width !== bounds.width || actual.height !== bounds.height) win.setBounds(compensateBounds(bounds, actual))
   }
-  // Keep "OpenDeploy" as the title instead of the page's <title> (R6.1).
+  // Keep "OpenDeployer" as the title instead of the page's <title> (R6.1).
   win.on('page-title-updated', (event) => event.preventDefault())
   // Navigation, new-window, webview, and permission isolation (R6.3-R6.6).
   denyAllPermissions(win.webContents.session)

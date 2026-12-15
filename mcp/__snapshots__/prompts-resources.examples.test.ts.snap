@@ -6,7 +6,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a production target (Prod) > dep
   "messages": [
     {
       "content": {
-        "text": "Deploy changes to the Environment "Prod" (production) with OpenDeploy.
+        "text": "Deploy changes to the Environment "Prod" (production) with OpenDeployer.
 
 1. Create: call \`create_deployment\` with a short name, target "Prod", and source: { environment: "Dev" }. Keep the returned deploymentId.
 2. Select changes: call \`list_changes\` with environment "Dev", then \`select_changes\` with the deploymentId and the change ids to include.
@@ -14,7 +14,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a production target (Prod) > dep
 4. Deploy: call \`deploy\` with the deploymentId, then \`wait_for_job\` with the returned jobId until the deployment finishes.
 5. Check: call \`get_deployment\` for the result, the component errors, and the test failures.
 
-Deploying to "Prod" is a production step. This step pauses until the Local_User approves it in OpenDeploy. Do not try to approve it yourself.
+Deploying to "Prod" is a production step. This step pauses until the Local_User approves it in OpenDeployer. Do not try to approve it yourself.
 \`deploy\` answers awaiting_approval with the approval screen address; give it to the Local_User and keep calling \`wait_for_job\`.",
         "type": "text",
       },
@@ -30,7 +30,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a production target (Prod) > dep
   "messages": [
     {
       "content": {
-        "text": "Deploy changes to the Environment "Prod" (production) with OpenDeploy.
+        "text": "Deploy changes to the Environment "Prod" (production) with OpenDeployer.
 
 No source was given. Call \`list_environments\` (or \`list_projects\` for a Local_Project) and ask the Local_User which one the changes come from.
 
@@ -40,7 +40,7 @@ No source was given. Call \`list_environments\` (or \`list_projects\` for a Loca
 4. Deploy: call \`deploy\` with the deploymentId, then \`wait_for_job\` with the returned jobId until the deployment finishes.
 5. Check: call \`get_deployment\` for the result, the component errors, and the test failures.
 
-Deploying to "Prod" is a production step. This step pauses until the Local_User approves it in OpenDeploy. Do not try to approve it yourself.
+Deploying to "Prod" is a production step. This step pauses until the Local_User approves it in OpenDeployer. Do not try to approve it yourself.
 \`deploy\` answers awaiting_approval with the approval screen address; give it to the Local_User and keep calling \`wait_for_job\`.",
         "type": "text",
       },
@@ -56,7 +56,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a production target (Prod) > fix
   "messages": [
     {
       "content": {
-        "text": "Fix the deployment "Release to Prod" (id-010) from "Dev" to "Prod" (production) with OpenDeploy. Its status is failed.
+        "text": "Fix the deployment "Release to Prod" (id-010) from "Dev" to "Prod" (production) with OpenDeployer. Its status is failed.
 
 Failure message: Deployment failed
 
@@ -68,12 +68,12 @@ Deployment test failures (1):
   Class.InvoiceTest.testTotal: line 9
 
 Steps:
-1. Fix: correct the failing components in the source Environment "Dev"; OpenDeploy cannot edit org metadata for you.
+1. Fix: correct the failing components in the source Environment "Dev"; OpenDeployer cannot edit org metadata for you.
 2. Reselect: call \`list_changes\` with environment "Dev", then \`select_changes\` with deploymentId "id-010" if the change ids differ.
 3. Validate again: call \`validate_deployment\` with deploymentId "id-010", then \`wait_for_job\`. Repeat from step 1 until it succeeds.
 4. Deploy: call \`deploy\`, then \`wait_for_job\`, then \`get_deployment\` for the result.
 
-Deploying to "Prod" is a production step. This step pauses until the Local_User approves it in OpenDeploy. Do not try to approve it yourself.",
+Deploying to "Prod" is a production step. This step pauses until the Local_User approves it in OpenDeployer. Do not try to approve it yourself.",
         "type": "text",
       },
       "role": "user",
@@ -88,7 +88,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a production target (Prod) > pro
   "messages": [
     {
       "content": {
-        "text": "Promote the User_Story US-0001 ("Login page") of the Local_Project "App" to the stage "Prod" with OpenDeploy.
+        "text": "Promote the User_Story US-0001 ("Login page") of the Local_Project "App" to the stage "Prod" with OpenDeployer.
 
 1. Check: call \`get_user_story\` with project "App" and storyId "US-0001" for its Story_Stage_Status in every stage (it is now at "Dev").
 2. Check: call \`list_missing_stories\` with project "App" and stage "Prod" for stories present in a later stage but missing there.
@@ -98,7 +98,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a production target (Prod) > pro
    If a run fails or reports merge_conflict, stop and call \`get_promotion\` for the details.
 4. Check: call \`get_user_story\` again to confirm the story is deployed in "Prod".
 
-Promoting into "Prod" is a production step: it is the Production_Stage. This step pauses until the Local_User approves it in OpenDeploy. Do not try to approve it yourself.",
+Promoting into "Prod" is a production step: it is the Production_Stage. This step pauses until the Local_User approves it in OpenDeployer. Do not try to approve it yourself.",
         "type": "text",
       },
       "role": "user",
@@ -113,7 +113,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a sandbox target (UAT) > deploy_
   "messages": [
     {
       "content": {
-        "text": "Deploy changes to the Environment "UAT" (sandbox) with OpenDeploy.
+        "text": "Deploy changes to the Environment "UAT" (sandbox) with OpenDeployer.
 
 1. Create: call \`create_deployment\` with a short name, target "UAT", and source: { environment: "Dev" }. Keep the returned deploymentId.
 2. Select changes: call \`list_changes\` with environment "Dev", then \`select_changes\` with the deploymentId and the change ids to include.
@@ -134,7 +134,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a sandbox target (UAT) > deploy_
   "messages": [
     {
       "content": {
-        "text": "Deploy changes to the Environment "UAT" (sandbox) with OpenDeploy.
+        "text": "Deploy changes to the Environment "UAT" (sandbox) with OpenDeployer.
 
 No source was given. Call \`list_environments\` (or \`list_projects\` for a Local_Project) and ask the Local_User which one the changes come from.
 
@@ -157,7 +157,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a sandbox target (UAT) > fix_fai
   "messages": [
     {
       "content": {
-        "text": "Fix the deployment "Release to UAT" (id-010) from "Dev" to "UAT" (sandbox) with OpenDeploy. Its status is failed.
+        "text": "Fix the deployment "Release to UAT" (id-010) from "Dev" to "UAT" (sandbox) with OpenDeployer. Its status is failed.
 
 Failure message: Deployment failed
 
@@ -169,7 +169,7 @@ Deployment test failures (1):
   Class.InvoiceTest.testTotal: line 9
 
 Steps:
-1. Fix: correct the failing components in the source Environment "Dev"; OpenDeploy cannot edit org metadata for you.
+1. Fix: correct the failing components in the source Environment "Dev"; OpenDeployer cannot edit org metadata for you.
 2. Reselect: call \`list_changes\` with environment "Dev", then \`select_changes\` with deploymentId "id-010" if the change ids differ.
 3. Validate again: call \`validate_deployment\` with deploymentId "id-010", then \`wait_for_job\`. Repeat from step 1 until it succeeds.
 4. Deploy: call \`deploy\`, then \`wait_for_job\`, then \`get_deployment\` for the result.",
@@ -187,7 +187,7 @@ exports[`prompts over the wire (R21.1, R21.5) > a sandbox target (UAT) > promote
   "messages": [
     {
       "content": {
-        "text": "Promote the User_Story US-0001 ("Login page") of the Local_Project "App" to the stage "UAT" with OpenDeploy.
+        "text": "Promote the User_Story US-0001 ("Login page") of the Local_Project "App" to the stage "UAT" with OpenDeployer.
 
 1. Check: call \`get_user_story\` with project "App" and storyId "US-0001" for its Story_Stage_Status in every stage (it is now at "Dev").
 2. Check: call \`list_missing_stories\` with project "App" and stage "UAT" for stories present in a later stage but missing there.
@@ -205,11 +205,11 @@ exports[`prompts over the wire (R21.1, R21.5) > a sandbox target (UAT) > promote
 
 exports[`prompts over the wire (R21.1, R21.5) > get_started is buildWorkflowGuide for the live settings and levels 1`] = `
 {
-  "description": "OpenDeploy workflow guide",
+  "description": "OpenDeployer workflow guide",
   "messages": [
     {
       "content": {
-        "text": "# OpenDeploy workflow guide
+        "text": "# OpenDeployer workflow guide
 
 Org_Data_Source: sample data. The Environments are bundled sample orgs; nothing reaches Salesforce.
 
@@ -233,12 +233,12 @@ A deployment to a Production_Environment, or a promotion into a Production_Stage
 Environments:
 - Dev (sandbox): full-with-approval.
 - UAT (sandbox): full-with-approval.
-- Prod (production): full-with-approval. Deploying here pauses for approval. The Local_User approves it in OpenDeploy; do not try to approve it yourself.
+- Prod (production): full-with-approval. Deploying here pauses for approval. The Local_User approves it in OpenDeployer; do not try to approve it yourself.
 Local_Projects:
 - App: full-with-approval.
 Production_Stages:
-- App, stage Prod: promoting here pauses for approval. The Local_User approves it in OpenDeploy; do not try to approve it yourself.
-Elicitation_Approval is off: approvals happen only on the approval screen in OpenDeploy.",
+- App, stage Prod: promoting here pauses for approval. The Local_User approves it in OpenDeployer; do not try to approve it yourself.
+Elicitation_Approval is off: approvals happen only on the approval screen in OpenDeployer.",
         "type": "text",
       },
       "role": "user",
@@ -249,15 +249,15 @@ Elicitation_Approval is off: approvals happen only on the approval screen in Ope
 
 exports[`prompts over the wire (R21.1, R21.5) > get_started is buildWorkflowGuide while Agent_Access is off 1`] = `
 {
-  "description": "OpenDeploy workflow guide",
+  "description": "OpenDeployer workflow guide",
   "messages": [
     {
       "content": {
-        "text": "# OpenDeploy workflow guide
+        "text": "# OpenDeployer workflow guide
 
 Org_Data_Source: sample data. The Environments are bundled sample orgs; nothing reaches Salesforce.
 
-Agent_Access is off. Every tool except \`get_workflow_guide\` and \`get_agent_access\` answers \`agent_access_off\`. Ask the Local_User to turn it on in OpenDeploy at http://127.0.0.1:3000/settings/agent.
+Agent_Access is off. Every tool except \`get_workflow_guide\` and \`get_agent_access\` answers \`agent_access_off\`. Ask the Local_User to turn it on in OpenDeployer at http://127.0.0.1:3000/settings/agent.
 
 ## Org-to-org flow
 1. Create: call \`create_deployment\` with a name, the target Environment label, and \`source: { environment: <label> }\`.
@@ -304,7 +304,7 @@ exports[`resources over the wire (R22.1, R22.3, R22.5) > reads every template on
     "invalidatedBy": null,
     "jobId": null,
     "kind": "deployment",
-    "nextAction": "ask the Local_User to approve in OpenDeploy at http://127.0.0.1:3000/approvals/AP0001",
+    "nextAction": "ask the Local_User to approve in OpenDeployer at http://127.0.0.1:3000/approvals/AP0001",
     "requestedAt": "2025-01-02T03:04:05.000Z",
     "requestedBy": {
       "name": "c",

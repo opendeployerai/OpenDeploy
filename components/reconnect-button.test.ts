@@ -84,6 +84,6 @@ describe('Reconnect on the environment settings screen (R2.1)', () => {
     const html = settingsScreen([connected, removed])
     expect(html).toContain('Prod')
     expect(html).not.toContain('aria-label="Reconnect')
-    expect(html).not.toContain('Or log in from OpenDeploy')
+    expect(html).not.toContain('Or log in from OpenDeployer')
   })
 })

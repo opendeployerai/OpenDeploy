@@ -128,7 +128,7 @@ export async function withApiErrors(handler: () => Promise<Response>): Promise<R
     const mapped = errorToResponse(error)
     if (mapped) return mapped
     console.error('Unexpected API error:', error instanceof Error ? redactText(error.stack ?? error.message) : error)
-    return jsonError(500, 'internal_error', 'Something went wrong on the OpenDeploy server.')
+    return jsonError(500, 'internal_error', 'Something went wrong on the OpenDeployer server.')
   }
 }
 

@@ -69,7 +69,7 @@ describe('scratchToolGate', () => {
     })
   })
 
-  it('refuses a write on a scratch org OpenDeploy did not create (R13.6)', () => {
+  it('refuses a write on a scratch org OpenDeployer did not create (R13.6)', () => {
     expect(
       gate({
         category: 'scratch-org-write',

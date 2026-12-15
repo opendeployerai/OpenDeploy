@@ -84,7 +84,7 @@ const ApprovalViewSchema = z.object({
   invalidatedBy: z.enum(['selection', 'validation', 'target', 'test_level', 'branch_commit', 'deployment_gone']).nullable(),
   failureReasons: z.array(z.string()),
   jobId: z.string().nullable(),
-  /** The approval screen in OpenDeploy. */
+  /** The approval screen in OpenDeployer. */
   address: z.string(),
   nextAction: z.string().nullable(),
 })
@@ -99,7 +99,7 @@ function nextActionFor(request: ApprovalRequest, address: string): string | null
   const retry = request.kind === 'promotion' ? 'call promote_user_stories again' : 'call validate_deployment, then deploy again'
   switch (request.status) {
     case 'pending':
-      return `ask the Local_User to approve in OpenDeploy at ${address}`
+      return `ask the Local_User to approve in OpenDeployer at ${address}`
     case 'approved':
     case 'consumed':
       return request.agentJobId ? `call wait_for_job with jobId "${request.agentJobId}"` : 'call get_deployment for the result'
@@ -347,7 +347,7 @@ export function createApprovalTools(deps: ApprovalToolDeps = {}): AnyToolDefinit
         const view = toView(current, labels)
         const nextAction =
           refusal === 'other_client'
-            ? `another client requested approval ${current.id}; ask the Local_User to reject it in OpenDeploy at ${view.address}`
+            ? `another client requested approval ${current.id}; ask the Local_User to reject it in OpenDeployer at ${view.address}`
             : view.nextAction
         return { ok: true as const, value: { approval: view, canceled: false, refusal, nextAction }, related: relatedOf(current) }
       }
@@ -377,7 +377,7 @@ export function createApprovalTools(deps: ApprovalToolDeps = {}): AnyToolDefinit
     title: 'Get settings',
     description:
       'Returns the Org_Data_Source (sample data or the Salesforce CLI), the Recent_Changes_Window in days that ' +
-      'list_changes uses, and whether Elicitation_Approval is on. Only the Local_User can change them in OpenDeploy. ' +
+      'list_changes uses, and whether Elicitation_Approval is on. Only the Local_User can change them in OpenDeployer. ' +
       'Changes nothing. Cannot start an Approval_Request.',
     group: 'approval',
     category: 'read',
@@ -415,7 +415,7 @@ export function createApprovalTools(deps: ApprovalToolDeps = {}): AnyToolDefinit
     description:
       'Returns whether Agent_Access is on and the Agent_Access_Level of each Environment and Local_Project the agent ' +
       'can access, with the Agent access settings screen address. Works while Agent_Access is off; then the lists ' +
-      'are empty. Only the Local_User can change access in OpenDeploy. Changes nothing. Cannot start an ' +
+      'are empty. Only the Local_User can change access in OpenDeployer. Changes nothing. Cannot start an ' +
       'Approval_Request.',
     group: 'meta',
     category: 'meta',
@@ -437,7 +437,7 @@ export function createApprovalTools(deps: ApprovalToolDeps = {}): AnyToolDefinit
           })
         : buildSummary({
             status: 'Agent_Access is off',
-            nextAction: `ask the Local_User to turn it on in OpenDeploy at ${out.settingsAddress}`,
+            nextAction: `ask the Local_User to turn it on in OpenDeployer at ${out.settingsAddress}`,
           }),
     handler: async (_input, ctx) => {
       const { storage } = ctx.services
@@ -483,7 +483,7 @@ export function createApprovalTools(deps: ApprovalToolDeps = {}): AnyToolDefinit
     summarize: (out) =>
       buildSummary({
         status: `Workflow guide (${out.versionControlFlow ? 'org-to-org and version control flows' : 'org-to-org flow'})`,
-        nextAction: out.agentAccess ? 'call list_environments to start' : 'ask the Local_User to turn on Agent_Access in OpenDeploy',
+        nextAction: out.agentAccess ? 'call list_environments to start' : 'ask the Local_User to turn on Agent_Access in OpenDeployer',
       }),
     handler: async (_input, ctx) => {
       const value = await workflowGuideFor(ctx.services.storage, {

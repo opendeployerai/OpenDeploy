@@ -234,7 +234,7 @@ export function ScratchOrgsSection() {
           <DialogHeader>
             <DialogTitle>Create scratch org</DialogTitle>
             <DialogDescription>
-              OpenDeploy runs <code className="font-mono text-xs">sf org create scratch</code> against{' '}
+              OpenDeployer runs <code className="font-mono text-xs">sf org create scratch</code> against{' '}
               {view?.designation?.alias ?? view?.designation?.username ?? 'your Dev Hub'}. Creation takes a few minutes.
             </DialogDescription>
           </DialogHeader>
@@ -509,7 +509,7 @@ export function ScratchOrgsTable({
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1">
                       {row.authorized ? <Badge>Authorized</Badge> : <Badge>Not authorized</Badge>}
-                      {row.managed ? <Badge tone="primary">Created by OpenDeploy</Badge> : null}
+                      {row.managed ? <Badge tone="primary">Created by OpenDeployer</Badge> : null}
                       {row.environment ? <Badge>Environment</Badge> : null}
                     </div>
                   </td>
@@ -741,7 +741,7 @@ export function ScratchCreateForm({
           onChange={(event) => onDefinitionChange(event.target.value)}
           className={INPUT_CLASS}
         >
-          <option value={DEFAULT_DEFINITION_CHOICE}>OpenDeploy default (Developer edition)</option>
+          <option value={DEFAULT_DEFINITION_CHOICE}>OpenDeployer default (Developer edition)</option>
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
               File in {project.label}

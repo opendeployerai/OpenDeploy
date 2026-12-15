@@ -68,7 +68,7 @@ export const getTrackingStatus = defineTool({
     "Reports org history tracking for an Environment: whether tracking is on, a summary of the Tracking_Selection " +
     '(all types, the selected types, and the number of single components), how many components the history ' +
     'holds, whether a Sync is running, and the time and result of the last Sync. Tracking is set up by the ' +
-    'Local_User in OpenDeploy; no tool changes it. Changes nothing (reads the Local_Database and does not ' +
+    'Local_User in OpenDeployer; no tool changes it. Changes nothing (reads the Local_Database and does not ' +
     'contact Salesforce). Cannot start an Approval_Request.',
   group: 'environment',
   category: 'read',
@@ -81,7 +81,7 @@ export const getTrackingStatus = defineTool({
     if (!out.enabled) {
       return buildSummary({
         status: `Tracking is off for ${out.environment}`,
-        nextAction: 'comparisons retrieve live; ask the Local_User to turn on tracking in OpenDeploy for faster comparisons',
+        nextAction: 'comparisons retrieve live; ask the Local_User to turn on tracking in OpenDeployer for faster comparisons',
       })
     }
     const scope = out.selection.all

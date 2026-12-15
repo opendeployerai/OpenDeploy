@@ -38,7 +38,7 @@ const forbiddenSpelling = fc.oneof(
 )
 
 /**
- * Ordinary arguments OpenDeploy really passes: refs, remotes, paths, and
+ * Ordinary arguments OpenDeployer really passes: refs, remotes, paths, and
  * harmless flags. None is a forbidden subcommand, a forbidden flag, or a
  * subcommand-specific dangerous mode (`-C`, `-M`, `-B`, `-W`, `--worktree`).
  */

@@ -168,7 +168,7 @@ function awaitingApproval(approval: ApprovalRequest, options: FoldOptions): Fold
   return {
     status: 'awaiting_approval',
     error: null,
-    nextAction: `ask the user to approve in OpenDeploy at ${options.addresses.approval(approval.id)}`,
+    nextAction: `ask the user to approve in OpenDeployer at ${options.addresses.approval(approval.id)}`,
   }
 }
 

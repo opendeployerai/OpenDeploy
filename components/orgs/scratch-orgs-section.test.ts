@@ -150,7 +150,7 @@ describe('ScratchOrgsTable', () => {
       expect(html).toContain(text)
     }
     expect(html).toContain('Authorized')
-    expect(html).toContain('Created by OpenDeploy')
+    expect(html).toContain('Created by OpenDeployer')
     expect(html).toContain('Environment')
     expect(html).toContain('aria-label="Open feature"')
     expect(html).toContain('aria-label="Delete feature"')
@@ -226,7 +226,7 @@ describe('ScratchCreateForm', () => {
   it('asks for alias, definition, duration, environment, and push project (R6.1, R6.2, R6.4)', () => {
     const html = render()
     expect(html).toContain('Alias')
-    expect(html).toContain('OpenDeploy default (Developer edition)')
+    expect(html).toContain('OpenDeployer default (Developer edition)')
     expect(html).toContain('File in Acme App')
     expect(html).toContain('Duration (days)')
     expect(html).toContain('value="7"')

@@ -102,14 +102,14 @@ export function activityEventLabel(entry: Pick<ActivityEntry, 'kind' | 'toolName
 
 /**
  * Who acted: the Client_Identity with its version, or, for an approval event
- * with no client, the web app or OpenDeploy itself.
+ * with no client, the web app or OpenDeployer itself.
  */
 export function activityClientLabel(
   entry: Pick<ActivityEntry, 'clientName' | 'clientVersion' | 'channel'>,
 ): string {
   if (entry.clientName) return entry.clientVersion ? `${entry.clientName} ${entry.clientVersion}` : entry.clientName
-  if (entry.channel === 'ui') return 'You, in OpenDeploy'
-  if (entry.channel === 'system') return 'OpenDeploy'
+  if (entry.channel === 'ui') return 'You, in OpenDeployer'
+  if (entry.channel === 'system') return 'OpenDeployer'
   return 'Unknown client'
 }
 

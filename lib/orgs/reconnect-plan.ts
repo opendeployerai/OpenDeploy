@@ -62,7 +62,7 @@ export type ReconnectOutcome =
   | { kind: 'mismatch'; message: string }
   | { kind: 'error'; message: string }
 
-export const RECONNECT_LOST_MESSAGE = 'The login ended before OpenDeploy saw its result. Refresh to check the org.'
+export const RECONNECT_LOST_MESSAGE = 'The login ended before OpenDeployer saw its result. Refresh to check the org.'
 
 /**
  * Interprets `state` (from `GET`, `POST`, or `DELETE /api/orgs/login`) for the

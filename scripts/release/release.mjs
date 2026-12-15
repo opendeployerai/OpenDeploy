@@ -223,7 +223,7 @@ export function renderReleaseNotes(input) {
   const previousTag = input.previousTag ?? null
   const installerUrl = `https://github.com/${repo}/releases/download/${releaseTag(version)}/${encodeURIComponent(installerName)}`
   const lines = [
-    `# OpenDeploy ${version}`,
+    `# OpenDeployer ${version}`,
     '',
     '## Install',
     '',
@@ -272,7 +272,7 @@ export function renderReleaseNotes(input) {
 export function renderSummary(input) {
   const { version, releaseUrl, npmUrl, signed } = input
   const lines = [
-    `## OpenDeploy ${version}${input.dryRun ? ' (dry run)' : ''}`,
+    `## OpenDeployer ${version}${input.dryRun ? ' (dry run)' : ''}`,
     '',
     `- Version: ${version}`,
     `- GitHub release: ${releaseUrl ? `[${releaseTag(version)}](${releaseUrl})` : 'not published'}`,

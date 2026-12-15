@@ -468,7 +468,7 @@ export function PushPullDialog({
         <DialogHeader>
           <DialogTitle>{text.title}</DialogTitle>
           <DialogDescription>
-            OpenDeploy runs <code className="font-mono text-xs">{text.command}</code> in the project folder against{' '}
+            OpenDeployer runs <code className="font-mono text-xs">{text.command}</code> in the project folder against{' '}
             {target?.label ?? 'the scratch org'}.
           </DialogDescription>
         </DialogHeader>
@@ -644,7 +644,7 @@ export function TestRunDialog({ target, onClose }: { target: OrgTargetRef | null
         <DialogHeader>
           <DialogTitle>Run Apex tests</DialogTitle>
           <DialogDescription>
-            OpenDeploy runs <code className="font-mono text-xs">sf apex run test</code> in {target?.label ?? 'the org'} and
+            OpenDeployer runs <code className="font-mono text-xs">sf apex run test</code> in {target?.label ?? 'the org'} and
             reads the results when it finishes.
           </DialogDescription>
         </DialogHeader>

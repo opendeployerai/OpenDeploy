@@ -1,7 +1,7 @@
 /**
  * Scratch_Org_Definition resolution (Req 6.2, 6.3, 6.6, 6.7, 14.5).
  *
- * A definition is either OpenDeploy's Default_Definition, stored at
+ * A definition is either OpenDeployer's Default_Definition, stored at
  * `<Data_Directory>/scratch-defs/default.json`, or a JSON file inside a
  * registered Local_Project's Project_Root. The Org_Lifecycle_Manager passes the
  * `path` returned here to `sf org create scratch --definition-file`; it is the
@@ -13,7 +13,7 @@ import { ProjectPathError, resolveProjectPath } from '@/lib/projects/path'
 
 /** The Default_Definition: a Developer edition org with no extra features. */
 export const DEFAULT_DEFINITION: Readonly<{ orgName: string; edition: string }> = Object.freeze({
-  orgName: 'OpenDeploy Scratch Org',
+  orgName: 'OpenDeployer Scratch Org',
   edition: 'Developer',
 })
 

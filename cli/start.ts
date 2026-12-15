@@ -281,7 +281,7 @@ export async function runStart(opts: RunStartOptions, deps: StartDeps = nodeStar
   const serverJs = deps.resolveServerJs()
   if (serverJs === null) {
     deps.stderr(
-      'opendeploy start: the OpenDeploy server (server.js) was not found next to this CLI. ' +
+      'opendeploy start: the OpenDeployer server (server.js) was not found next to this CLI. ' +
         'Run the command from the installed npm package or a built Server_Bundle (pnpm build:server).',
     )
     return 1
@@ -321,7 +321,7 @@ export async function runStart(opts: RunStartOptions, deps: StartDeps = nodeStar
     })
 
     if (started.phase === 'ready') {
-      deps.stdout(`OpenDeploy is running at ${origin}`) // R3.4
+      deps.stdout(`OpenDeployer is running at ${origin}`) // R3.4
       deps.stdout('Press Ctrl+C to stop.')
       if (opts.open) {
         try {

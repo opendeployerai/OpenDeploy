@@ -160,7 +160,7 @@ function freePort() {
   })
 }
 
-/** The inherited environment without server, OpenDeploy or npm settings. */
+/** The inherited environment without server, OpenDeployer or npm settings. */
 function cleanEnv(extra = {}) {
   const env = {}
   for (const [key, value] of Object.entries(process.env)) {
@@ -188,7 +188,7 @@ async function smokeStart({ bin, env, workDir, timeoutMs, started }) {
   started.add(child.pid)
   const tail = outputTail()
   let urlAt = null
-  const urlLine = `OpenDeploy is running at ${origin}`
+  const urlLine = `OpenDeployer is running at ${origin}`
   child.stdout.on('data', (chunk) => {
     tail.push(chunk)
     if (urlAt === null && tail.text().includes(urlLine)) urlAt = Date.now() - begin

@@ -5,7 +5,7 @@ import { acceptErrorAction, ERROR_ACTIONS, isErrorAction } from './error-actions
 import { ERROR_PAGE_SCRIPT, escapeHtml, renderErrorPage } from './error-page'
 
 const base = {
-  message: 'The OpenDeploy server stopped while starting (exit code 1).',
+  message: 'The OpenDeployer server stopped while starting (exit code 1).',
   tail: ['Error: boom', '    at main (server.js:1:1)'],
   version: '1.2.3',
   logPath: 'C:\\Users\\me\\.opendeploy\\logs\\desktop-server.log',

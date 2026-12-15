@@ -56,7 +56,7 @@ const ApprovalSummarySchema = z.object({
   expiresAt: z.string(),
   /** The label the Local_User types to approve. */
   targetLabel: z.string(),
-  /** The approval screen in OpenDeploy. */
+  /** The approval screen in OpenDeployer. */
   address: z.string(),
 })
 type ApprovalSummary = z.infer<typeof ApprovalSummarySchema>
@@ -438,7 +438,7 @@ export const getDeployment = defineTool({
 function nextActionFor(out: z.infer<typeof GetDeploymentOutput>): string {
   switch (out.displayStatus) {
     case 'awaiting_approval':
-      return `ask the user to approve in OpenDeploy at ${out.approval?.address ?? out.address}`
+      return `ask the user to approve in OpenDeployer at ${out.approval?.address ?? out.address}`
     case 'running':
       return 'call wait_for_job on the deployment job, or get_deployment again'
     case 'succeeded':
@@ -667,7 +667,7 @@ export const deploy = defineTool({
     'run gate, and returns an Agent_Job id. For a Production_Environment target: needs a successful ' +
     'validate_deployment of the current selection, then creates an Approval_Request and returns awaiting_approval ' +
     'with the request id, the job id, and the approval address; nothing is deployed until the Local_User approves ' +
-    'in OpenDeploy. Changes metadata in the target org. Can start an Approval_Request.',
+    'in OpenDeployer. Changes metadata in the target org. Can start an Approval_Request.',
   group: 'deployment',
   category: 'org-nonprod-write',
   needs: [],
@@ -684,7 +684,7 @@ export const deploy = defineTool({
     out.status === 'awaiting_approval' && out.approval
       ? buildSummary({
           status: `Deployment ${out.deploymentId} to ${out.approval.targetLabel} is awaiting_approval (approval ${out.approval.id}, job ${out.jobId})`,
-          nextAction: `ask the user to approve in OpenDeploy at ${out.approval.address}, then call wait_for_job with jobId "${out.jobId}"`,
+          nextAction: `ask the user to approve in OpenDeployer at ${out.approval.address}, then call wait_for_job with jobId "${out.jobId}"`,
         })
       : buildSummary({
           status: `Deployment ${out.deploymentId} is ${out.status}${out.plan ? ` (${out.plan === 'quick' ? 'quick deploy' : 'full deploy'})` : ''}, job ${out.jobId}`,
@@ -805,7 +805,7 @@ async function deployProduction(deployment: Deployment, ctx: ToolContext): Promi
     related: { ...base, jobId, ...(current ? { approvalId: current.id } : {}) },
     value: {
       ...jobStarted(job, waitNext(jobId)),
-      ...(awaiting ? { address: approval.address, nextAction: `ask the user to approve in OpenDeploy at ${approval.address}` } : {}),
+      ...(awaiting ? { address: approval.address, nextAction: `ask the user to approve in OpenDeployer at ${approval.address}` } : {}),
       deploymentId: deployment.id,
       plan: null,
       approval,

@@ -44,7 +44,7 @@ export function createMcpRouteHandler(deps: McpRouteDeps = {}): (request: Reques
       tokenHash = token?.hash ?? null
     } catch (error) {
       log(`could not read the MCP HTTP settings: ${error instanceof Error ? error.message : String(error)}`)
-      return Response.json({ error: 'OpenDeploy could not read its settings. Try again.' }, { status: 503 })
+      return Response.json({ error: 'OpenDeployer could not read its settings. Try again.' }, { status: 503 })
     }
 
     const guard = checkMcpRequest({

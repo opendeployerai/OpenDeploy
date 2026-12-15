@@ -42,7 +42,7 @@ import type { NewStage, Pipeline, PipelineStage, Promotion } from './types'
 
 export type { NewStage, Pipeline, PipelineStage } from './types'
 
-/** The Main_Branch name OpenDeploy proposes (R13.2). */
+/** The Main_Branch name OpenDeployer proposes (R13.2). */
 export const DEFAULT_MAIN_BRANCH = 'main'
 
 /** At least two stages per Pipeline (R13.1). */

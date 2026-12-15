@@ -34,7 +34,7 @@ describe('electron-builder.yml', () => {
       allowElevation: false,
       allowToChangeInstallationDirectory: false,
       createStartMenuShortcut: true,
-      shortcutName: 'OpenDeploy',
+      shortcutName: 'OpenDeployer',
       runAfterFinish: true,
       deleteAppDataOnUninstall: false,
       include: 'desktop/installer.nsh',

@@ -343,7 +343,7 @@ export async function runMcpInstall(cmd: McpInstallCommand, deps: McpInstallDeps
       stdout(`claude mcp add-json --scope user ${SERVER_NAME} ${shellQuote(JSON.stringify(entry))}\n`)
       stderr(
         'Claude Code keeps user-scope servers in ~/.claude.json and rewrites that file itself, ' +
-          'so OpenDeploy does not edit it. Run the command above to add the server, ' +
+          'so OpenDeployer does not edit it. Run the command above to add the server, ' +
           'or run `opendeploy mcp install --client claude-code --scope project` to write .mcp.json.\n',
       )
       return 0
@@ -352,7 +352,7 @@ export async function runMcpInstall(cmd: McpInstallCommand, deps: McpInstallDeps
     const otherPath = config.filePath(other)
     stdout(renderSnippet(config))
     stderr(
-      `${cmd.client} has no ${cmd.scope}-scope configuration file that OpenDeploy can edit. ` +
+      `${cmd.client} has no ${cmd.scope}-scope configuration file that OpenDeployer can edit. ` +
         'Add the snippet above by hand.' +
         (otherPath ? ` Or run again with --scope ${other} to write ${otherPath}.` : '') +
         '\n',

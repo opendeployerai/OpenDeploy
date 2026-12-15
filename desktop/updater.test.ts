@@ -165,7 +165,7 @@ describe('offer dialog (R12.6, R12.11)', () => {
     t.updater.latest = { version: '1.0.0', releaseNotes: '<h2>Fixes</h2><ul><li>Faster &amp; safer</li></ul>' }
     expect(await t.checker.check({ manual: false })).toBe('later')
     const [offer] = t.shown
-    expect(offer.message).toBe('OpenDeploy 1.0.0 is available.')
+    expect(offer.message).toBe('OpenDeployer 1.0.0 is available.')
     expect(offer.detail).toContain('Fixes\n\n\u2022 Faster & safer')
     expect(offer.detail).not.toMatch(/<|&amp;/)
     expect(offer.detail).toContain('https://github.com/opendeployerai/OpenDeploy/releases/tag/v1.0.0')
@@ -190,7 +190,7 @@ describe('offer dialog (R12.6, R12.11)', () => {
     expect(t.shown).toHaveLength(1)
     // R12.12: the menu check includes skipped versions.
     expect(await t.checker.check({ manual: true })).toBe('later')
-    expect(t.shown[1].message).toBe('OpenDeploy 1.0.0 is available.')
+    expect(t.shown[1].message).toBe('OpenDeployer 1.0.0 is available.')
   })
 })
 
@@ -233,13 +233,13 @@ describe('download and install (R12.7-R12.10)', () => {
     t.updater.downloadError = new Error('socket hang up')
     t.answers.push('Download and Install')
     expect(await t.checker.check({ manual: false })).toBe('download-failed')
-    expect(t.shown[1].message).toBe('OpenDeploy 1.0.0 could not be downloaded.')
+    expect(t.shown[1].message).toBe('OpenDeployer 1.0.0 could not be downloaded.')
     expect(t.shown[1].detail).toBe('socket hang up')
   })
 })
 
 describe('manual checks (R12.12, R12.14)', () => {
-  it('says OpenDeploy is up to date when nothing is newer', async () => {
+  it('says OpenDeployer is up to date when nothing is newer', async () => {
     const t = setup({ current: '1.0.0' })
     expect(await t.checker.check({ manual: true })).toBe('up-to-date')
     expect(t.shown[0].message).toBe(UP_TO_DATE_MESSAGE)
@@ -256,8 +256,8 @@ describe('manual checks (R12.12, R12.14)', () => {
   it('explains that unpackaged builds do not check', async () => {
     const t = setup({ packaged: false })
     expect(await t.checker.check({ manual: true })).toBe('unavailable')
-    expect(t.shown[0].message).toBe('Updates are checked in installed builds of OpenDeploy.')
-    expect(t.shown[0].detail).toBe('You are running OpenDeploy 0.9.0.')
+    expect(t.shown[0].message).toBe('Updates are checked in installed builds of OpenDeployer.')
+    expect(t.shown[0].detail).toBe('You are running OpenDeployer 0.9.0.')
   })
 
   it('does not start a second check while one is open', async () => {

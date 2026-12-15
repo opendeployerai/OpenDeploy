@@ -238,7 +238,7 @@ describe('renderReleaseNotes', () => {
       installerName: 'OpenDeploy-Setup-1.3.0-beta.1.exe',
       signed: true,
     })
-    expect(notes).toContain('# OpenDeploy 1.3.0-beta.1')
+    expect(notes).toContain('# OpenDeployer 1.3.0-beta.1')
     expect(notes).toContain('npm install -g @opendeployerai/opendeploy@1.3.0-beta.1')
     expect(notes).toContain('/releases/download/v1.3.0-beta.1/OpenDeploy-Setup-1.3.0-beta.1.exe')
   })

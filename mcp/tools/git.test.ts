@@ -313,7 +313,7 @@ describe.skipIf(!hasGit)('Git tools on a temporary repository', () => {
       const error = errorOf(await call('commit_files', { project: p.label, paths: ['force-app/a.cls'], message: 'm' }))
       expect(error.errorCode).toBe('git_identity_missing')
       expect(error.details).toMatchObject({ missing: ['name', 'email'] })
-      expect(error.nextAction).toContain('OpenDeploy')
+      expect(error.nextAction).toContain('OpenDeployer')
       expect(await stagedPaths(p.root)).toEqual([])
     },
     TIMEOUT,

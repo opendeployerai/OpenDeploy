@@ -53,7 +53,7 @@ export type GuideAvailability = Readonly<Record<ServiceArea, boolean>>
 export const PAUSES_FOR_APPROVAL = 'pauses for approval'
 export const NOT_REACHABLE = 'not reachable'
 
-const NO_SELF_APPROVAL = 'The Local_User approves it in OpenDeploy; do not try to approve it yourself.'
+const NO_SELF_APPROVAL = 'The Local_User approves it in OpenDeployer; do not try to approve it yourself.'
 
 /** True when the version control flow can be described: every LPVC area is available. */
 export function versionControlAvailable(availability: GuideAvailability): boolean {
@@ -96,13 +96,13 @@ export function buildWorkflowGuide(
   access: GuideAccess,
   availability: GuideAvailability,
 ): string {
-  const lines: string[] = ['# OpenDeploy workflow guide', '', modeLine(mode)]
+  const lines: string[] = ['# OpenDeployer workflow guide', '', modeLine(mode)]
 
   if (!settings.enabled) {
     lines.push(
       '',
       'Agent_Access is off. Every tool except `get_workflow_guide` and `get_agent_access` answers `agent_access_off`. ' +
-        `Ask the Local_User to turn it on in OpenDeploy${settings.settingsAddress ? ` at ${settings.settingsAddress}` : ' on the Agent access settings screen'}.`,
+        `Ask the Local_User to turn it on in OpenDeployer${settings.settingsAddress ? ` at ${settings.settingsAddress}` : ' on the Agent access settings screen'}.`,
     )
   }
 
@@ -153,8 +153,8 @@ export function buildWorkflowGuide(
 
   lines.push(
     settings.elicitationApproval
-      ? 'Elicitation_Approval is on: a client that supports elicitation may show the Local_User an approval form; the approval screen in OpenDeploy works too.'
-      : 'Elicitation_Approval is off: approvals happen only on the approval screen in OpenDeploy.',
+      ? 'Elicitation_Approval is on: a client that supports elicitation may show the Local_User an approval form; the approval screen in OpenDeployer works too.'
+      : 'Elicitation_Approval is off: approvals happen only on the approval screen in OpenDeployer.',
   )
   return lines.join('\n')
 }
@@ -167,7 +167,7 @@ export const PROMPT_NAMES = ['get_started', 'deploy_changes_to_environment', 'pr
 export type PromptName = (typeof PROMPT_NAMES)[number]
 
 /** Stated whenever a prompt's step deploys to a Production_Environment or promotes into a Production_Stage (R21.6). */
-export const APPROVAL_PAUSE_SENTENCE = 'This step pauses until the Local_User approves it in OpenDeploy. Do not try to approve it yourself.'
+export const APPROVAL_PAUSE_SENTENCE = 'This step pauses until the Local_User approves it in OpenDeployer. Do not try to approve it yourself.'
 
 /** The component errors and test failures in `fix_failed_deployment` are cut at this many UTF-8 bytes (R21.4). */
 export const FIX_PROBLEMS_CAP_BYTES = 24 * 1024
@@ -189,7 +189,7 @@ export type DeployPromptInput = {
 export function buildDeployPrompt(input: DeployPromptInput): string {
   const { target, source } = input
   const production = target.orgType === 'production'
-  const lines = [`Deploy changes to the Environment ${quote(target.label)} (${target.orgType}) with OpenDeploy.`, '']
+  const lines = [`Deploy changes to the Environment ${quote(target.label)} (${target.orgType}) with OpenDeployer.`, '']
 
   if (!source) {
     lines.push(
@@ -222,7 +222,7 @@ export function buildDeployPrompt(input: DeployPromptInput): string {
     lines.push(
       target.level === 'full-with-approval'
         ? '`deploy` answers awaiting_approval with the approval screen address; give it to the Local_User and keep calling `wait_for_job`.'
-        : `At the current Agent_Access_Level (${target.level}) \`deploy\` to this Environment is refused; ask the Local_User to set it to full-with-approval in OpenDeploy.`,
+        : `At the current Agent_Access_Level (${target.level}) \`deploy\` to this Environment is refused; ask the Local_User to set it to full-with-approval in OpenDeployer.`,
     )
   }
   return redactResult(lines.join('\n'))
@@ -247,7 +247,7 @@ export type PromotePromptInput = {
 export function buildPromotePrompt(input: PromotePromptInput): string {
   const { project, storyId, destination } = input
   const lines = [
-    `Promote the User_Story ${storyId} (${quote(input.storyTitle)}) of the Local_Project ${quote(project)} to the stage ${quote(destination.name)} with OpenDeploy.`,
+    `Promote the User_Story ${storyId} (${quote(input.storyTitle)}) of the Local_Project ${quote(project)} to the stage ${quote(destination.name)} with OpenDeployer.`,
     '',
     `1. Check: call \`get_user_story\` with project ${quote(project)} and storyId ${quote(storyId)} for its Story_Stage_Status in every stage` +
       (input.current ? ` (it is now at ${quote(input.current.name)}).` : '.'),
@@ -343,7 +343,7 @@ function problemLines(errors: readonly ComponentError[], failures: readonly Test
 export function buildFixPrompt(input: FixPromptInput): string {
   const { deploymentId, target, source } = input
   const lines = [
-    `Fix the deployment ${quote(input.name)} (${deploymentId}) from ${quote(source.label)} to ${quote(target.label)} (${target.orgType}) with OpenDeploy. Its status is ${input.status}.`,
+    `Fix the deployment ${quote(input.name)} (${deploymentId}) from ${quote(source.label)} to ${quote(target.label)} (${target.orgType}) with OpenDeployer. Its status is ${input.status}.`,
     '',
   ]
   if (input.failureMessage) lines.push(`Failure message: ${input.failureMessage}`, '')
@@ -368,7 +368,7 @@ export function buildFixPrompt(input: FixPromptInput): string {
   switch (source.kind) {
     case 'environment':
       lines.push(
-        `1. Fix: correct the failing components in the source Environment ${quote(source.label)}; OpenDeploy cannot edit org metadata for you.`,
+        `1. Fix: correct the failing components in the source Environment ${quote(source.label)}; OpenDeployer cannot edit org metadata for you.`,
         `2. Reselect: call \`list_changes\` with environment ${quote(source.label)}, then \`select_changes\` with deploymentId ${quote(deploymentId)} if the change ids differ.`,
       )
       break
@@ -432,7 +432,7 @@ function invalid(message: string, valid: readonly string[], what: string): McpEr
 async function requireAccessOn(d: ResolvedDeps): Promise<void> {
   const settings = await d.storage().agentSettings.get()
   if (!settings.enabled) {
-    throw new McpError(ErrorCode.InvalidRequest, `Agent_Access is off. Ask the Local_User to turn it on in OpenDeploy at ${d.settingsAddress()}.`)
+    throw new McpError(ErrorCode.InvalidRequest, `Agent_Access is off. Ask the Local_User to turn it on in OpenDeployer at ${d.settingsAddress()}.`)
   }
 }
 
@@ -659,10 +659,10 @@ export function registerPrompts(server: McpServer, deps: PromptDeps): void {
   server.registerPrompt(
     'get_started',
     {
-      title: 'Get started with OpenDeploy',
+      title: 'Get started with OpenDeployer',
       description: 'The Workflow_Guide: how to deploy org to org and, when set up, through a Local_Project pipeline, and which steps pause for approval.',
     },
-    async () => userMessage(await getStartedText(deps), 'OpenDeploy workflow guide'),
+    async () => userMessage(await getStartedText(deps), 'OpenDeployer workflow guide'),
   )
 
   server.registerPrompt(

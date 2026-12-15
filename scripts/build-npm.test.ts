@@ -23,7 +23,7 @@ describe('buildNpm', () => {
   beforeEach(() => {
     root = mkdtempSync(path.join(tmpdir(), 'od-build-npm-'))
     write(path.join(root, 'package.json'), JSON.stringify({ name: 'my-project', version: '1.2.3', private: true, license: 'MIT' }))
-    write(path.join(root, 'README.md'), '# OpenDeploy')
+    write(path.join(root, 'README.md'), '# OpenDeployer')
     write(path.join(root, 'LICENSE'), 'MIT License')
 
     const s = server()
@@ -62,7 +62,7 @@ describe('buildNpm', () => {
     expect(JSON.parse(readFileSync(out('server', 'package.json'), 'utf8'))).toEqual({ private: true, type: 'commonjs' })
 
     expect(readFileSync(out('bin', 'opendeploy.mjs'), 'utf8')).toContain("from '../server/dist/cli/opendeploy.mjs'")
-    expect(readFileSync(out('README.md'), 'utf8')).toBe('# OpenDeploy')
+    expect(readFileSync(out('README.md'), 'utf8')).toBe('# OpenDeployer')
     expect(readFileSync(out('LICENSE'), 'utf8')).toBe('MIT License')
 
     expect(readFileSync(out('node_modules', 'next', 'index.js'), 'utf8')).toContain('next@16.0.0')

@@ -27,7 +27,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-# local OpenDeploy data (SQLite database and app data directory)
+# local OpenDeployer data (SQLite database and app data directory)
 *.db
 *.db-wal
 *.db-shm

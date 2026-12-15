@@ -84,7 +84,7 @@ const recordArb: fc.Arbitrary<AgentJobRecord> = fc
     pipelineRunId: fc.option(fc.constantFrom('R1', 'R2'), { nil: null }),
     approvalId: fc.option(approvalIdArb, { nil: null }),
     errorCode: fc.option(errorCodeArb, { nil: null }),
-    errorMessage: fc.option(fc.constantFrom('boom', 'the OpenDeploy MCP process stopped; start the operation again'), {
+    errorMessage: fc.option(fc.constantFrom('boom', 'the OpenDeployer MCP process stopped; start the operation again'), {
       nil: null,
     }),
     age: ageArb,

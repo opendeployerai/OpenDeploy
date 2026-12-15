@@ -119,10 +119,10 @@ describe('describeFailure', () => {
     const base = initialSupervisorState()
     expect(describeFailure({ ...base, phase: 'failed', failure: 'timeout' })).toMatch(/within 120 seconds/)
     expect(describeFailure({ ...base, phase: 'failed', failure: 'startup-exit', exitCode: 1 })).toBe(
-      'The OpenDeploy server stopped while starting (exit code 1).',
+      'The OpenDeployer server stopped while starting (exit code 1).',
     )
     expect(describeFailure({ ...base, phase: 'failed', failure: 'unexpected-exit' })).toBe(
-      'The OpenDeploy server stopped unexpectedly.',
+      'The OpenDeployer server stopped unexpectedly.',
     )
   })
 })

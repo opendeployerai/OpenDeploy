@@ -28,8 +28,8 @@ export class DatabaseTooNewError extends Error {
 
   constructor(databaseVersion: number, supportedVersion: number) {
     super(
-      `The database was created by a newer version of OpenDeploy (schema version ${databaseVersion}; ` +
-        `this version supports up to ${supportedVersion}). Upgrade OpenDeploy or use a different data directory.`,
+      `The database was created by a newer version of OpenDeployer (schema version ${databaseVersion}; ` +
+        `this version supports up to ${supportedVersion}). Upgrade OpenDeployer or use a different data directory.`,
     )
     this.name = 'DatabaseTooNewError'
     this.databaseVersion = databaseVersion

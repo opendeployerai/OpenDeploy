@@ -25,7 +25,7 @@
  *
  * Menu and window state (task 13.5):
  * - The application menu (`menu.ts`) has Reload, Zoom In/Out, Reset Zoom,
- *   Check for Updates, Open Logs Folder, About OpenDeploy, and Quit (R6.7),
+ *   Check for Updates, Open Logs Folder, About OpenDeployer, and Quit (R6.7),
  *   plus a toggle that saves `autoUpdate` in Desktop_Settings (R12.15).
  *
  * Updates (task 14.3, R12): `updater.ts` wraps electron-updater. Automatic
@@ -88,7 +88,7 @@ function resolvePaths(): DesktopPaths {
   })
 }
 
-/** OpenDeploy's version, also when unpackaged (see `version.ts`). */
+/** OpenDeployer's version, also when unpackaged (see `version.ts`). */
 function appVersion(): string {
   return openDeployVersion({ isPackaged: app.isPackaged, appVersion: app.getVersion() })
 }
@@ -277,7 +277,7 @@ function runShell(): void {
       printLine({ event: 'startup-failed', failure: snapshot.failure, exitCode: snapshot.exitCode, tail })
       return requestQuit(1)
     }
-    showStartupErrorWindow('OpenDeploy could not start', snapshot, tail)
+    showStartupErrorWindow('OpenDeployer could not start', snapshot, tail)
   }
 
   /** The server exited while Ready and the shell did not ask it to (R7.5). */
@@ -290,12 +290,12 @@ function runShell(): void {
     }
     const win = appWindow
     if (!win || win.isDestroyed()) {
-      showStartupErrorWindow('OpenDeploy stopped', snapshot, tail)
+      showStartupErrorWindow('OpenDeployer stopped', snapshot, tail)
       return
     }
     errorView = { window: win, contentsId: win.webContents.id }
     watchErrorPage(win, 'app-window', snapshot, tail)
-    showErrorPageIn(win, errorPageHtml('OpenDeploy stopped', snapshot, tail))
+    showErrorPageIn(win, errorPageHtml('OpenDeployer stopped', snapshot, tail))
   }
 
   /** Runs one accepted Startup_Error_Window action (R7.2-R7.4). */
@@ -358,8 +358,8 @@ function runShell(): void {
       if (exitCode === 0 && !quitAfterReady && origin !== null && (await deploymentsNeedQuitConfirmation(origin))) {
         const { response } = await showMessageBox(appWindow, {
           type: 'warning',
-          title: 'Quit OpenDeploy?',
-          message: 'Quit OpenDeploy while a deployment is in progress?',
+          title: 'Quit OpenDeployer?',
+          message: 'Quit OpenDeployer while a deployment is in progress?',
           detail: QUIT_CONFIRMATION_MESSAGE,
           buttons: ['Quit', 'Cancel'],
           defaultId: 1,
@@ -447,8 +447,8 @@ function runShell(): void {
   function showAbout(): void {
     void showMessageBox(focusedOrAppWindow(), {
       type: 'info',
-      title: 'About OpenDeploy',
-      message: 'OpenDeploy',
+      title: 'About OpenDeployer',
+      message: 'OpenDeployer',
       detail: aboutDetail({
         version: appVersion(),
         electron: process.versions.electron,
@@ -508,7 +508,7 @@ function runShell(): void {
       // A log that cannot be rotated must not stop the app; it is appended to.
     }
     log = openServerLog(paths.logDir)
-    note(`OpenDeploy ${appVersion()} starting.`)
+    note(`OpenDeployer ${appVersion()} starting.`)
     updates = createUpdates()
     installMenu()
     lifecycle = createServerLifecycle({

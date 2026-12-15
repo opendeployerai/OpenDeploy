@@ -81,10 +81,10 @@ export type PushResult = { branch: string; upstream: string | null; setUpstream:
 /* ---------------------------------------------------------------- messages */
 
 export const CREDENTIALS_NOTE =
-  'Git credentials are managed by your own Git configuration (credential helper or SSH keys); OpenDeploy does not store or prompt for them.'
+  'Git credentials are managed by your own Git configuration (credential helper or SSH keys); OpenDeployer does not store or prompt for them.'
 
 export const DIVERGED_NOTE =
-  'The branch and its upstream have diverged. Reconcile them with your own Git tools; OpenDeploy does not merge or rebase automatically.'
+  'The branch and its upstream have diverged. Reconcile them with your own Git tools; OpenDeployer does not merge or rebase automatically.'
 
 export const DIRTY_TREE_NOTE =
   'The working tree has uncommitted changes that this switch would overwrite. Nothing was discarded; commit your changes first.'
@@ -364,7 +364,7 @@ export async function pull(root: string): Promise<RepoResult<PullResult>> {
       const after = await readStatus(root)
       const files = after.ok ? after.value.changed.filter(isUnmerged).map((f) => f.path) : []
       const list = files.length > 0 ? ` Conflicting files: ${files.join(', ')}.` : ''
-      return fail(kind, `The pull stopped on a merge conflict.${list} OpenDeploy does not resolve conflicts.`, files)
+      return fail(kind, `The pull stopped on a merge conflict.${list} OpenDeployer does not resolve conflicts.`, files)
     }
     return fromGit(res)
   }

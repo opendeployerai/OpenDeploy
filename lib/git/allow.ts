@@ -148,7 +148,7 @@ export function checkGitArgs(args: string[]): AllowCheck {
   }
 
   // `git restore` without --staged rewrites working-tree files and discards edits.
-  // OpenDeploy only uses it to unstage (`restore --staged -- <paths>`).
+  // OpenDeployer only uses it to unstage (`restore --staged -- <paths>`).
   if (sub === 'restore' && !args.some((arg) => arg === '--staged' || arg === '-S')) {
     return { ok: false, reason: 'forbidden_flag', detail: 'restore requires --staged' }
   }

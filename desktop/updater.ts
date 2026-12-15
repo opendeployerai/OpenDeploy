@@ -2,7 +2,7 @@
  * Update_Checker (R12; design section 7).
  *
  * Wraps electron-updater's `autoUpdater` with the GitHub provider. The feed
- * (owner `opendeployerai`, repo `OpenDeploy`) comes from the `app-update.yml` that
+ * (owner `opendeployerai`, repo `OpenDeployer`) comes from the `app-update.yml` that
  * electron-builder writes into packaged builds from its `publish` config, so
  * nothing here names the feed.
  *
@@ -12,7 +12,7 @@
  *   (R12.15) applies without a restart. Unpackaged builds never check.
  * - The offer (R12.4-R12.6, R12.11, R12.12) is decided by `shouldOffer`.
  *   Automatic checks honor the skipped version; manual checks ignore it and
- *   say "OpenDeploy is up to date" when there is nothing newer. With a stable
+ *   say "OpenDeployer is up to date" when there is nothing newer. With a stable
  *   installed version `allowPrerelease` is false, so the GitHub provider reads
  *   the latest published, non-draft, non-prerelease release.
  * - Download and Install (R12.7) downloads in the background and shows
@@ -39,7 +39,7 @@ import { parseSemver, shouldOffer } from '../lib/desktop/update-decision'
 export const UPDATE_CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 export const UPDATER_LOG_FILE = 'desktop-updater.log'
 export const RELEASES_URL = 'https://github.com/opendeployerai/OpenDeploy/releases'
-export const UP_TO_DATE_MESSAGE = 'OpenDeploy is up to date'
+export const UP_TO_DATE_MESSAGE = 'OpenDeployer is up to date'
 /** Longest release notes text shown in the offer dialog. */
 export const MAX_NOTES_CHARS = 1500
 
@@ -193,7 +193,7 @@ export function offerMessage(input: { current: string; info: UpdateInfoLike }): 
   const { version } = input.info
   const notes = releaseNotesText(input.info.releaseNotes)
   const detail = [
-    `You have OpenDeploy ${input.current}.`,
+    `You have OpenDeployer ${input.current}.`,
     ...(notes ? ['', notes] : []),
     '',
     `Release notes: ${releaseNotesUrl(version)}`,
@@ -201,7 +201,7 @@ export function offerMessage(input: { current: string; info: UpdateInfoLike }): 
   return {
     type: 'info',
     title: 'Update Available',
-    message: `OpenDeploy ${version} is available.`,
+    message: `OpenDeployer ${version} is available.`,
     detail,
     buttons: [...OFFER_BUTTONS],
     defaultId: OFFER_DOWNLOAD,
@@ -213,8 +213,8 @@ export function restartMessage(version: string): MessageSpec {
   return {
     type: 'info',
     title: 'Update Ready',
-    message: `OpenDeploy ${version} is ready to install.`,
-    detail: 'Restart and Update stops the OpenDeploy server, installs the update, and opens OpenDeploy again.',
+    message: `OpenDeployer ${version} is ready to install.`,
+    detail: 'Restart and Update stops the OpenDeployer server, installs the update, and opens OpenDeployer again.',
     buttons: [...RESTART_BUTTONS],
     defaultId: 0,
     cancelId: 1,
@@ -230,7 +230,7 @@ export function upToDateMessage(current: string): MessageSpec {
 }
 
 export function unpackagedMessage(current: string): MessageSpec {
-  return okMessage('info', 'Check for Updates', 'Updates are checked in installed builds of OpenDeploy.', `You are running OpenDeploy ${current}.`)
+  return okMessage('info', 'Check for Updates', 'Updates are checked in installed builds of OpenDeployer.', `You are running OpenDeployer ${current}.`)
 }
 
 export function busyMessage(): MessageSpec {
@@ -246,12 +246,12 @@ export function verifyFailedMessage(version: string): MessageSpec {
     'error',
     'Update Failed',
     'The update could not be verified.',
-    `The downloaded installer for OpenDeploy ${version} did not match its published SHA-512 hash, so it was deleted and not run.`,
+    `The downloaded installer for OpenDeployer ${version} did not match its published SHA-512 hash, so it was deleted and not run.`,
   )
 }
 
 export function downloadFailedMessage(version: string, reason: string): MessageSpec {
-  return okMessage('error', 'Update Failed', `OpenDeploy ${version} could not be downloaded.`, reason)
+  return okMessage('error', 'Update Failed', `OpenDeployer ${version} could not be downloaded.`, reason)
 }
 
 function errorText(error: unknown): string {
@@ -305,7 +305,7 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
   }
 
   async function download(u: UpdaterLike, version: string): Promise<CheckOutcome> {
-    log(`Downloading OpenDeploy ${version}.`)
+    log(`Downloading OpenDeployer ${version}.`)
     loggedStep = -1
     ui.setProgress(0)
     try {
@@ -319,7 +319,7 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
     }
     ui.setProgress(-1)
     downloaded = version
-    log(`Downloaded and verified OpenDeploy ${version}.`)
+    log(`Downloaded and verified OpenDeployer ${version}.`)
     return promptRestart(version)
   }
 
@@ -382,7 +382,7 @@ export function createUpdateChecker(deps: UpdateCheckerDeps): UpdateChecker {
         if (manual) await ui.showMessage(upToDateMessage(currentVersion))
         return 'up-to-date'
       }
-      log(`Offering OpenDeploy ${info.version}.`)
+      log(`Offering OpenDeployer ${info.version}.`)
       return await offer(updater, info)
     } finally {
       busy = false

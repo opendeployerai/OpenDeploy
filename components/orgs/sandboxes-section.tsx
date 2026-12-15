@@ -158,7 +158,7 @@ export function SandboxesSection() {
           onCreated={async (operation) => {
             setIsCreating(false)
             await started(
-              `Sandbox ${operation.targetLabel} is being created. OpenDeploy checks its copy progress every minute and connects it when it is ready.`,
+              `Sandbox ${operation.targetLabel} is being created. OpenDeployer checks its copy progress every minute and connects it when it is ready.`,
             )
           }}
         />
@@ -173,7 +173,7 @@ export function SandboxesSection() {
             setTarget(null)
             await started(
               action === 'refresh'
-                ? `Sandbox ${name} is being refreshed. OpenDeploy checks its copy progress every minute and reconnects it when it is ready.`
+                ? `Sandbox ${name} is being refreshed. OpenDeployer checks its copy progress every minute and reconnects it when it is ready.`
                 : `Sandbox ${name} is being deleted.`,
             )
           }}
@@ -402,7 +402,7 @@ function CreateSandboxDialog({
         <DialogHeader>
           <DialogTitle>Create sandbox</DialogTitle>
           <DialogDescription>
-            OpenDeploy runs <code className="font-mono text-xs">sf org create sandbox</code> against {productionLabel}.
+            OpenDeployer runs <code className="font-mono text-xs">sf org create sandbox</code> against {productionLabel}.
             The copy can take from minutes to days.
           </DialogDescription>
         </DialogHeader>

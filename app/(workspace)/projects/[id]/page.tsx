@@ -3,7 +3,7 @@ import { Suspense } from 'react'
 import { ProjectPage } from '@/components/project/project-page'
 
 export const metadata: Metadata = {
-  title: 'Project · OpenDeploy',
+  title: 'Project · OpenDeployer',
 }
 
 type ProjectRouteProps = {

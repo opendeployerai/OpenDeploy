@@ -217,7 +217,7 @@ describe('Property 37: wait_for_job never runs past its timeout and reports why 
             expect(result.nextAction).toBe(result.job.nextAction)
           } else if (expected === 'awaiting_approval') {
             expect(result.job.status).toBe('awaiting_approval')
-            expect(result.nextAction).toBe(`ask the user to approve in OpenDeploy at ${addresses.approval(approval.id)}`)
+            expect(result.nextAction).toBe(`ask the user to approve in OpenDeployer at ${addresses.approval(approval.id)}`)
           } else {
             expect(result.job.status).toBe('running')
             expect(result.nextAction).toBe(WAIT_AGAIN_NEXT_ACTION)

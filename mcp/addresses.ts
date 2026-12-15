@@ -1,4 +1,4 @@
-// Screen addresses in OpenDeploy for tool results and summaries (R10.12).
+// Screen addresses in OpenDeployer for tool results and summaries (R10.12).
 //
 // Every result about a deployment, Promotion, or Approval_Request carries the
 // address of its screen. Addresses are absolute URLs on the Web_App origin,

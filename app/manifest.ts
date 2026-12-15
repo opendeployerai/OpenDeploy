@@ -3,8 +3,8 @@ import type { MetadataRoute } from 'next'
 /** Web app manifest with the brand icons from `brand/` (copied to `public/brand/`). */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'OpenDeploy',
-    short_name: 'OpenDeploy',
+    name: 'OpenDeployer',
+    short_name: 'OpenDeployer',
     description: 'A focused Salesforce deployment workspace with private, persistent AI assistant conversations.',
     start_url: '/',
     display: 'standalone',

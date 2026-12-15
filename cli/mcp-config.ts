@@ -249,7 +249,7 @@ function buildNotes(
 
   if (http) {
     notes.push(tokenNote(client))
-    notes.push(`The HTTP transport needs the OpenDeploy web app running at ${ctx.httpUrl} with Agent access turned on.`)
+    notes.push(`The HTTP transport needs the OpenDeployer web app running at ${ctx.httpUrl} with Agent access turned on.`)
   } else {
     notes.push(
       'This snippet contains absolute paths from this machine. Do not commit a project or workspace file that holds it.',
@@ -279,7 +279,7 @@ export function buildClientConfig(
       {
         type: 'promptString',
         id: VSCODE_TOKEN_INPUT_ID,
-        description: 'OpenDeploy MCP token',
+        description: 'OpenDeployer MCP token',
         password: true,
       },
     ]
@@ -306,7 +306,7 @@ export function renderSnippet(config: ClientConfig): string {
  * `argv[1]` names it; `realpath` follows a global-install symlink.
  */
 export function resolveEntryPath(argv1: string | undefined = process.argv[1]): string {
-  if (!argv1) throw new Error('Cannot find the OpenDeploy CLI entry script (process.argv[1] is empty).')
+  if (!argv1) throw new Error('Cannot find the OpenDeployer CLI entry script (process.argv[1] is empty).')
   const absolute = path.resolve(argv1)
   try {
     return realpathSync(absolute)

@@ -4,7 +4,7 @@
 
 import type { OrgSourceMode } from '../storage/types'
 
-/** A Salesforce DX project folder on the Local_User's disk, registered with OpenDeploy. */
+/** A Salesforce DX project folder on the Local_User's disk, registered with OpenDeployer. */
 export type LocalProject = {
   /** UUID assigned by storage. */
   id: string

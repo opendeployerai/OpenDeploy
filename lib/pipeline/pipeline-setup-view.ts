@@ -8,7 +8,7 @@ import { validatePipelineGraph, type GraphIssue, type StageNode, type StageType 
 import type { StageRunnability } from './pipelines'
 import type { Pipeline } from './types'
 
-/** The Main_Branch name OpenDeploy proposes (R13.2). */
+/** The Main_Branch name OpenDeployer proposes (R13.2). */
 export const PROPOSED_MAIN_BRANCH = 'main'
 export const MIN_STAGES = 2
 

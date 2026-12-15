@@ -83,7 +83,7 @@ export type GitFailureView = {
 const FAILURE_HINTS: Record<string, string> = {
   dirty_tree: 'You have uncommitted changes. Commit or discard them, then try again.',
   non_fast_forward: 'The remote has commits you do not have. Pull first, then push.',
-  conflict: 'Git found conflicts. Resolve them outside OpenDeploy, then commit.',
+  conflict: 'Git found conflicts. Resolve them outside OpenDeployer, then commit.',
   auth_failed: 'Git could not sign in to the remote. Check your Git credentials and try again.',
   no_remote: 'This project has no Remote. Add one with git remote add.',
 }

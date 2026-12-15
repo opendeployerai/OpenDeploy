@@ -1,5 +1,5 @@
 /**
- * The Org_Gateway: every operation OpenDeploy performs against Salesforce orgs.
+ * The Org_Gateway: every operation OpenDeployer performs against Salesforce orgs.
  *
  * Routes, screens, and the assistant depend only on this interface. Two
  * implementations exist: `CliOrgGateway` (calls the Salesforce CLI) and

@@ -77,11 +77,11 @@ export function buildServerInstructions(mode: OrgSourceMode): string {
   const source =
     mode === 'sample'
       ? 'The Org_Data_Source is sample: Environments, changes, and deployment jobs are simulated, and only data created in sample mode is returned.'
-      : 'The Org_Data_Source is cli: OpenDeploy works with the Salesforce orgs authorized in the Salesforce CLI on this machine.'
+      : 'The Org_Data_Source is cli: OpenDeployer works with the Salesforce orgs authorized in the Salesforce CLI on this machine.'
   const lines = [
     source,
-    'OpenDeploy deploys Salesforce metadata between Environments and, when set up, promotes User_Stories through a Local_Project pipeline.',
-    'Call get_workflow_guide first: it explains the steps, what you may do at each access level, and which steps pause until the Local_User approves them in OpenDeploy.',
+    'OpenDeployer deploys Salesforce metadata between Environments and, when set up, promotes User_Stories through a Local_Project pipeline.',
+    'Call get_workflow_guide first: it explains the steps, what you may do at each access level, and which steps pause until the Local_User approves them in OpenDeployer.',
   ]
   return (mode === 'sample' ? [SAMPLE_INSTRUCTIONS_PREFIX, ...lines] : lines).join('\n')
 }
@@ -360,7 +360,7 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServerHandl
 export function refusalMessage(requestedVersion: string): string {
   return (
     `opendeploy-mcp: the MCP client asked for protocol revision ${requestedVersion}; ` +
-    `OpenDeploy needs ${SUPPORTED_REVISIONS.join(' or ')} (at least ${PROTOCOL_FLOOR}). Update the MCP client.`
+    `OpenDeployer needs ${SUPPORTED_REVISIONS.join(' or ')} (at least ${PROTOCOL_FLOOR}). Update the MCP client.`
   )
 }
 

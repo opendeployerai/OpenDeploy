@@ -20,7 +20,7 @@ const ApproveBody = z.object({
 })
 
 /**
- * Approves a pending Approval_Request from the OpenDeploy UI (R7.7 to R7.10,
+ * Approves a pending Approval_Request from the OpenDeployer UI (R7.7 to R7.10,
  * R25.4). The typed label must match the target label exactly; the service
  * re-checks the binding and starts the deployment through the run gate.
  */

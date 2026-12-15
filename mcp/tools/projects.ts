@@ -112,7 +112,7 @@ export async function isInsideDataDirectory(candidate: string, dataDir: string =
   }
 }
 
-const DATA_DIRECTORY_MESSAGE = 'A project cannot live inside the OpenDeploy data folder. Choose a folder outside it.'
+const DATA_DIRECTORY_MESSAGE = 'A project cannot live inside the OpenDeployer data folder. Choose a folder outside it.'
 
 // --- list_projects -----------------------------------------------------------
 
@@ -147,7 +147,7 @@ export const listProjects = defineTool({
     if (out.projects.length === 0) {
       return buildSummary({
         status: 'No Local_Projects are available to the agent',
-        nextAction: 'call create_project or register_project, or ask the user to raise a project level in OpenDeploy',
+        nextAction: 'call create_project or register_project, or ask the user to raise a project level in OpenDeployer',
       })
     }
     const unavailable = out.projects.filter((p) => !p.available)
@@ -234,7 +234,7 @@ function savedSummary(verb: string) {
     buildSummary({
       status: `${verb} Local_Project ${out.label} at ${out.root} (level full-with-approval)`,
       nextAction: 'call retrieve_to_project to pull metadata, or list_local_changes to see changes',
-      detail: `Open it in OpenDeploy: ${out.address}`,
+      detail: `Open it in OpenDeployer: ${out.address}`,
     })
 }
 
@@ -244,7 +244,7 @@ export const createProject = defineTool({
   description:
     'Creates a new Salesforce DX project folder with `sf project generate` inside parentDir, named after the ' +
     'label, and registers it as a Local_Project with the Agent_Access_Level full-with-approval. Applies the ' +
-    'same checks as the OpenDeploy screens and refuses folders inside the OpenDeploy data folder. Changes the ' +
+    'same checks as the OpenDeployer screens and refuses folders inside the OpenDeployer data folder. Changes the ' +
     'local disk and the project registry; does not contact an org. Cannot start an Approval_Request.',
   group: 'project',
   category: 'write-local',
@@ -279,7 +279,7 @@ export const registerProject = defineTool({
   description:
     'Registers an existing Salesforce DX project folder (one with sfdx-project.json and a package directory) ' +
     'as a Local_Project with the Agent_Access_Level full-with-approval. Applies the same checks as the ' +
-    'OpenDeploy screens and refuses folders inside the OpenDeploy data folder. Changes only the project ' +
+    'OpenDeployer screens and refuses folders inside the OpenDeployer data folder. Changes only the project ' +
     'registry; no files are written. Cannot start an Approval_Request.',
   group: 'project',
   category: 'write-local',
@@ -397,7 +397,7 @@ export const retrieveToProject = defineTool({
           ? `Retrieved ${out.result.componentCount} component${out.result.componentCount === 1 ? '' : 's'} (${out.result.fileCount} files) from ${out.environment} into ${out.project}`
           : `Retrieve job ${out.jobId} from ${out.environment} into ${out.project} is ${out.status}`,
       nextAction: out.nextAction,
-      detail: `Open the project in OpenDeploy: ${out.address}`,
+      detail: `Open the project in OpenDeployer: ${out.address}`,
     }),
   handler: async (input, ctx) => {
     // crossCheck has refused zero or several selections; this only narrows the type.

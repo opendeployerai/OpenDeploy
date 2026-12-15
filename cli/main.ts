@@ -1,4 +1,4 @@
-// OpenDeploy command line: `opendeploy start` (R3), `opendeploy mcp`,
+// OpenDeployer command line: `opendeploy start` (R3), `opendeploy mcp`,
 // `mcp config`, `mcp install`, and `mcp token rotate` (R1.1, R5). Flags are
 // read with `node:util` `parseArgs`; no argument-parsing dependency is added.
 // `start` arguments are parsed by `cli/start.ts`, which is loaded lazily.
@@ -34,11 +34,11 @@ export type CliUsage = { kind: 'usage'; message: string; exitCode: 0 | 2 }
 
 export const USAGE = [
   'Usage:',
-  '  opendeploy start [--port <n>] [--no-open]        run OpenDeploy on 127.0.0.1 and open it in the browser',
+  '  opendeploy start [--port <n>] [--no-open]        run OpenDeployer on 127.0.0.1 and open it in the browser',
   '  opendeploy mcp                                   start the MCP server on stdio',
   '  opendeploy mcp config --client <name> [--http]   print a client configuration snippet',
   '  opendeploy mcp install --client <name> [--scope user|project] [--http] [--yes]',
-  '                                                   add OpenDeploy to a client configuration file',
+  '                                                   add OpenDeployer to a client configuration file',
   '  opendeploy mcp token rotate                      replace the MCP token and print the new one',
   '',
   `Clients: ${MCP_CLIENTS.join(', ')}`,

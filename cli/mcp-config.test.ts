@@ -108,7 +108,7 @@ describe('buildClientConfig: HTTP', () => {
   it('adds a password input for VS Code', () => {
     const c = ok(buildClientConfig('vscode', MAC, { http: true }))
     expect(c.document.inputs).toEqual([
-      { type: 'promptString', id: 'opendeploy-token', description: 'OpenDeploy MCP token', password: true },
+      { type: 'promptString', id: 'opendeploy-token', description: 'OpenDeployer MCP token', password: true },
     ])
     expect(Object.keys(c.document)).toEqual(['inputs', 'servers'])
     expect(ok(buildClientConfig('vscode', MAC, { http: false })).document.inputs).toBeUndefined()

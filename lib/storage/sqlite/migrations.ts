@@ -630,7 +630,7 @@ const MIGRATION_5_SQL = [MIGRATION_5_PIPELINE_GRAPH_SQL, MIGRATION_5_TRACKING_SQ
 // - dev_hubs: one Designated_Dev_Hub per Org_Data_Source mode.
 // - org_operations: long-running org actions. The partial unique index allows
 //   one Active_Org_Operation (pending or running) per (mode, target_key).
-// - managed_scratch_orgs: scratch orgs OpenDeploy created.
+// - managed_scratch_orgs: scratch orgs OpenDeployer created.
 // Writes to org_operations feed the change feed under entity 'org_operation'.
 const MIGRATION_6_SQL = `
 create table dev_hubs (

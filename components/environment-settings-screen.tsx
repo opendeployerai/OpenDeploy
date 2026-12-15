@@ -47,7 +47,7 @@ const INPUT_CLASS =
 type SettingsResponse = { settings: { recentChangesWindowDays: number } }
 
 function fetchApi<T>(url: string): Promise<T> {
-  return requestJson<T>(url, {}, 'Could not load data from OpenDeploy.')
+  return requestJson<T>(url, {}, 'Could not load data from OpenDeployer.')
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -462,7 +462,7 @@ function EnvironmentRow({
             This environment is unavailable. Run this command in a terminal to authorize it again, then refresh:
           </p>
           <CopyCommand command={status.loginCommand} />
-          <p className="text-xs text-muted-foreground">Or log in from OpenDeploy:</p>
+          <p className="text-xs text-muted-foreground">Or log in from OpenDeployer:</p>
           <ReconnectButton
             plan={reconnectPlan(environment)}
             username={environment.username}

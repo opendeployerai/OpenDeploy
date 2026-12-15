@@ -504,7 +504,7 @@ function successResult(text: string, structuredContent: Record<string, unknown>)
 /** `isError` with the error shape as `structuredContent` and the message and next action as text (R17.1). */
 function errorResult(failure: ToolFailure): ToolCallResult {
   let shape = redactResult(failure)
-  const capped = capResult(shape, { fullAt: 'the OpenDeploy screens' })
+  const capped = capResult(shape, { fullAt: 'the OpenDeployer screens' })
   if (capped.ok) shape = capped.value
   else shape = { errorCode: shape.errorCode, message: shape.message, nextAction: shape.nextAction }
   const text = buildSummary({ status: shape.message, nextAction: shape.nextAction })

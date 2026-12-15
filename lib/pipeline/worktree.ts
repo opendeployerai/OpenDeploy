@@ -15,7 +15,7 @@
  * (only after checking it lies inside `<dataDir>/worktrees/<projectId>/`) and
  * `git worktree prune` drops the now-dangling registration. Nothing in the
  * Local_User's checkout is affected either way: a Promotion_Worktree holds only
- * OpenDeploy's own merge state, and every commit it made is already on the
+ * OpenDeployer's own merge state, and every commit it made is already on the
  * Promotion_Branch in the shared object store.
  */
 

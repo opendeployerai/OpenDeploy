@@ -1,4 +1,4 @@
-// Bundles the OpenDeploy command line (`cli/main.ts`) into one ESM file,
+// Bundles the OpenDeployer command line (`cli/main.ts`) into one ESM file,
 // `dist/cli/opendeploy.mjs`, that runs on Node 24 with no TypeScript tooling
 // (design, Key decision 4). `bin/opendeploy.mjs` imports the bundle.
 //

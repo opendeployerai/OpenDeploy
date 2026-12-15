@@ -1,5 +1,5 @@
 /**
- * The OpenDeploy version the Desktop_Shell reports (About dialog, error page,
+ * The OpenDeployer version the Desktop_Shell reports (About dialog, error page,
  * Server_Log).
  *
  * Packaged builds: `app.getVersion()` is the Release_Version embedded by

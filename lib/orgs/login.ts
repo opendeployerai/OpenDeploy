@@ -35,7 +35,7 @@ import { validateCustomDomain, validateOrgAlias, type CustomDomainRule, type Org
 export const LOGIN_TIMEOUT_MS = 5 * 60_000
 
 export const LOGIN_CANCELED_MESSAGE = 'The login was canceled.'
-export const LOGIN_TIMED_OUT_MESSAGE = 'The login did not finish within 5 minutes, so OpenDeploy stopped it.'
+export const LOGIN_TIMED_OUT_MESSAGE = 'The login did not finish within 5 minutes, so OpenDeployer stopped it.'
 
 export type LoginState =
   | { state: 'idle' }

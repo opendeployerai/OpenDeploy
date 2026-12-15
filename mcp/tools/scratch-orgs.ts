@@ -247,7 +247,7 @@ const ScratchOrgSchema = z.object({
   expiringSoon: z.boolean(),
   /** `sf org list` reports it as expired or deleted. */
   expired: z.boolean(),
-  /** Created by OpenDeploy: agents can delete, push to, and run tests in it. */
+  /** Created by OpenDeployer: agents can delete, push to, and run tests in it. */
   managed: z.boolean(),
   /** Authorized in the Salesforce CLI on this machine. */
   authorized: z.boolean(),
@@ -280,7 +280,7 @@ export const listScratchOrgs = defineTool({
   title: 'List scratch orgs',
   description:
     'Lists the scratch orgs of the Designated_Dev_Hub with alias, username, edition, creation and expiration dates, ' +
-    'expiringSoon (expires within 24 hours), and managed true for the Managed_Scratch_Orgs OpenDeploy created. ' +
+    'expiringSoon (expires within 24 hours), and managed true for the Managed_Scratch_Orgs OpenDeployer created. ' +
     'Agents can delete, push to, and run tests in managed scratch orgs only. Needs read-only on the Dev Hub\'s ' +
     'Environment. Changes nothing. Cannot start an Approval_Request.',
   group: 'org',
@@ -297,7 +297,7 @@ export const listScratchOrgs = defineTool({
   targets: () => [{ scope: 'dev_hub' }],
   summarize: (out) =>
     buildSummary({
-      status: `${out.total} scratch org${out.total === 1 ? '' : 's'} in Dev Hub ${out.devHub}, ${out.managed} managed by OpenDeploy`,
+      status: `${out.total} scratch org${out.total === 1 ? '' : 's'} in Dev Hub ${out.devHub}, ${out.managed} managed by OpenDeployer`,
       nextAction: out.managed > 0 ? 'use a managed scratch org with `push_to_scratch_org` or `start_apex_tests`' : 'call `create_scratch_org`',
     }),
   handler: async (_input, ctx) => {
@@ -337,7 +337,7 @@ const CreateInput = z.object({
       path: z.string().min(1).max(1024).describe("Path of a scratch org definition JSON file inside the project's root"),
     })
     .optional()
-    .describe("A definition file inside a Local_Project; omitted means OpenDeploy's Default_Definition"),
+    .describe("A definition file inside a Local_Project; omitted means OpenDeployer's Default_Definition"),
   pushProject: ProjectLabel.optional().describe('Push this Local_Project to the new org when it is ready'),
 })
 
@@ -416,8 +416,8 @@ export const deleteScratchOrg = defineTool({
   title: 'Delete scratch org',
   description:
     'Deletes one Managed_Scratch_Org: with `sf org delete scratch` when it is authorized here, otherwise through its ' +
-    'ActiveScratchOrg record in the Designated_Dev_Hub. OpenDeploy also drops its own saved entry for the org and ' +
-    'frees one active scratch org of the quota. Only scratch orgs OpenDeploy created can be deleted; others are ' +
+    'ActiveScratchOrg record in the Designated_Dev_Hub. OpenDeployer also drops its own saved entry for the org and ' +
+    'frees one active scratch org of the quota. Only scratch orgs OpenDeployer created can be deleted; others are ' +
     "refused with not_managed_scratch_org. Needs non-production on the Dev Hub's Environment and on the scratch " +
     "org's saved entry when it has one. Changes the scratch org, the Dev Hub org, and the Local_Database. Cannot " +
     'start an Approval_Request.',

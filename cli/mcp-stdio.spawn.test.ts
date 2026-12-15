@@ -119,7 +119,7 @@ describe('opendeploy mcp (spawned bundle)', () => {
     const mcp = spawnMcp(bundle, { env: sampleEnv(dataDir) })
 
     expect(await mcp.exited).toBe(1)
-    expect(mcp.stderr()).toContain('opendeploy-mcp: The database was created by a newer version of OpenDeploy (schema version 9999;')
+    expect(mcp.stderr()).toContain('opendeploy-mcp: The database was created by a newer version of OpenDeployer (schema version 9999;')
     expect(mcp.stdout()).toBe('')
   }, 60_000)
 

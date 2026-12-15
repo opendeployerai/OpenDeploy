@@ -34,7 +34,7 @@ const INPUT_CLASS =
 type ProjectsResponse = { projects: LocalProjectView[] }
 
 function fetchProjects(url: string): Promise<ProjectsResponse> {
-  return requestJson<ProjectsResponse>(url, {}, 'Could not load projects from OpenDeploy.')
+  return requestJson<ProjectsResponse>(url, {}, 'Could not load projects from OpenDeployer.')
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -101,7 +101,7 @@ export function ProjectsScreen() {
         <ProjectsList
           projects={data?.projects ?? null}
           isLoading={isLoading}
-          error={error ? errorMessage(error, 'Could not load projects from OpenDeploy.') : null}
+          error={error ? errorMessage(error, 'Could not load projects from OpenDeployer.') : null}
           onChanged={() => mutate()}
           onRemove={setRemoving}
         />
@@ -119,7 +119,7 @@ export function ProjectsScreen() {
           <DialogHeader>
             <DialogTitle>Remove {removing?.label}?</DialogTitle>
             <DialogDescription>
-              OpenDeploy forgets this project. The folder and its files, including any Git history, stay on disk.
+              OpenDeployer forgets this project. The folder and its files, including any Git history, stay on disk.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

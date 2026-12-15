@@ -78,7 +78,7 @@ export type ToolFailure = { errorCode: ErrorCode; message: string; nextAction: s
 /** The design's table: message pattern and next action of each Error_Code, for the README (R17.4). */
 export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; nextAction: string }>> = {
   agent_access_off: {
-    message: 'Agent access is off in OpenDeploy.',
+    message: 'Agent access is off in OpenDeployer.',
     nextAction: 'ask the Local_User to turn on Agent access at `<settings address>`',
   },
   permission_denied: {
@@ -100,7 +100,7 @@ export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; next
   },
   awaiting_approval: {
     message: 'Waiting for the Local_User to approve <action> on <target>.',
-    nextAction: 'ask the user to approve in OpenDeploy at `<approval address>`',
+    nextAction: 'ask the user to approve in OpenDeployer at `<approval address>`',
   },
   approval_rejected: {
     message: 'The Local_User rejected approval <id>.',
@@ -120,10 +120,10 @@ export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; next
   },
   devhub_not_saved: {
     message: 'The Dev Hub must be saved as an Environment before agents can use scratch org tools.',
-    nextAction: 'ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeploy',
+    nextAction: 'ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeployer',
   },
   not_managed_scratch_org: {
-    message: 'Scratch org "<org>" was not created by OpenDeploy; agents can delete, push to, or test only those.',
+    message: 'Scratch org "<org>" was not created by OpenDeployer; agents can delete, push to, or test only those.',
     nextAction: 'call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org`',
   },
   target_busy: {
@@ -150,7 +150,7 @@ export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; next
   },
   git_identity_missing: {
     message: 'Git user name or email is not set for project <label>.',
-    nextAction: 'ask the Local_User to set the Git identity in OpenDeploy, then call again',
+    nextAction: 'ask the Local_User to set the Git identity in OpenDeployer, then call again',
   },
   git_auth_failed: {
     message: 'The Remote rejected the credentials.',
@@ -159,7 +159,7 @@ export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; next
   git_failed: {
     message: 'Git <operation> failed: <redacted message>.',
     nextAction:
-      'per `details.kind`: install Git (`not_installed`), call `pull_branch`, then retry (`non_fast_forward`), add a Remote in OpenDeploy (`no_remote`), set an upstream with `push_branch` and `remote` (`no_upstream`), retry (`timeout`), otherwise read the message and fix the cause',
+      'per `details.kind`: install Git (`not_installed`), call `pull_branch`, then retry (`non_fast_forward`), add a Remote in OpenDeployer (`no_remote`), set an upstream with `push_branch` and `remote` (`no_upstream`), retry (`timeout`), otherwise read the message and fix the cause',
   },
   cli_not_installed: {
     message: 'The Salesforce CLI is not installed or could not be found.',
@@ -183,8 +183,8 @@ export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; next
   },
   result_too_large: { message: 'The result is <n> KB; the limit is 64 KB.', nextAction: 'read it in pages with `<fullAt>`' },
   internal_error: {
-    message: 'Something went wrong in OpenDeploy: <redacted message>.',
-    nextAction: 'retry once; if it repeats, tell the Local_User and check the OpenDeploy log',
+    message: 'Something went wrong in OpenDeployer: <redacted message>.',
+    nextAction: 'retry once; if it repeats, tell the Local_User and check the OpenDeployer log',
   },
 }
 
@@ -306,7 +306,7 @@ function list(items: readonly string[], empty: string): string {
 function agentAccessOff(settingsAddress: string): ToolFailure {
   return fail(
     'agent_access_off',
-    'Agent access is off in OpenDeploy.',
+    'Agent access is off in OpenDeployer.',
     `ask the Local_User to turn on Agent access at \`${settingsAddress}\``,
     { settingsAddress },
   )
@@ -402,7 +402,7 @@ function environmentUnavailable(
       ? 'pick a saved Environment from `list_environments`'
       : loginCommand
         ? `ask the Local_User to run \`${loginCommand}\``
-        : 'ask the Local_User to authorize the org again in OpenDeploy'
+        : 'ask the Local_User to authorize the org again in OpenDeployer'
   const extra: Record<string, unknown> = { ...details, unavailable: why }
   if (label) extra.label = label
   if (loginCommand) extra.loginCommand = loginCommand
@@ -413,14 +413,14 @@ function devhubNotSaved(): ToolFailure {
   return fail(
     'devhub_not_saved',
     'The Dev Hub must be saved as an Environment before agents can use scratch org tools.',
-    'ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeploy',
+    'ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeployer',
   )
 }
 
 function notManagedScratchOrg(org: string): ToolFailure {
   return fail(
     'not_managed_scratch_org',
-    `Scratch org "${org}" was not created by OpenDeploy; agents can delete, push to, or test only those.`,
+    `Scratch org "${org}" was not created by OpenDeployer; agents can delete, push to, or test only those.`,
     'call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org`',
     { org },
   )
@@ -486,7 +486,7 @@ function gitIdentityMissing(projectLabel: string | undefined, missing?: readonly
   return fail(
     'git_identity_missing',
     `Git user name or email is not set${project}.`,
-    'ask the Local_User to set the Git identity in OpenDeploy, then call again',
+    'ask the Local_User to set the Git identity in OpenDeployer, then call again',
     missing && missing.length > 0 ? { missing: [...missing] } : undefined,
   )
 }
@@ -503,7 +503,7 @@ function gitAuthFailed(remote: string | undefined, message: string): ToolFailure
 const GIT_NEXT: Record<string, string> = {
   not_installed: 'install Git',
   non_fast_forward: 'call `pull_branch`, then retry',
-  no_remote: 'add a Remote in OpenDeploy',
+  no_remote: 'add a Remote in OpenDeployer',
   no_upstream: 'set an upstream with `push_branch` and `remote`',
   timeout: 'retry',
 }
@@ -567,8 +567,8 @@ function resultTooLarge(sizeBytes: number, fullAt: string, capBytes: number | un
 function internalError(message: string, details?: Record<string, unknown>): ToolFailure {
   return fail(
     'internal_error',
-    `Something went wrong in OpenDeploy: ${clause(redactText(message), 'unexpected error')}.`,
-    'retry once; if it repeats, tell the Local_User and check the OpenDeploy log',
+    `Something went wrong in OpenDeployer: ${clause(redactText(message), 'unexpected error')}.`,
+    'retry once; if it repeats, tell the Local_User and check the OpenDeployer log',
     details,
   )
 }
@@ -792,8 +792,8 @@ function fromProjectBusy(busy: ProjectBusy, projectLabel: string | undefined): T
   return projectBusy(projectLabel ?? busy.projectId, busy.heldBy.operation, { heldBy: busy.heldBy })
 }
 
-const VC_OFF_NEXT = 'ask the Local_User to turn on version control for the project in OpenDeploy'
-const NO_PIPELINE_NEXT = 'ask the Local_User to set up a pipeline for the project in OpenDeploy'
+const VC_OFF_NEXT = 'ask the Local_User to turn on version control for the project in OpenDeployer'
+const NO_PIPELINE_NEXT = 'ask the Local_User to set up a pipeline for the project in OpenDeployer'
 
 function fromStory(source: Extract<ErrorSource, { from: 'story' }>): ToolFailure {
   const { failure } = source
@@ -1056,7 +1056,7 @@ function fromApproval(result: ApprovalFailure): ToolFailure {
       return fail(
         'awaiting_approval',
         `Waiting for the Local_User to approve ${result.action} on ${result.target}.`,
-        `ask the user to approve in OpenDeploy at \`${result.approvalAddress}\``,
+        `ask the user to approve in OpenDeployer at \`${result.approvalAddress}\``,
         { approvalId: result.approvalId, approvalAddress: result.approvalAddress },
       )
     case 'rejected':

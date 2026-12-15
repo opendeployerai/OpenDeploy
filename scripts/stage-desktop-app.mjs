@@ -48,7 +48,7 @@ export function desktopAppPackageJson(rootPkg) {
     name: 'opendeploy',
     productName: 'OpenDeploy',
     version: rootPkg.version,
-    description: 'OpenDeploy',
+    description: 'OpenDeployer',
     author: { name: DESKTOP_PUBLISHER },
     license: rootPkg.license,
     main: 'main.cjs',
@@ -81,7 +81,7 @@ export function stageDesktopApp({
   mkdirSync(outDir, { recursive: true })
   for (const file of DESKTOP_APP_FILES) copyFileSync(path.join(desktopDir, file), path.join(outDir, file))
   writeFileSync(path.join(outDir, 'package.json'), `${JSON.stringify(packageJson, null, 2)}\n`)
-  log(`Desktop app staged in ${path.relative(root, outDir) || outDir}: OpenDeploy ${packageJson.version}.`)
+  log(`Desktop app staged in ${path.relative(root, outDir) || outDir}: OpenDeployer ${packageJson.version}.`)
   return { outDir, packageJson }
 }
 

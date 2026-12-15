@@ -11,7 +11,7 @@ type RouteContext = {
 
 /**
  * Pulls the current branch fast-forward only (R11.2). A diverged branch is a 409 `non_fast_forward`;
- * a conflict is a 409 `conflict` listing the files, which OpenDeploy does not resolve (R11.5).
+ * a conflict is a 409 `conflict` listing the files, which OpenDeployer does not resolve (R11.5).
  */
 export async function POST(_request: Request, { params }: RouteContext) {
   const { id } = await params

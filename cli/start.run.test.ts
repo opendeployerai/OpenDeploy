@@ -249,7 +249,7 @@ describe('runStart when Ready', () => {
     await h.supervisor.started
     h.supervisor.emit({ kind: 'ready', origin: 'http://127.0.0.1:3000' })
     await tick()
-    expect(h.out.join('\n')).toContain('OpenDeploy is running at http://127.0.0.1:3000')
+    expect(h.out.join('\n')).toContain('OpenDeployer is running at http://127.0.0.1:3000')
     expect(h.opened).toEqual(['http://127.0.0.1:3000'])
     h.signal('SIGTERM')
     h.supervisor.emit({ kind: 'exit', code: 0, requested: true })

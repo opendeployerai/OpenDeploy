@@ -146,7 +146,7 @@ describe('AgentJobService.wait (R16.3, R16.5, R16.8)', () => {
 
     const result = await service.wait('job_d', { sleep })
     expect(result).toMatchObject({ settled: false, reason: 'awaiting_approval', job: { status: 'awaiting_approval' } })
-    expect(result?.nextAction).toBe(`ask the user to approve in OpenDeploy at ${addresses.approval(approval.id)}`)
+    expect(result?.nextAction).toBe(`ask the user to approve in OpenDeployer at ${addresses.approval(approval.id)}`)
     expect(sleeps).toEqual([])
   })
 

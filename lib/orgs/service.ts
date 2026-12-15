@@ -502,7 +502,7 @@ function devHubOperations(ctx: ServiceContext): DevHubOperations {
         return fail('not_dev_hub', `Dev Hub is not enabled in ${org.alias ?? org.username}. Enable it in Setup → Dev Hub.`)
       }
       const previous = await ctx.storage().devHubs.get(ctx.mode())
-      // Only the OpenDeploy designation changes; `target-dev-hub` stays as it is (R3.5).
+      // Only the OpenDeployer designation changes; `target-dev-hub` stays as it is (R3.5).
       await ctx.storage().devHubs.set(ctx.mode(), org.username)
       if (previous && previous.username !== org.username) ctx.quotaCache.invalidate(previous.username)
       return ok(await getDevHub())

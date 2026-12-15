@@ -2,7 +2,7 @@
 //
 //   node scripts/smoke-installer.mjs [--installer <path>] [--timeout <seconds>] [--skip-shell]
 //
-// 1. Refuses to run if OpenDeploy is already installed for this user (Installed
+// 1. Refuses to run if OpenDeployer is already installed for this user (Installed
 //    apps entry, %LOCALAPPDATA%\Programs\OpenDeploy, or the Start menu shortcut),
 //    so a real install is never overwritten or uninstalled.
 // 2. Installs the Installer silently (`/S`) into a temp folder (`/D=<dir>`, which
@@ -35,6 +35,8 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const PRODUCT = 'OpenDeploy'
+/** Display name: Start menu shortcut and Installed apps entry. */
+const DISPLAY_NAME = 'OpenDeployer'
 const UNINSTALL_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
 const DEAD_PROXY = 'http://127.0.0.1:9'
 
@@ -75,10 +77,10 @@ function defaultInstallDir() {
 
 function startMenuShortcut() {
   const appData = process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming')
-  return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', `${PRODUCT}.lnk`)
+  return path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', `${DISPLAY_NAME}.lnk`)
 }
 
-/** Installed apps entries (HKCU Uninstall) whose names or values mention OpenDeploy. */
+/** Installed apps entries (HKCU Uninstall) whose names or values mention OpenDeployer. */
 function uninstallEntries() {
   try {
     const out = execFileSync('reg', ['query', UNINSTALL_KEY, '/s', '/f', PRODUCT, '/d'], { encoding: 'utf8', windowsHide: true })

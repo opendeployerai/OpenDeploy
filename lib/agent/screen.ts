@@ -97,7 +97,7 @@ export function configUrl(client: ClientTab, transport: SnippetTransport): strin
 /** The one-line state under the Agent access switch. */
 export function agentAccessStateText(enabled: boolean): string {
   return enabled
-    ? 'On. Agents can use OpenDeploy tools within the levels below.'
+    ? 'On. Agents can use OpenDeployer tools within the levels below.'
     : 'Off. Agents get agent_access_off from every tool except the guide.'
 }
 

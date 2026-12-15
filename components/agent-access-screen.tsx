@@ -156,7 +156,7 @@ export function AgentAccessScreen() {
           <div className="flex flex-col gap-1">
             <h1 className="text-xl font-semibold tracking-tight">Agent access</h1>
             <p className="text-sm text-muted-foreground">
-              Let AI agents use OpenDeploy through MCP, choose how far they can go, and connect your client.
+              Let AI agents use OpenDeployer through MCP, choose how far they can go, and connect your client.
             </p>
             <Link href="/settings/agent/activity" className="w-fit text-sm underline underline-offset-4">View agent activity</Link>
           </div>
@@ -376,7 +376,7 @@ export function TokenPanel({
     <div className="flex flex-col gap-3">
       {token ? (
         <div className="flex flex-col gap-2 rounded-lg border border-primary/40 bg-primary/5 p-3">
-          <p className="text-sm font-medium">Copy this token now. OpenDeploy shows it only once.</p>
+          <p className="text-sm font-medium">Copy this token now. OpenDeployer shows it only once.</p>
           <div className="flex flex-wrap items-center gap-2">
             <code className="min-w-0 flex-1 break-all rounded bg-background px-2 py-1 font-mono text-xs">{token}</code>
             <CopyButton text={token} label="Copy the token" />
@@ -403,7 +403,7 @@ export function TokenPanel({
           <DialogHeader>
             <DialogTitle>{tokenExists ? 'Rotate the token?' : 'Generate a token?'}</DialogTitle>
             <DialogDescription>
-              {tokenExists ? ROTATE_WARNING : 'OpenDeploy shows the new token once.'}
+              {tokenExists ? ROTATE_WARNING : 'OpenDeployer shows the new token once.'}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

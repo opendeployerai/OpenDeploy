@@ -3,7 +3,7 @@ import { checkGitArgs, isForbiddenFlag } from './allow'
 
 const ok = { ok: true }
 
-describe('checkGitArgs: commands OpenDeploy uses', () => {
+describe('checkGitArgs: commands OpenDeployer uses', () => {
   it.each([
     [['init', '-b', 'main']],
     [['clone', 'https://example.com/repo.git', 'dest']],

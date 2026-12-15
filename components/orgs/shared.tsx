@@ -7,7 +7,7 @@ export const INPUT_CLASS =
   'h-8 w-full rounded-md border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive'
 
 export function fetchApi<T>(url: string): Promise<T> {
-  return requestJson<T>(url, {}, 'Could not load data from OpenDeploy.')
+  return requestJson<T>(url, {}, 'Could not load data from OpenDeployer.')
 }
 
 export function errorMessage(error: unknown, fallback: string): string {

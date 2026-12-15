@@ -174,7 +174,7 @@ export function SettingsTab({
       <section aria-label="Remove project" data-slot="settings-remove-panel" className={PANEL_CLASS}>
         <h3 className="text-sm font-semibold">Remove project</h3>
         <p className="text-sm text-muted-foreground">
-          OpenDeploy forgets this project. The folder and its files, including any Git history, stay on disk.
+          OpenDeployer forgets this project. The folder and its files, including any Git history, stay on disk.
         </p>
         <div>
           <Button variant="destructive" size="sm" disabled={busy} onClick={() => setConfirmingRemove(true)}>
@@ -194,7 +194,7 @@ export function SettingsTab({
           <DialogHeader>
             <DialogTitle>Remove {project.label}?</DialogTitle>
             <DialogDescription>
-              OpenDeploy forgets this project. The folder and its files, including any Git history, stay on disk.
+              OpenDeployer forgets this project. The folder and its files, including any Git history, stay on disk.
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">

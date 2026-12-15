@@ -52,7 +52,7 @@ export const listEnvironments = defineTool({
     if (out.environments.length === 0) {
       return buildSummary({
         status: 'No Environments are available to the agent',
-        nextAction: 'ask the user to save an Environment or raise its Agent_Access_Level in OpenDeploy',
+        nextAction: 'ask the user to save an Environment or raise its Agent_Access_Level in OpenDeployer',
       })
     }
     const unavailable = out.environments.filter((env) => !env.available)

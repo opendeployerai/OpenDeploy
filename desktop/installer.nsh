@@ -1,4 +1,4 @@
-; OpenDeploy additions to electron-builder's assisted NSIS installer
+; OpenDeployer additions to electron-builder's assisted NSIS installer
 ; (electron-builder.yml `nsis.include`; R11.1, R11.4, R11.5, R11.7).
 
 ; R11.1: always install for the current user, so the "Anyone who uses this
@@ -7,7 +7,7 @@
   StrCpy $isForceCurrentInstall "1"
 !macroend
 
-; Finish page: "Run OpenDeploy" (R11.5, as electron-builder's default page) and
+; Finish page: "Run OpenDeployer" (R11.5, as electron-builder's default page) and
 ; an opt-in "Create a desktop shortcut" checkbox (R11.4). Silent installs and
 ; updates skip this page, so an update keeps whatever the user chose before.
 !macro customFinishPage

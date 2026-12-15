@@ -41,7 +41,7 @@ export const ORG_TYPE_LABELS: Record<OrgType, string> = {
   scratch: 'Scratch org',
 }
 
-/** An error returned by an OpenDeploy API route, with the fields the screen uses. */
+/** An error returned by an OpenDeployer API route, with the fields the screen uses. */
 export class ApiRequestError extends Error {
   readonly status: number
   readonly code: string | null

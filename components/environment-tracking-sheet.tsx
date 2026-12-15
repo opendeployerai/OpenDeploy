@@ -60,7 +60,7 @@ const INPUT_CLASS =
 const PICKER_LIMIT = 50
 
 function fetchApi<T>(url: string): Promise<T> {
-  return requestJson<T>(url, {}, 'Could not load data from OpenDeploy.')
+  return requestJson<T>(url, {}, 'Could not load data from OpenDeployer.')
 }
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -597,7 +597,7 @@ export function TrackingPanel({ environment }: { environment: TrackingSheetEnvir
           <DialogHeader>
             <DialogTitle>Delete the history of {environment.label}?</DialogTitle>
             <DialogDescription>
-              OpenDeploy deletes this environment&rsquo;s history branch, its sync point, and its sync records. Earlier
+              OpenDeployer deletes this environment&rsquo;s history branch, its sync point, and its sync records. Earlier
               versions of its components can no longer be viewed. The tracking settings are kept
               {tracking.enabled ? ', and the next sync retrieves every tracked component again' : ''}.
             </DialogDescription>

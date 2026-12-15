@@ -205,7 +205,7 @@ export const cancelJob = defineTool({
   name: 'cancel_job',
   title: 'Cancel job',
   description:
-    'Requests cancellation of a running Agent_Job through the same path as the OpenDeploy screens: the deployment ' +
+    'Requests cancellation of a running Agent_Job through the same path as the OpenDeployer screens: the deployment ' +
     'cancel for a validation or deployment, the Pipeline_Run cancel for a promotion, and an abort for a retrieve or ' +
     'comparison. Withdraws a pending Approval_Request this client made for the job. The job shows canceled only ' +
     'once its record says so; call wait_for_job to see it. Allowed at the non-production level for any target, ' +

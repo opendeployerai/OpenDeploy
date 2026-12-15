@@ -59,13 +59,13 @@ export function buildMenuTemplate({ autoUpdate, actions }: MenuTemplateInput): M
           click: (item) => actions.setAutoUpdate(item.checked),
         },
         { type: 'separator' },
-        { label: 'About OpenDeploy', click: () => actions.showAbout() },
+        { label: 'About OpenDeployer', click: () => actions.showAbout() },
       ],
     },
   ]
 }
 
-/** Text of the About OpenDeploy dialog. */
+/** Text of the About OpenDeployer dialog. */
 export function aboutDetail(input: { version: string; electron: string; chrome: string; node: string }): string {
   return [
     `Version ${input.version}`,

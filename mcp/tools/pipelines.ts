@@ -229,7 +229,7 @@ export function createListPipelines() {
       if (out.pipelines.length === 0) {
         return buildSummary({
           status: 'No accessible project has a pipeline',
-          nextAction: 'ask the Local_User to set up a pipeline for the project in OpenDeploy',
+          nextAction: 'ask the Local_User to set up a pipeline for the project in OpenDeployer',
         })
       }
       return buildSummary({
@@ -851,7 +851,7 @@ export function createPromoteUserStories(deps: Required<PipelineToolDeps>) {
       'given: merges their Feature_Branches into a Promotion_Branch, validates and deploys to the stage\'s org, then ' +
       'merges into the Environment_Branch. Returns an Agent_Job id; call wait_for_job. Into the Production_Stage it ' +
       'needs full-with-approval and creates an Approval_Request after a successful Check_Only_Validation; nothing ' +
-      'deploys until the Local_User approves in OpenDeploy. A merge conflict returns merge_conflict. Changes the ' +
+      'deploys until the Local_User approves in OpenDeployer. A merge conflict returns merge_conflict. Changes the ' +
       'Git_Repository, the Remote when one is set, metadata in the stage\'s org, and the Local_Database. Can start an ' +
       'Approval_Request.',
     group: 'pipeline',
@@ -1101,7 +1101,7 @@ async function promotionApproval(ctx: ToolContext, promotion: Promotion): Promis
 }
 
 function promotionNextAction(promotion: Promotion, runStatus: string | null, approval: ApprovalRequest | null): string | null {
-  if (runStatus === 'awaiting_approval' && approval) return `ask the user to approve in OpenDeploy at ${addresses().approval(approval.id)}`
+  if (runStatus === 'awaiting_approval' && approval) return `ask the user to approve in OpenDeployer at ${addresses().approval(approval.id)}`
   switch (promotion.state) {
     case 'conflict':
     case 'blocked_merge':

@@ -71,15 +71,15 @@ nsis:
   # A fixed install folder (%LOCALAPPDATA%\Programs\OpenDeploy) keeps
   # resources\node\node.exe and resources\server stable across updates (R10.3).
   allowToChangeInstallationDirectory: false
-  shortcutName: OpenDeploy
+  shortcutName: OpenDeployer
   createStartMenuShortcut: true
   # The desktop shortcut is an opt-in checkbox on the finish page, added by
   # desktop/installer.nsh (R11.4), which also removes it on uninstall.
   createDesktopShortcut: false
-  # "Run OpenDeploy" checkbox on the finish page (R11.5).
+  # "Run OpenDeployer" checkbox on the finish page (R11.5).
   runAfterFinish: true
   # Installed apps entry: name and version; publisher is the staged package.json author (R11.6).
-  uninstallDisplayName: ${productName}
+  uninstallDisplayName: OpenDeployer
   # Keep Electron userData (Desktop_Settings). The Data_Directory (~/.opendeploy or
   # OPENDEPLOY_DATA_DIR) is outside the install folder and never touched (R11.8).
   deleteAppDataOnUninstall: false

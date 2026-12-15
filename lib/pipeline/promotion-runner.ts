@@ -997,7 +997,7 @@ export function createPromotionRunner(deps: PromotionRunnerDeps = {}): Promotion
       const finished = await recorder.finish(
         run.id,
         'blocked',
-        `${promotion.branch} has diverged from ${remote.remote}/${promotion.branch}. OpenDeploy does not force or merge it. Reconcile the two with your own tools, then retry.`,
+        `${promotion.branch} has diverged from ${remote.remote}/${promotion.branch}. OpenDeployer does not force or merge it. Reconcile the two with your own tools, then retry.`,
       )
       return { ok: true, promotion, run: finished, outcome: 'diverged', conflicts: [] }
     }

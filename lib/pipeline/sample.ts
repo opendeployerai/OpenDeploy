@@ -44,7 +44,7 @@ import { createStoryService } from './stories'
 
 export const SAMPLE_PROJECT_LABEL = 'Sample version control project'
 export const SAMPLE_GIT_FOLDER = 'sample-git'
-export const SAMPLE_IDENTITY = { name: 'OpenDeploy Sample', email: 'sample@opendeploy.local' } as const
+export const SAMPLE_IDENTITY = { name: 'OpenDeployer Sample', email: 'sample@opendeploy.local' } as const
 export const GIT_REQUIRED_MESSAGE = 'Git is required for the version control sample.'
 
 /**
@@ -96,7 +96,7 @@ const SFDX_PROJECT_JSON = `${JSON.stringify(
   2,
 )}\n`
 
-const README = `# OpenDeploy sample project
+const README = `# OpenDeployer sample project
 
 A sample Salesforce DX project for trying version control, pipelines, and promotions
 without a real org. Its remote is a local bare repository next to this folder.
