@@ -4,6 +4,7 @@ import { AgentAccessLink } from '@/components/agent-access-link'
 import { ApprovalsLink } from '@/components/approvals-link'
 import { AskAiButton } from '@/components/assistant-panel'
 import { BrandLogo } from '@/components/brand-logo'
+import { DataLink } from '@/components/data-link'
 import { DashboardBanners } from '@/components/dashboard-banners'
 import { DeploymentConsole } from '@/components/deployment-console'
 import { OrgsLink } from '@/components/orgs-link'
@@ -48,6 +49,7 @@ export default async function DashboardPage() {
         <div className="flex items-center gap-3">
           <ProjectsLink />
           <OrgsLink />
+          <DataLink />
           <SettingsLink />
           <AgentAccessLink />
           <ApprovalsLink />
