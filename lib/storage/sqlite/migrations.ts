@@ -624,10 +624,78 @@ create unique index org_syncs_one_active on org_syncs (env_id) where status = 'r
 
 const MIGRATION_5_SQL = [MIGRATION_5_PIPELINE_GRAPH_SQL, MIGRATION_5_TRACKING_SQL].join('\n')
 
+// Migration 6, org lifecycle (org-lifecycle-management, R12.1, R12.2, R12.4,
+// R15.3). The design calls this "Schema_Migration 5"; version 5 was already
+// taken by pipeline_graph_and_org_tracking, so it ships as version 6.
+// - dev_hubs: one Designated_Dev_Hub per Org_Data_Source mode.
+// - org_operations: long-running org actions. The partial unique index allows
+//   one Active_Org_Operation (pending or running) per (mode, target_key).
+// - managed_scratch_orgs: scratch orgs OpenDeploy created.
+// Writes to org_operations feed the change feed under entity 'org_operation'.
+const MIGRATION_6_SQL = `
+create table dev_hubs (
+  mode text primary key check (mode in ('cli', 'sample')),
+  username text not null,
+  designated_at text not null
+);
+
+create table org_operations (
+  id text primary key,
+  mode text not null check (mode in ('cli', 'sample')),
+  kind text not null check (kind in ('scratch_create', 'scratch_delete', 'push', 'pull', 'test_run',
+                                     'sandbox_create', 'sandbox_refresh', 'sandbox_delete')),
+  status text not null check (status in ('pending', 'running', 'succeeded', 'failed', 'canceled')),
+  target_key text not null,
+  -- JSON array of target keys the operation also uses.
+  related_keys text not null default '[]' check (json_type(related_keys) = 'array'),
+  -- Alias, username, or sandbox name for display.
+  target_label text not null,
+  -- Designated_Dev_Hub or Production_Org username.
+  parent_org text,
+  project_id text,
+  -- Validated inputs; never secrets.
+  params_json text not null check (json_valid(params_json)),
+  -- ScratchOrgInfo id, test run id, or sandbox name.
+  job_ref text,
+  progress_json text check (progress_json is null or json_valid(progress_json)),
+  result_json text check (result_json is null or json_valid(result_json)),
+  error_message text,
+  actor text not null check (actor in ('user', 'agent')),
+  -- The process that runs a non-resumable kind.
+  owner_id text,
+  last_polled_at integer,
+  next_attempt_at integer,
+  poll_failures integer not null default 0,
+  started_at text not null,
+  finished_at text
+);
+-- One Active_Org_Operation per target (R12.4).
+create unique index org_operations_one_active
+  on org_operations (mode, target_key) where status in ('pending', 'running');
+create index org_operations_started on org_operations (mode, started_at desc);
+
+create table managed_scratch_orgs (
+  id text primary key,
+  mode text not null check (mode in ('cli', 'sample')),
+  username text not null,
+  org_id text not null,
+  alias text,
+  dev_hub_username text not null,
+  expiration_date text not null,
+  operation_id text references org_operations(id),
+  created_at text not null,
+  deleted_at text,
+  unique (mode, username)
+);
+
+${changeFeedTriggers('org_operations', 'org_operation', 'new.id')}
+`
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial_schema', sql: MIGRATION_1_SQL },
   { version: 2, name: 'local_projects', sql: MIGRATION_2_SQL },
   { version: 3, name: 'version_control', sql: MIGRATION_3_SQL },
   { version: 4, name: 'mcp_server', sql: MIGRATION_4_SQL },
   { version: 5, name: 'pipeline_graph_and_org_tracking', sql: MIGRATION_5_SQL },
+  { version: 6, name: 'org_lifecycle', sql: MIGRATION_6_SQL },
 ]

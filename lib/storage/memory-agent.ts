@@ -75,8 +75,15 @@ import {
   type AgentStorage,
 } from './types'
 
-/** Change feed entities written by the migration 4 triggers. */
-export type ChangeFeedEntity = 'deployment' | 'approval' | 'job' | 'promotion' | 'pipeline_run' | 'project'
+/** Change feed entities written by the migration 4 and migration 6 triggers. */
+export type ChangeFeedEntity =
+  | 'deployment'
+  | 'approval'
+  | 'job'
+  | 'promotion'
+  | 'pipeline_run'
+  | 'project'
+  | 'org_operation'
 
 /** The change feed id of a promotion: promotion ids are unique per project only. */
 export function promotionFeedId(projectId: string, promotionId: string): string {

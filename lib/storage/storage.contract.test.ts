@@ -26,6 +26,8 @@ import {
   type Environment,
   type NewEnvironment,
   type NewLocalProject,
+  type NewManagedScratchOrg,
+  type NewOrgOperation,
   type OrgSourceMode,
   type ProjectGitSettings,
   type RetrieveSnapshot,
@@ -1780,6 +1782,308 @@ describe.each(IMPLEMENTATIONS)('%s storage contract', (_name, make) => {
       ;(await storage.trackedComponents.list(dev.id))[0].paths.push('more')
       expect((await storage.trackingSettings.get(dev.id))?.selection).toEqual(SELECTION)
       expect(await storage.trackedComponents.get(dev.id, 'ApexClass:A')).toEqual(component(dev.id, 'A'))
+    })
+  })
+
+  // --- Org lifecycle (migration 6, R3.3, R3.6, R12.1, R12.2, R12.4, R12.7) ---
+
+  describe('org lifecycle', () => {
+    function op(targetKey: string, extra: Partial<NewOrgOperation> = {}): NewOrgOperation {
+      return {
+        mode: 'cli',
+        kind: 'scratch_create',
+        targetKey,
+        targetLabel: targetKey,
+        params: { durationDays: 7, edition: 'developer' },
+        actor: 'user',
+        ...extra,
+      }
+    }
+
+    function scratch(username: string, extra: Partial<NewManagedScratchOrg> = {}): NewManagedScratchOrg {
+      return {
+        mode: 'cli',
+        username,
+        orgId: '00D000000000001AAA',
+        alias: 'feat',
+        devHubUsername: 'hub@example.com',
+        expirationDate: '2025-01-08',
+        operationId: null,
+        ...extra,
+      }
+    }
+
+    async function constraintOf(promise: Promise<unknown>): Promise<StorageConstraintError> {
+      const error = await promise.then(
+        () => null,
+        (e: unknown) => e,
+      )
+      expect(error).toBeInstanceOf(StorageConstraintError)
+      return error as StorageConstraintError
+    }
+
+    describe('devHubs', () => {
+      it('stores one designation per mode, replaces it, and clears it (R3.3)', async () => {
+        expect(await storage.devHubs.get('cli')).toBeNull()
+        await storage.devHubs.set('cli', 'hub-a@example.com')
+        const first = await storage.devHubs.get('cli')
+        expect(first?.username).toBe('hub-a@example.com')
+        expect(typeof first?.designatedAt).toBe('string')
+
+        await storage.devHubs.set('cli', 'hub-b@example.com')
+        const replaced = await storage.devHubs.get('cli')
+        expect(replaced?.username).toBe('hub-b@example.com')
+        expect(replaced!.designatedAt > first!.designatedAt).toBe(true)
+        expect(await storage.devHubs.get('sample')).toBeNull()
+
+        await storage.devHubs.set('sample', 'hub@sample.example')
+        await storage.devHubs.clear('cli')
+        expect(await storage.devHubs.get('cli')).toBeNull()
+        expect((await storage.devHubs.get('sample'))?.username).toBe('hub@sample.example')
+
+        // Clearing an empty designation is a no-op.
+        await storage.devHubs.clear('cli')
+        expect(await storage.devHubs.get('cli')).toBeNull()
+      })
+
+      it('keeps the Managed_Scratch_Orgs when the designation is replaced or cleared (R3.6)', async () => {
+        await storage.devHubs.set('cli', 'hub@example.com')
+        const created = await storage.managedScratchOrgs.create(scratch('s1@example.com'))
+        await storage.devHubs.set('cli', 'other-hub@example.com')
+        expect(await storage.managedScratchOrgs.list('cli')).toEqual([created])
+        await storage.devHubs.clear('cli')
+        expect(await storage.managedScratchOrgs.list('cli')).toEqual([created])
+      })
+    })
+
+    describe('managedScratchOrgs', () => {
+      it('creates, lists newest first per mode, and marks a row deleted once', async () => {
+        const a = await storage.managedScratchOrgs.create(scratch('a@example.com'))
+        expect(a).toMatchObject({ ...scratch('a@example.com'), deletedAt: null })
+        expect(typeof a.id).toBe('string')
+        expect(typeof a.createdAt).toBe('string')
+        const b = await storage.managedScratchOrgs.create(scratch('b@example.com', { alias: null }))
+        const s = await storage.managedScratchOrgs.create(scratch('a@example.com', { mode: 'sample' }))
+
+        expect(await storage.managedScratchOrgs.list('cli')).toEqual([b, a])
+        expect(await storage.managedScratchOrgs.list('sample')).toEqual([s])
+
+        await storage.managedScratchOrgs.markDeleted('cli', 'a@example.com', '2025-02-01T00:00:00.000Z')
+        await storage.managedScratchOrgs.markDeleted('cli', 'a@example.com', '2025-03-01T00:00:00.000Z')
+        await storage.managedScratchOrgs.markDeleted('cli', 'missing@example.com', '2025-03-01T00:00:00.000Z')
+        expect(await storage.managedScratchOrgs.list('cli')).toEqual([
+          b,
+          { ...a, deletedAt: '2025-02-01T00:00:00.000Z' },
+        ])
+        expect((await storage.managedScratchOrgs.list('sample'))[0].deletedAt).toBeNull()
+      })
+
+      it('refuses a duplicate username in a mode, missing fields, and an unknown operation', async () => {
+        const operation = await storage.orgOperations.create(op('alias:feat'))
+        await storage.managedScratchOrgs.create(scratch('a@example.com', { operationId: operation.id }))
+
+        const duplicate = await constraintOf(storage.managedScratchOrgs.create(scratch('a@example.com')))
+        expect(duplicate.constraint).toBe('managed_scratch_org_exists')
+        // A deleted record still holds its username.
+        await storage.managedScratchOrgs.markDeleted('cli', 'a@example.com', '2025-02-01T00:00:00.000Z')
+        expect(
+          (await constraintOf(storage.managedScratchOrgs.create(scratch('a@example.com')))).constraint,
+        ).toBe('managed_scratch_org_exists')
+
+        for (const field of ['username', 'orgId', 'devHubUsername', 'expirationDate'] as const) {
+          const invalid = await constraintOf(storage.managedScratchOrgs.create(scratch('c@example.com', { [field]: '' })))
+          expect(invalid.constraint).toBe('org_operation_value_invalid')
+        }
+        await expect(
+          storage.managedScratchOrgs.create(scratch('d@example.com', { operationId: 'missing' })),
+        ).rejects.toBeInstanceOf(StorageNotFoundError)
+        expect((await storage.managedScratchOrgs.list('cli')).map((r) => r.username)).toEqual(['a@example.com'])
+      })
+    })
+
+    describe('orgOperations', () => {
+      it('creates with defaults, reads back, and updates the patched fields (R12.1)', async () => {
+        const created = await storage.orgOperations.create(
+          op('alias:feat', { relatedKeys: ['org:hub@example.com'], parentOrg: 'hub@example.com', projectId: 'p1' }),
+        )
+        expect(created).toEqual({
+          id: created.id,
+          mode: 'cli',
+          kind: 'scratch_create',
+          status: 'pending',
+          targetKey: 'alias:feat',
+          relatedKeys: ['org:hub@example.com'],
+          targetLabel: 'alias:feat',
+          parentOrg: 'hub@example.com',
+          projectId: 'p1',
+          params: { durationDays: 7, edition: 'developer' },
+          jobRef: null,
+          progress: null,
+          result: null,
+          errorMessage: null,
+          actor: 'user',
+          ownerId: null,
+          lastPolledAt: null,
+          nextAttemptAt: null,
+          pollFailures: 0,
+          startedAt: created.startedAt,
+          finishedAt: null,
+        })
+        expect(await storage.orgOperations.get(created.id)).toEqual(created)
+        expect(await storage.orgOperations.get('missing')).toBeNull()
+
+        const updated = await storage.orgOperations.update(created.id, {
+          status: 'running',
+          jobRef: '2SR000000000001',
+          progress: { step: 'Creating', percent: 40 },
+          ownerId: 'owner-1',
+          lastPolledAt: START + 5000,
+          nextAttemptAt: START + 10000,
+          pollFailures: 2,
+          params: { durationDays: 3 },
+        })
+        expect(updated).toEqual({
+          ...created,
+          status: 'running',
+          jobRef: '2SR000000000001',
+          progress: { step: 'Creating', percent: 40 },
+          ownerId: 'owner-1',
+          lastPolledAt: START + 5000,
+          nextAttemptAt: START + 10000,
+          pollFailures: 2,
+          params: { durationDays: 3 },
+        })
+        expect(await storage.orgOperations.get(created.id)).toEqual(updated)
+
+        // An empty patch changes nothing; null clears a nullable field.
+        expect(await storage.orgOperations.update(created.id, {})).toEqual(updated)
+        const cleared = await storage.orgOperations.update(created.id, { progress: null, nextAttemptAt: null })
+        expect(cleared).toEqual({ ...updated, progress: null, nextAttemptAt: null })
+
+        await expect(storage.orgOperations.update('missing', { status: 'failed' })).rejects.toBeInstanceOf(
+          StorageNotFoundError,
+        )
+      })
+
+      it('supports every status and refuses unknown values (R12.2)', async () => {
+        const statuses = ['pending', 'running', 'succeeded', 'failed', 'canceled'] as const
+        for (const [i, status] of statuses.entries()) {
+          const created = await storage.orgOperations.create(op(`alias:s${i}`, { status }))
+          expect(created.status).toBe(status)
+          expect((await storage.orgOperations.get(created.id))?.status).toBe(status)
+        }
+        const target = await storage.orgOperations.create(op('alias:t'))
+        for (const status of statuses) {
+          expect((await storage.orgOperations.update(target.id, { status })).status).toBe(status)
+        }
+
+        const bad: Array<Promise<unknown>> = [
+          storage.orgOperations.create(op('alias:x', { status: 'done' as never })),
+          storage.orgOperations.create(op('alias:x', { kind: 'nope' as never })),
+          storage.orgOperations.create(op('alias:x', { mode: 'other' as never })),
+          storage.orgOperations.create(op('alias:x', { actor: 'robot' as never })),
+          storage.orgOperations.create(op('')),
+          storage.orgOperations.create(op('alias:x', { params: [] as never })),
+          storage.orgOperations.update(target.id, { status: 'done' as never }),
+          storage.orgOperations.update(target.id, { pollFailures: -1 }),
+          storage.orgOperations.update(target.id, { lastPolledAt: 1.5 }),
+        ]
+        for (const promise of bad) {
+          expect((await constraintOf(promise)).constraint).toBe('org_operation_value_invalid')
+        }
+        expect((await storage.orgOperations.get(target.id))?.status).toBe('canceled')
+        expect(await storage.orgOperations.list('cli')).toHaveLength(statuses.length + 1)
+      })
+
+      it('lists most recently started first, with a limit, and lists active operations', async () => {
+        const a = await storage.orgOperations.create(op('alias:a'))
+        const b = await storage.orgOperations.create(op('alias:b', { kind: 'push' }))
+        const c = await storage.orgOperations.create(op('alias:c', { mode: 'sample' }))
+        const d = await storage.orgOperations.create(op('alias:d', { kind: 'test_run' }))
+        await storage.orgOperations.update(b.id, { status: 'failed', errorMessage: 'boom' })
+
+        expect((await storage.orgOperations.list('cli')).map((o) => o.id)).toEqual([d.id, b.id, a.id])
+        expect((await storage.orgOperations.list('cli', 2)).map((o) => o.id)).toEqual([d.id, b.id])
+        expect(await storage.orgOperations.list('cli', 0)).toEqual([])
+        expect((await storage.orgOperations.list('sample')).map((o) => o.id)).toEqual([c.id])
+        expect((await storage.orgOperations.listActive('cli')).map((o) => o.id)).toEqual([d.id, a.id])
+        expect((await storage.orgOperations.listActive()).map((o) => o.id)).toEqual([d.id, c.id, a.id])
+      })
+
+      it('allows one active operation per target and mode, naming the active one (R12.4)', async () => {
+        const first = await storage.orgOperations.create(op('sandbox:UAT', { kind: 'sandbox_create' }))
+
+        for (const status of ['pending', 'running'] as const) {
+          const busy = await constraintOf(
+            storage.orgOperations.create(op('sandbox:UAT', { kind: 'sandbox_refresh', status })),
+          )
+          expect(busy.constraint).toBe('org_operation_target_busy')
+          expect(busy.message).toContain(first.id)
+        }
+        await storage.orgOperations.update(first.id, { status: 'running' })
+        expect(
+          (await constraintOf(storage.orgOperations.create(op('sandbox:UAT', { kind: 'sandbox_delete' })))).constraint,
+        ).toBe('org_operation_target_busy')
+
+        // Another target, another mode, or a final status does not conflict.
+        await storage.orgOperations.create(op('sandbox:QA', { kind: 'sandbox_create' }))
+        await storage.orgOperations.create(op('sandbox:UAT', { kind: 'sandbox_create', mode: 'sample' }))
+        const record = await storage.orgOperations.create(op('sandbox:UAT', { status: 'failed' }))
+
+        // A final operation cannot become active again while another one is.
+        const reopen = await constraintOf(storage.orgOperations.update(record.id, { status: 'pending' }))
+        expect(reopen.constraint).toBe('org_operation_target_busy')
+        expect(reopen.message).toContain(first.id)
+        expect((await storage.orgOperations.get(record.id))?.status).toBe('failed')
+
+        // The active operation itself may move between active statuses.
+        expect((await storage.orgOperations.update(first.id, { status: 'pending' })).status).toBe('pending')
+
+        // Once it is final, the target is free again.
+        await storage.orgOperations.update(first.id, { status: 'succeeded' })
+        const next = await storage.orgOperations.create(op('sandbox:UAT', { kind: 'sandbox_refresh' }))
+        expect(next.status).toBe('pending')
+        expect(
+          (await storage.orgOperations.listActive('cli')).filter((o) => o.targetKey === 'sandbox:UAT').map((o) => o.id),
+        ).toEqual([next.id])
+      })
+
+      it('stores the finish time when the status becomes final (R12.7)', async () => {
+        const created = await storage.orgOperations.create(op('alias:feat'))
+        const running = await storage.orgOperations.update(created.id, { status: 'running' })
+        expect(running.finishedAt).toBeNull()
+
+        const failed = await storage.orgOperations.update(created.id, { status: 'failed', errorMessage: 'boom' })
+        expect(failed.finishedAt).not.toBeNull()
+        expect(failed.finishedAt! >= failed.startedAt).toBe(true)
+        expect(failed.errorMessage).toBe('boom')
+
+        // A later patch or another final status keeps the first finish time.
+        const polled = await storage.orgOperations.update(created.id, { result: { ok: false } })
+        expect(polled.finishedAt).toBe(failed.finishedAt)
+        const canceled = await storage.orgOperations.update(created.id, { status: 'canceled' })
+        expect(canceled.finishedAt).toBe(failed.finishedAt)
+
+        // Back to active clears it; final again sets a new one.
+        expect((await storage.orgOperations.update(created.id, { status: 'running' })).finishedAt).toBeNull()
+        const done = await storage.orgOperations.update(created.id, { status: 'succeeded' })
+        expect(done.finishedAt! > failed.finishedAt!).toBe(true)
+
+        // Created in a final status, it finishes when it starts.
+        const recorded = await storage.orgOperations.create(op('alias:other', { status: 'canceled' }))
+        expect(recorded.finishedAt).toBe(recorded.startedAt)
+      })
+
+      it('returns copies that callers cannot use to change stored operations', async () => {
+        const params = { durationDays: 7, nested: { features: ['A'] } }
+        const created = await storage.orgOperations.create(op('alias:feat', { params, relatedKeys: ['k1'] }))
+        params.nested.features.push('B')
+        created.relatedKeys.push('k2')
+        ;(created.params.nested as { features: string[] }).features.push('C')
+        const read = await storage.orgOperations.get(created.id)
+        expect(read?.params).toEqual({ durationDays: 7, nested: { features: ['A'] } })
+        expect(read?.relatedKeys).toEqual(['k1'])
+      })
     })
   })
 

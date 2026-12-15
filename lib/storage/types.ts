@@ -718,5 +718,142 @@ export interface TrackingStorage {
   }
 }
 
-/** The Storage_Interface: the core namespaces plus the agent and tracking namespaces. */
-export interface Storage extends CoreStorage, AgentStorage, TrackingStorage {}
+// --- Org lifecycle (org-lifecycle-management, migration 6) ------------------
+
+/** Long-running org actions tracked as Org_Operations (R12.1). */
+export type OrgOperationKind =
+  | 'scratch_create'
+  | 'scratch_delete'
+  | 'push'
+  | 'pull'
+  | 'test_run'
+  | 'sandbox_create'
+  | 'sandbox_refresh'
+  | 'sandbox_delete'
+
+export const ORG_OPERATION_KINDS: readonly OrgOperationKind[] = [
+  'scratch_create',
+  'scratch_delete',
+  'push',
+  'pull',
+  'test_run',
+  'sandbox_create',
+  'sandbox_refresh',
+  'sandbox_delete',
+]
+
+/** R12.2. `pending` and `running` are active; the rest are final. */
+export type OrgOperationStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'canceled'
+
+export const ACTIVE_ORG_OPERATION_STATUSES: readonly OrgOperationStatus[] = ['pending', 'running']
+export const FINAL_ORG_OPERATION_STATUSES: readonly OrgOperationStatus[] = ['succeeded', 'failed', 'canceled']
+
+/** Who started an Org_Operation. */
+export type OrgOperationActor = 'user' | 'agent'
+
+/** One Org_Operation (`org_operations`, R12.1). */
+export type OrgOperation = {
+  id: string
+  mode: OrgSourceMode
+  kind: OrgOperationKind
+  status: OrgOperationStatus
+  /** At most one active operation per (mode, targetKey) (R12.4). */
+  targetKey: string
+  /** Other target keys the operation uses, checked by the BusyGuard. */
+  relatedKeys: string[]
+  /** Alias, username, or Sandbox_Name for display. */
+  targetLabel: string
+  /** Designated_Dev_Hub or Production_Org username. */
+  parentOrg: string | null
+  projectId: string | null
+  /** Validated inputs. Never secrets. */
+  params: Record<string, unknown>
+  /** ScratchOrgInfo id, test run id, or Sandbox_Name. */
+  jobRef: string | null
+  progress: unknown | null
+  result: unknown | null
+  errorMessage: string | null
+  actor: OrgOperationActor
+  /** The process that runs a non-resumable kind. */
+  ownerId: string | null
+  /** Epoch milliseconds of the last status read. */
+  lastPolledAt: number | null
+  /** Epoch milliseconds before which the monitor does not poll (backoff). */
+  nextAttemptAt: number | null
+  pollFailures: number
+  startedAt: string
+  /** Set when the status becomes final (R12.7). */
+  finishedAt: string | null
+}
+
+/** Fields the caller supplies; storage assigns id, pollFailures 0, and startedAt. */
+export type NewOrgOperation = Pick<
+  OrgOperation,
+  'mode' | 'kind' | 'targetKey' | 'targetLabel' | 'params' | 'actor'
+> &
+  Partial<Pick<OrgOperation, 'status' | 'relatedKeys' | 'parentOrg' | 'projectId' | 'jobRef' | 'ownerId'>>
+
+/** Fields `orgOperations.update` may change. */
+export type OrgOperationPatch = Partial<
+  Pick<
+    OrgOperation,
+    | 'status'
+    | 'jobRef'
+    | 'progress'
+    | 'result'
+    | 'errorMessage'
+    | 'ownerId'
+    | 'lastPolledAt'
+    | 'nextAttemptAt'
+    | 'pollFailures'
+    | 'params'
+  >
+>
+
+/** A scratch org OpenDeploy created (`managed_scratch_orgs`). */
+export type ManagedScratchOrg = {
+  id: string
+  mode: OrgSourceMode
+  username: string
+  orgId: string
+  alias: string | null
+  devHubUsername: string
+  expirationDate: string
+  /** The scratch_create operation that made it. */
+  operationId: string | null
+  createdAt: string
+  deletedAt: string | null
+}
+
+/** Fields the caller supplies; storage assigns id and createdAt. */
+export type NewManagedScratchOrg = Omit<ManagedScratchOrg, 'id' | 'createdAt' | 'deletedAt'>
+
+/** The Designated_Dev_Hub of one mode (`dev_hubs`, R15.3). */
+export type DevHubDesignation = { username: string; designatedAt: string }
+
+export interface OrgLifecycleStorage {
+  devHubs: {
+    get(mode: OrgSourceMode): Promise<DevHubDesignation | null>
+    set(mode: OrgSourceMode, username: string): Promise<void>
+    clear(mode: OrgSourceMode): Promise<void>
+  }
+  managedScratchOrgs: {
+    list(mode: OrgSourceMode): Promise<ManagedScratchOrg[]>
+    create(input: NewManagedScratchOrg): Promise<ManagedScratchOrg>
+    markDeleted(mode: OrgSourceMode, username: string, at: string): Promise<void>
+  }
+  orgOperations: {
+    /** Throws StorageConstraintError `org_operation_target_busy` when the target has an active operation (R12.4). */
+    create(input: NewOrgOperation): Promise<OrgOperation>
+    get(id: string): Promise<OrgOperation | null>
+    /** Ordered by startedAt descending, ties by id descending (R12.3). */
+    list(mode: OrgSourceMode, limit?: number): Promise<OrgOperation[]>
+    /** Pending and running operations, of one mode or all modes. */
+    listActive(mode?: OrgSourceMode): Promise<OrgOperation[]>
+    /** Sets finishedAt when the status becomes final (R12.7). */
+    update(id: string, patch: OrgOperationPatch): Promise<OrgOperation>
+  }
+}
+
+/** The Storage_Interface: the core namespaces plus the agent, tracking, and org lifecycle namespaces. */
+export interface Storage extends CoreStorage, AgentStorage, TrackingStorage, OrgLifecycleStorage {}

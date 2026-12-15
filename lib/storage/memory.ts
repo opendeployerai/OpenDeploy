@@ -56,6 +56,8 @@
 //   change feed once per row written: deployments ('deployment'), promotions
 //   ('promotion', `projectId:id`), pipeline runs ('pipeline_run'), and
 //   pipelines, pipeline stages, and story stage statuses ('project').
+// - Org lifecycle tables (migration 6) live in MemoryOrgLifecycleStore
+//   (`memory-org-lifecycle.ts`); Org_Operation writes feed 'org_operation'.
 //
 // Every value going in or out is copied, so callers cannot change stored state.
 
@@ -63,6 +65,7 @@ import { randomUUID } from 'node:crypto'
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
 import { MemoryAgentStore, promotionFeedId } from './memory-agent'
 import { MemoryTrackingStore } from './memory-tracking'
+import { MemoryOrgLifecycleStore } from './memory-org-lifecycle'
 import { StorageConstraintError, StorageNotFoundError } from './errors'
 import { reorderedStageGraph, resolveStageGraph } from './stage-graph'
 import {
@@ -227,6 +230,17 @@ export class MemoryStorage implements Storage {
   readonly trackedComponents = this.tracking.trackedComponents
   readonly orgSyncs = this.tracking.orgSyncs
   readonly trackingHistory = this.tracking.trackingHistory
+
+  // Org lifecycle namespaces (migration 6), read lazily like the agent store.
+  // Org_Operation writes feed the change feed as the migration 6 triggers do.
+  private readonly orgLifecycle = new MemoryOrgLifecycleStore(
+    () => this.timestamp(),
+    () => this.newId(),
+    (operationId) => this.agent.feed.touch('org_operation', operationId),
+  )
+  readonly devHubs = this.orgLifecycle.devHubs
+  readonly managedScratchOrgs = this.orgLifecycle.managedScratchOrgs
+  readonly orgOperations = this.orgLifecycle.orgOperations
 
   constructor(options: MemoryStorageOptions = {}) {
     this.now = options.now ?? (() => new Date())

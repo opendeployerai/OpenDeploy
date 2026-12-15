@@ -70,8 +70,8 @@ describe('migrate', () => {
     const db = openTracked()
     const result = migrate(db, MIGRATIONS)
 
-    expect(result).toEqual({ applied: [1, 2, 3, 4, 5], version: 5 })
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5])
+    expect(result).toEqual({ applied: [1, 2, 3, 4, 5, 6], version: 6 })
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6])
     expect(tableNames(db)).toEqual(
       expect.arrayContaining([
         'conversations',
@@ -85,7 +85,7 @@ describe('migrate', () => {
         'settings',
       ]),
     )
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 5 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 6 })
   })
 
   it('migration 3 adds project_git with defaults and cascades it on project removal', () => {
@@ -307,7 +307,7 @@ describe('migrate', () => {
       `INSERT INTO projects (id, mode, label, root, default_package_dir, version_control, created_at)
        VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', 1, '2026-01-01T00:00:00Z')`,
     ).run()
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3, 4, 5], version: 5 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3, 4, 5, 6], version: 6 })
     expect(db.prepare("SELECT version_control FROM projects WHERE id = 'p1'").get()).toEqual({
       version_control: 1,
     })
@@ -356,7 +356,7 @@ describe('migrate', () => {
     ).run()
 
     const storage = new SqliteStorage({ db })
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6])
     expect(
       db
         .prepare(
@@ -460,7 +460,7 @@ describe('migrate', () => {
 
     it('a new database applies every version and creates every agent table', () => {
       const db = openTracked()
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [1, 2, 3, 4, 5], version: 5 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [1, 2, 3, 4, 5, 6], version: 6 })
       expect(tableNames(db)).toEqual(expect.arrayContaining(AGENT_TABLES))
     })
 
@@ -474,7 +474,7 @@ describe('migrate', () => {
       ).run(T)
       db.prepare("INSERT INTO settings (key, value) VALUES ('recentChangesWindowDays', '30')").run()
 
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [4, 5], version: 5 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [4, 5, 6], version: 6 })
       expect(db.prepare("SELECT name, status FROM deployments WHERE id = 'd1'").get()).toEqual({
         name: 'First',
         status: 'draft',
@@ -601,7 +601,7 @@ describe('migrate', () => {
       stage.run('t-prod', 'pl-p3', 5, 'prod', 'main')
       stage.run('t-dev', 'pl-p3', 2, 'dev', 'dev1')
 
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [5], version: 5 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [5, 6], version: 6 })
 
       const read = db.prepare(
         `SELECT id, position, destination_stage_id, stage_type FROM pipeline_stages
@@ -667,6 +667,93 @@ describe('migrate', () => {
     })
   })
 
+  describe('migration 6 (org_lifecycle)', () => {
+    const T = '2026-01-01T00:00:00Z'
+
+    function insertOperation(
+      db: DatabaseSync,
+      id: string,
+      opts: { mode?: string; targetKey?: string; status?: string; kind?: string } = {},
+    ): void {
+      db.prepare(
+        `INSERT INTO org_operations (id, mode, kind, status, target_key, target_label, params_json, actor, started_at)
+         VALUES (?, ?, ?, ?, ?, 'Scratch', '{}', 'user', ?)`,
+      ).run(id, opts.mode ?? 'cli', opts.kind ?? 'push', opts.status ?? 'running', opts.targetKey ?? 'org:a', T)
+    }
+
+    it('upgrades a version-5 database and creates the org lifecycle tables and indexes', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS.filter((m) => m.version <= 5))
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [6], version: 6 })
+      expect(tableNames(db)).toEqual(
+        expect.arrayContaining(['dev_hubs', 'managed_scratch_orgs', 'org_operations']),
+      )
+      const indexes = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'org_operations' ORDER BY name")
+        .all()
+        .map((r) => (r as { name: string }).name)
+      expect(indexes).toEqual(expect.arrayContaining(['org_operations_one_active', 'org_operations_started']))
+    })
+
+    it('allows one active operation per (mode, target_key); final statuses do not block', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      insertOperation(db, 'op1', { status: 'pending' })
+      expect(() => insertOperation(db, 'op2', { status: 'running' })).toThrow(/UNIQUE constraint failed/)
+      // Another mode and another target are independent.
+      insertOperation(db, 'op3', { mode: 'sample' })
+      insertOperation(db, 'op4', { targetKey: 'org:b' })
+      // Final rows never conflict.
+      for (const [i, status] of ['succeeded', 'failed', 'canceled'].entries()) {
+        insertOperation(db, `done${i}`, { status })
+      }
+      db.prepare("UPDATE org_operations SET status = 'succeeded', finished_at = ? WHERE id = 'op1'").run(T)
+      insertOperation(db, 'op5')
+      expect(() => insertOperation(db, 'op6', { status: 'bogus', targetKey: 'org:c' })).toThrow(
+        /CHECK constraint failed/,
+      )
+      expect(() => insertOperation(db, 'op7', { kind: 'bogus', targetKey: 'org:d' })).toThrow(
+        /CHECK constraint failed/,
+      )
+      expect(db.prepare("SELECT related_keys, poll_failures FROM org_operations WHERE id = 'op5'").get()).toEqual({
+        related_keys: '[]',
+        poll_failures: 0,
+      })
+    })
+
+    it('keeps one Dev Hub per mode and managed scratch org usernames unique per mode', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      const hub = db.prepare('INSERT INTO dev_hubs (mode, username, designated_at) VALUES (?, ?, ?)')
+      hub.run('cli', 'hub@example.com', T)
+      hub.run('sample', 'hub@example.com', T)
+      expect(() => hub.run('cli', 'other@example.com', T)).toThrow(/UNIQUE constraint failed/)
+      expect(() => hub.run('remote', 'x@example.com', T)).toThrow(/CHECK constraint failed/)
+
+      insertOperation(db, 'op1', { kind: 'scratch_create', status: 'succeeded' })
+      const scratch = db.prepare(
+        `INSERT INTO managed_scratch_orgs (id, mode, username, org_id, dev_hub_username, expiration_date, operation_id, created_at)
+         VALUES (?, ?, ?, '00D000000000001', 'hub@example.com', '2026-01-08', ?, ?)`,
+      )
+      scratch.run('m1', 'cli', 'scratch@example.com', 'op1', T)
+      expect(() => scratch.run('m2', 'cli', 'scratch@example.com', null, T)).toThrow(/UNIQUE constraint failed/)
+      scratch.run('m3', 'sample', 'scratch@example.com', null, T)
+      expect(() => scratch.run('m4', 'cli', 'other@example.com', 'missing', T)).toThrow(
+        /FOREIGN KEY constraint failed/,
+      )
+    })
+
+    it('feeds org_operations writes into the change feed', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      insertOperation(db, 'op1')
+      const read = db.prepare("SELECT seq FROM change_feed WHERE entity = 'org_operation' AND entity_id = 'op1'")
+      const afterInsert = Number((read.get() as { seq: number }).seq)
+      db.prepare("UPDATE org_operations SET status = 'failed' WHERE id = 'op1'").run()
+      expect(Number((read.get() as { seq: number }).seq)).toBeGreaterThan(afterInsert)
+    })
+  })
+
   it('rolls back a failing migration and keeps the last applied version', () => {
     const db = openTracked()
     const migrations: Migration[] = [
@@ -711,6 +798,6 @@ describe('migrate', () => {
 
     expect(() => migrate(db, MIGRATIONS)).toThrow(DatabaseTooNewError)
     expect(() => migrate(db, MIGRATIONS)).toThrow(/newer version of OpenDeploy/)
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 99])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 99])
   })
 })

@@ -39,6 +39,13 @@ export type StorageConstraint =
   | 'tracking_interval_range'
   /** A tracking value has the wrong shape (selection, paths, counts, kind). */
   | 'tracking_value_invalid'
+  // Org lifecycle tables (migration 6).
+  /** The target already has a pending or running Org_Operation (R12.4). */
+  | 'org_operation_target_busy'
+  /** An Org_Operation value has the wrong shape (kind, status, actor, keys, JSON). */
+  | 'org_operation_value_invalid'
+  /** A Managed_Scratch_Org with the same username is already stored for the mode. */
+  | 'managed_scratch_org_exists'
 
 export class StorageConstraintError extends Error {
   constructor(
@@ -61,7 +68,8 @@ export class StorageNotFoundError extends Error {
       | 'pipeline'
       | 'pipeline_stage'
       | 'promotion'
-      | 'pipeline_run',
+      | 'pipeline_run'
+      | 'org_operation',
     readonly id: string,
   ) {
     super(`No ${entity} has the id ${id}.`)
