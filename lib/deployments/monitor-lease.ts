@@ -6,7 +6,8 @@
 // is free, expired, or already ours):
 //
 // - Standby: try to acquire at start and every LEASE_CHECK_MS. On success,
-//   become owner and start the Job_Monitor and every `whileOwner` duty.
+//   become owner and start the Job_Monitor, the OrgOperationMonitor, and
+//   every `whileOwner` duty.
 // - Owner: renew every LEASE_RENEW_MS (expiry LEASE_TTL_MS). A renew that
 //   another process won demotes this one.
 // - Stalls: the keeper records `lastRenewOkAt` from its own clock. Once
@@ -21,6 +22,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { getStorage, type Storage } from '../storage'
+import { startOrgOperationMonitor, stopOrgOperationMonitor } from '../orgs/operation-monitor'
 import { startJobMonitor, stopJobMonitor, type JobMonitor } from './job-monitor'
 
 /** R4.5: the owner renews at least this often. */
@@ -67,9 +69,9 @@ export type LeaseKeeperDeps = {
   now?: () => number
   setInterval?: (cb: () => void, ms: number) => unknown
   clearInterval?: (h: unknown) => void
-  /** Defaults to `startJobMonitor`, with ticks gated on `isOwner`. */
+  /** Defaults to `startJobMonitor` and `startOrgOperationMonitor`, with ticks gated on `isOwner`. */
   startMonitor?: () => JobMonitor
-  /** Defaults to `stopJobMonitor`. */
+  /** Defaults to `stopJobMonitor` and `stopOrgOperationMonitor`. */
   stopMonitor?: () => void
   /** Defaults to `crypto.randomUUID()`. */
   ownerId?: string
@@ -94,10 +96,20 @@ export function createLeaseKeeper(deps: LeaseKeeperDeps): LeaseKeeper {
   const ownerId = deps.ownerId ?? randomUUID()
   const pid = deps.pid ?? process.pid
   const log = deps.log ?? ((message, error) => console.error(`[monitor-lease] ${message}`, error ?? ''))
+  // The OrgOperationMonitor runs next to the Job_Monitor with the same lease gate (org-lifecycle R12.6).
   const startMonitor =
     deps.startMonitor ??
-    (() => startJobMonitor({ ...(deps.storage ? { storage: deps.storage } : {}), shouldTick: () => keeper.isOwner }))
-  const stopMonitor = deps.stopMonitor ?? stopJobMonitor
+    (() => {
+      const gated = { ...(deps.storage ? { storage: deps.storage } : {}), shouldTick: () => keeper.isOwner }
+      startOrgOperationMonitor(gated)
+      return startJobMonitor(gated)
+    })
+  const stopMonitor =
+    deps.stopMonitor ??
+    (() => {
+      stopJobMonitor()
+      stopOrgOperationMonitor()
+    })
 
   const duties = new Map<string, Duty>()
   let owner = false
