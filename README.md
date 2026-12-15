@@ -116,9 +116,11 @@ All local data lives in one folder, `~/.opendeploy` by default (for example `C:\
 | `sample-git/` | The sample-mode Git repository and its bare remote. See [Sample mode and Git](#sample-mode-and-git) |
 | `org-history/` | The History_Repository: one Git branch per tracked environment. See [Org history tracking](#org-history-tracking). Sample mode uses `org-history-sample/` instead |
 | `scratch-defs/default.json` | The Default_Definition for new scratch orgs, written when missing or invalid. See [Scratch orgs](#scratch-orgs) |
+| `migrations/<runId>/` | The Migration_Workspace of a data migration run: exported, transformed, and result files while it runs, then only its Error_Files in `errors/`. See [Data migration](#data-migration) |
+| `comparisons/<comparisonId>/` | The Comparison_Workspace of a Data_Comparison: exports and result files. See [Data migration](#data-migration) |
 | `logs/` | Desktop app only: `desktop-server.log` (server output) and `desktop-updater.log` (update checks). See [Windows desktop app](#windows-desktop-app) |
 
-**Backups.** Stop the server, then copy `opendeploy.db` together with any `-wal` and `-shm` files next to it. Copying only `opendeploy.db` while the server runs can miss recent writes. The `staging/` folder does not need a backup.
+**Backups.** Stop the server, then copy `opendeploy.db` together with any `-wal` and `-shm` files next to it. Copying only `opendeploy.db` while the server runs can miss recent writes. The `staging/`, `migrations/`, and `comparisons/` folders do not need a backup.
 
 The repository's `.gitignore` excludes `*.db`, `*.db-wal`, `*.db-shm`, and `.opendeploy/`, so a Data_Directory inside the project folder is not committed.
 
@@ -245,6 +247,43 @@ Tracking is off for every environment until you turn it on. Open **Environments*
 - **Agents.** The MCP tool `get_tracking_status` reads whether tracking is on, a selection summary, and the last sync, at `read-only` or higher. Comparison tools use history under the same rules as the screens. No tool changes tracking or deletes history.
 
 The connected user needs the "View Setup and Configuration" permission to read SetupAuditTrail. Without it, syncs fail with the message shown in the tracking sheet, and comparisons fall back to live retrieves.
+
+## Data migration
+
+Copy records between two saved environments with their relationships intact, or compare the records of two orgs. Open **Data** on the dashboard (`/data`). The screen has three tabs: **Plans**, **Runs**, and **Compare**. The tab and the selected plan are kept in the page address. The tables come with schema migration 7 (`data_migration`), applied at startup like the others.
+
+- **Plans.** A Migration_Plan has a name (1 to 80 characters, unique ignoring case), a source and a different target environment, and a list of objects. Only objects that exist in both orgs and are createable in the target are offered; users, groups, record types, profiles, permission sets, files and attachments, and `__mdt`, `__e`, `__b`, `__x`, History, Share, and Feed objects are not. Fields that exist in both orgs with a compatible type and are createable in the target are preselected. Each object has an optional `WHERE` condition and record limit (1 to 10,000,000), checked with a `SELECT COUNT()` in the source org; semicolons, subqueries, and keywords such as `FROM`, `LIMIT`, or `ORDER BY` outside quoted strings are refused. Each object is inserted, or upserted on an External ID field that exists in both orgs. Plans can be duplicated, and cannot be edited or deleted while one of their runs is active.
+- **Relationships.** OpenDeployer orders the objects so parents load before children, rewrites lookups between plan objects to the new target ids, and shows the Load_Order. Self-references and cycles are broken with Deferred_Lookups, set by a second-pass update after every object has loaded; a cycle of only master-detail or required fields is refused. Each lookup to an object outside the plan needs a Lookup_Rule: match by a field, a fixed target record id, or blank. The defaults are `DeveloperName` for `RecordTypeId`, the target's own user for `OwnerId` and other `User` lookups, and blank otherwise.
+- **Masking.** A string, textarea, email, phone, or URL field can have one Masking_Rule: a fixed value, scramble (random letters and digits, same length and punctuation), masked email (`masked+<source id>@example.invalid`), or blank. Masked values are cut to the target field length. From a production org to a non-production one, the plan editor suggests rules for email, phone, and name fields. Masking happens before anything is written to disk, and unmasked values of masked fields never reach an Error_File, a log, or a tool result.
+- **Dry_Run.** Exports and transforms every object without loading anything, then reports per object the records exported, skipped, that would load, and that would fail, the excluded fields, the number of Load_Jobs, and any problem that would stop a run. Its files are deleted when it finishes.
+- **Migration_Run.** Exports every object first, then loads them in Load_Order with Bulk API 2.0 jobs of at most 100 MB of CSV each. Bulk API returns results in no particular order, so OpenDeployer matches each result row to its source row by a fingerprint of the values sent and stores the pairs in the ID_Map. With **Skip migrated records** on (the default for new plans, set in the plan editor), a run skips source records the ID_Map says are already in the target (and still exist there). The Runs tab shows each step's processed, succeeded, and failed counts while it runs, and offers each step's Error_File (source id, error, and transformed values) for download. A run ends as succeeded, partially succeeded, failed, or canceled. Cancel starts no further jobs and waits for the running one.
+- **Retry_Run.** Loads only the rows that failed or were not processed in a finished run, with their lookups rewritten from the ID_Map.
+- **Rollback.** Deletes the records a run and its retries inserted, in reverse Load_Order. Records an upsert updated keep their migrated values. Records already gone count as deleted. Rollback is possible for 30 days after a run finishes; after that the Rollback data has expired.
+- **Data_Comparison.** On the Compare tab, compare all objects of a plan or one object between any two saved environments. Records are matched by a Match_Key: the ID_Map, an External ID field, or a Composite_Key of one to three fields. Each record key is counted as only in source, only in target, identical, different, or duplicate key, and each different record lists its differing fields. Text is trimmed, numbers compare by value, date-times in UTC, and blank equals null. Fields with a Masking_Rule are left out unless you add them. The result can be exported as CSV. A comparison only reads both orgs and handles up to 2,000,000 records per org without holding them all in memory.
+- **Copy missing.** For a comparison started from a plan, **Copy missing records** starts a run that loads only the records found only in the source, with the plan's masking, lookup, and safety rules. Pairs matched by an External ID field or Composite_Key are added to the ID_Map first, so copied children can point at matched parents. A comparison older than 24 hours must be run again before copying.
+
+Safety rules:
+
+- A run, retry, rollback, or copy into a production org requires typing the target environment's label exactly. Only one run, retry, or rollback at a time can write to a target; another is refused with the name of the running one. An unavailable or removed source or target blocks every action of the plan.
+- The source org, and both orgs in a comparison, only get describe, query, and export commands. Every object and field name is checked against the org's describe before it goes into a command, and file paths must stay inside the run's workspace.
+- Workspaces are under the Data_Directory: `migrations/<runId>/` and `comparisons/<comparisonId>/`, named only from the id. On Linux and macOS, folders get mode 0700 and files 0600; on Windows the Data_Directory is under your user profile and no ACL is changed. When a run finishes, only its Error_Files are kept.
+- At startup, OpenDeployer deletes Error_Files and Rollback data (`run_records`) older than 30 days and comparison results older than 7 days.
+
+**Salesforce CLI commands.** All run through the CLI_Runner, without a shell:
+
+| Step | Command |
+| --- | --- |
+| Objects and fields | `sf sobject list --sobject all`, `sf sobject describe`, cached for 10 minutes |
+| Counts and lookups | `sf data query` |
+| Export | `sf data export bulk --result-format csv --wait 0`, then `sf data export resume --job-id <id>` |
+| Load | `sf data import bulk` (insert), `sf data upsert bulk --external-id <field>`, `sf data update bulk` (Deferred_Lookups), `sf data delete bulk` (Rollback), each with `--wait 0`, then `sf data <op> resume --job-id <id> --wait 30` |
+| Results | `sf data bulk results --job-id <id>` |
+
+`--wait 0` starts a job and returns its id at once; current CLI versions have no `--async` flag. The job id is stored, so a restart picks up the same job. When `resume` stops waiting while the job still runs, OpenDeployer calls it again. When a load job finishes with failed rows, no processed rows, or a failed or aborted state, `resume` reports an error; OpenDeployer treats that as finished and reads the rows with `bulk results`.
+
+**Sample mode.** With `OPENDEPLOY_ORG_SOURCE=sample`, the SampleDataGateway gives every sample org built-in Account (with `ParentId`), Contact, Opportunity, `Project__c` (master-detail to Account), and User records, and simulates exports, loads, results, and deletes without starting `sf`. Results come back out of order, and the other orgs have records that are missing, identical, or different compared with `sample-prod`. Plans, runs, comparisons, and ID_Map entries are listed only in the mode they were created in.
+
+**Agents.** The seven `data` tools in the [MCP server](#mcp-server) tool table list and read plans, start Dry_Runs, Migration_Runs, and Data_Comparisons, and read runs and comparison counts. Reading, Dry_Runs, and comparisons need `read-only` on both environments; `start_migration_run` needs `read-only` on the source, `non-production` on the target, and an `idempotencyKey`. A run into a production org returns `production_migration_ui_only` and creates no approval request; start it on the Data screen. Results hold counts, statuses, and error messages, never record values. No tool creates, edits, or deletes a plan, retries, rolls back, or copies missing records. The in-app assistant has the same seven tools (`listMigrationPlans`, `getMigrationPlan`, `startMigrationDryRun`, `startMigrationRun`, `getMigrationRun`, `startDataComparison`, `getDataComparison`) behind the same gate, so they need Agent access on and follow its levels.
 
 ## Sample mode and Git
 
@@ -557,10 +596,11 @@ The in-app assistant (Ask AI) and an MCP agent follow separate rules:
 | Git | Reads branches, remotes, and status. Creating a story creates its feature branch. No commit, push, pull, or switch. | Commits, creates and switches branches, fetches, pulls, and pushes, at `non-production` or higher. The safety rules in [Version control](#version-control) apply to both. |
 | Pipelines and promotions | Reads stages and promotion status, and creates a story. Cannot promote, back-promote, or retry. | Promotes, back-promotes, and retries at `non-production` or higher. Promotion into a production stage waits for approval. |
 | Scratch orgs | The same seven scratch org actions as an MCP agent, behind the same gate, including the Agent access levels. See [Scratch org tools](#scratch-org-tools). | Reads the Dev Hub and its scratch orgs; creates, deletes, pushes to, and runs tests in scratch orgs OpenDeployer created. See [Scratch org tools](#scratch-org-tools). |
+| Data migration | The same seven data migration tools as an MCP agent, behind the same gate, including Agent access and its levels. See [Data migration](#data-migration). | Lists and reads plans, starts Dry_Runs and Data_Comparisons at `read-only`, and starts runs into non-production targets at `non-production`. A production target returns `production_migration_ui_only`. No plan editing, retry, rollback, or copy missing. |
 | Org login, Dev Hub, sandboxes | None. | None. |
 | Settings (Agent access, tokens, `OPENDEPLOY_ORG_SOURCE`) | None. | Reads its own levels (`get_agent_access`) and the org source, change window, and MCP-client approval switch (`get_settings`). Cannot change Agent access, levels, tokens, the org source, or any safeguard. |
 
-Agent access, its levels, and approval requests apply only to calls through the MCP server. They never change what the screens or the in-app assistant may do, with one exception: the assistant's scratch org tools follow the Agent access levels too. `mcp/safety.test.ts` checks this.
+Agent access, its levels, and approval requests apply only to calls through the MCP server. They never change what the screens or the in-app assistant may do, with two exceptions: the assistant's scratch org tools and data migration tools follow the Agent access levels too. `mcp/safety.test.ts` checks this.
 
 ### Scratch org tools
 
