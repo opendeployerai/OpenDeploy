@@ -56,6 +56,7 @@ export function cliErrorStatus(kind: CliError['kind']): 502 | 503 | 504 {
       return 504
     case 'command_failed':
     case 'bad_output':
+    case 'canceled':
       return 502
   }
 }

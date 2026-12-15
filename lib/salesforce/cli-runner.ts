@@ -5,6 +5,7 @@
  * - Spawned without a shell, with an argument list and `--json` appended.
  * - Telemetry, auto-update, and version checks are disabled; colour is off.
  * - Each command has a timeout; on expiry the whole process tree is killed.
+ * - An optional AbortSignal cancels a command the same way (org-lifecycle R1.8).
  * - At most MAX_CONCURRENT_SF processes run at once.
  * - stdout and stderr are redacted before they are parsed or returned.
  */
@@ -20,9 +21,18 @@ export type CliCommand = {
   timeoutMs: number
   /** A Staging_Project, checked by staging.ts. */
   cwd?: string
+  /** Aborting kills the process tree; the result is a `canceled` CliError. */
+  signal?: AbortSignal
+  /**
+   * Keep the `result` and `data` fields of a failed command's JSON on the
+   * CliError as `payload`. Some commands report details only there: component
+   * failures of `project deploy start`, test outcomes of `apex get test`
+   * (exit code 100), and Source_Conflicts (`data`). Off by default.
+   */
+  keepFailurePayload?: boolean
 }
 
-export type CliErrorKind = 'not_installed' | 'timeout' | 'command_failed' | 'bad_output'
+export type CliErrorKind = 'not_installed' | 'timeout' | 'command_failed' | 'bad_output' | 'canceled'
 
 export type CliError = {
   kind: CliErrorKind
@@ -30,6 +40,11 @@ export type CliError = {
   name: string
   /** Already redacted. */
   message: string
+  /**
+   * The failed command's `result` and `data` JSON, already redacted. Present
+   * only when the command set `keepFailurePayload` and the JSON had either field.
+   */
+  payload?: { result?: unknown; data?: unknown }
 }
 
 export type CliResult<T> = { ok: true; result: T; warnings: string[] } | { ok: false; error: CliError }
@@ -50,12 +65,29 @@ export const CLI_INSTALL_URL = 'https://developer.salesforce.com/tools/salesforc
 let active = 0
 const waiting: Array<() => void> = []
 
-async function acquire(): Promise<void> {
+/**
+ * Takes a slot. Returns false, without a slot, when `signal` aborts first
+ * (including while waiting in the queue).
+ */
+async function acquire(signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return false
   if (active < MAX_CONCURRENT_SF) {
     active++
-    return
+    return true
   }
-  await new Promise<void>((resolve) => waiting.push(resolve))
+  return new Promise<boolean>((resolve) => {
+    const onAbort = () => {
+      const index = waiting.indexOf(grant)
+      if (index !== -1) waiting.splice(index, 1)
+      resolve(false)
+    }
+    const grant = () => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve(true)
+    }
+    waiting.push(grant)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
 }
 
 function release(): void {
@@ -65,6 +97,13 @@ function release(): void {
 }
 
 /* ----------------------------------------------------------------- helpers */
+
+function canceled(): CliResult<never> {
+  return {
+    ok: false,
+    error: { kind: 'canceled', name: 'SfCanceled', message: 'The Salesforce CLI command was canceled.' },
+  }
+}
 
 function notInstalled(message: string): CliResult<never> {
   return {
@@ -135,7 +174,12 @@ function firstLine(text: string): string {
 }
 
 /** Interprets a finished process. stdout and stderr are already redacted. */
-export function interpretOutput<T>(exitCode: number | null, stdout: string, stderr: string): CliResult<T> {
+export function interpretOutput<T>(
+  exitCode: number | null,
+  stdout: string,
+  stderr: string,
+  keepFailurePayload = false,
+): CliResult<T> {
   const parsed = redact(parseJson(stdout))
   const failedExit = exitCode !== 0
 
@@ -162,14 +206,17 @@ export function interpretOutput<T>(exitCode: number | null, stdout: string, stde
 
   const status = typeof parsed.status === 'number' ? parsed.status : failedExit ? 1 : 0
   if (status !== 0 || failedExit) {
-    return {
-      ok: false,
-      error: {
-        kind: 'command_failed',
-        name: asString(parsed.name, 'SfCommandFailed'),
-        message: asString(parsed.message, firstLine(stderr) || `The Salesforce CLI exited with code ${exitCode}.`),
-      },
+    const error: CliError = {
+      kind: 'command_failed',
+      name: asString(parsed.name, 'SfCommandFailed'),
+      message: asString(parsed.message, firstLine(stderr) || `The Salesforce CLI exited with code ${exitCode}.`),
     }
+    if (keepFailurePayload && (parsed.result !== undefined || parsed.data !== undefined)) {
+      error.payload = {}
+      if (parsed.result !== undefined) error.payload.result = parsed.result
+      if (parsed.data !== undefined) error.payload.data = parsed.data
+    }
+    return { ok: false, error }
   }
 
   return { ok: true, result: parsed.result as T, warnings: toWarnings(parsed.warnings) }
@@ -208,6 +255,7 @@ function spawnSf<T>(location: SfLocation, command: CliCommand, spawnFn: SpawnFn)
     let stdout = ''
     let stderr = ''
     let timedOut = false
+    let aborted = false
     let settled = false
     child.stdout?.setEncoding('utf8')
     child.stderr?.setEncoding('utf8')
@@ -218,19 +266,34 @@ function spawnSf<T>(location: SfLocation, command: CliCommand, spawnFn: SpawnFn)
       if (settled) return
       settled = true
       clearTimeout(timer)
+      command.signal?.removeEventListener('abort', onAbort)
       resolve(result)
     }
 
     const timer = setTimeout(() => {
+      if (aborted) return
       timedOut = true
       killTree(child.pid, () => child.kill('SIGKILL'))
     }, command.timeoutMs)
 
+    // Same tree kill as a timeout; the result is reported once the process closes.
+    const onAbort = () => {
+      if (settled || timedOut || aborted) return
+      aborted = true
+      killTree(child.pid, () => child.kill('SIGKILL'))
+    }
+    command.signal?.addEventListener('abort', onAbort, { once: true })
+    if (command.signal?.aborted) onAbort()
+
     child.on('error', (error: NodeJS.ErrnoException) => {
-      finish(classifySpawnError(error))
+      finish(aborted ? canceled() : classifySpawnError(error))
     })
 
     child.on('close', (code) => {
+      if (aborted) {
+        finish(canceled())
+        return
+      }
       if (timedOut) {
         finish({
           ok: false,
@@ -242,7 +305,7 @@ function spawnSf<T>(location: SfLocation, command: CliCommand, spawnFn: SpawnFn)
         })
         return
       }
-      finish(interpretOutput<T>(code, redactText(stdout), redactText(stderr)))
+      finish(interpretOutput<T>(code, redactText(stdout), redactText(stderr), command.keepFailurePayload === true))
     })
   })
 }
@@ -252,8 +315,9 @@ export async function runSf<T>(command: CliCommand, options: RunSfOptions = {}):
   const location = getSfLocation()
   if (location === null) return notInstalled('The Salesforce CLI (sf) is not installed or was not found.')
 
-  await acquire()
+  if (!(await acquire(command.signal))) return canceled()
   try {
+    if (command.signal?.aborted) return canceled()
     // Resolved per call so module mocks of node:child_process still apply.
     return await spawnSf<T>(location, command, options.spawn ?? spawn)
   } finally {

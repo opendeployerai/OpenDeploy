@@ -46,6 +46,24 @@ const BEARER =
 
 const PATTERNS = [BEARER, SFDX_AUTH_URL, SESSION_ID, MCP_TOKEN] as const
 
+/**
+ * An http(s) URL that contains `frontdoor.jsp` (including
+ * `secur/frontdoor.jsp`), as printed by `sf org open --json`
+ * (org-lifecycle-management R1.15, R5.7).
+ */
+const FRONTDOOR_URL = /https?:\/\/[^\s"'<>]*frontdoor\.jsp[^\s"'<>]*/gi
+
+/**
+ * The value of a `sid`, `otp`, or `startURL` query parameter inside a
+ * frontdoor URL. `;` is accepted as a separator so HTML-escaped `&amp;`
+ * is covered. The value stops at the next parameter or fragment.
+ */
+const FRONTDOOR_PARAM = /([?&;](?:sid|otp|startURL)=)[^&#\s"'<>]*/gi
+
+function redactFrontdoor(text: string): string {
+  return text.replace(FRONTDOOR_URL, (url) => url.replace(FRONTDOOR_PARAM, `$1${REDACTED}`))
+}
+
 export function isSecretKey(key: string): boolean {
   return SECRET_KEYS.has(key.toLowerCase())
 }
@@ -54,12 +72,14 @@ export function isSecretKey(key: string): boolean {
  * Applies every pattern until the text stops changing, so the result is
  * idempotent even when one replacement exposes another match. Each
  * replacement removes at least one literal anchor (`Bearer`, `force://`,
- * `00D`, `odmcp_`) and adds none, so the loop terminates.
+ * `00D`, `odmcp_`) and adds none, so the loop terminates. Frontdoor query
+ * values are replaced first and map `[redacted]` to itself, so they do not
+ * keep the loop going.
  */
 export function redactText(text: string): string {
   let current = text
   for (;;) {
-    let next = current
+    let next = redactFrontdoor(current)
     for (const pattern of PATTERNS) next = next.replace(pattern, REDACTED)
     if (next === current) return current
     current = next

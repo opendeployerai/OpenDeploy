@@ -144,3 +144,30 @@ describe('runSf', () => {
 async function realpath(p: string): Promise<string> {
   return (await fsRealpath(p)).toLowerCase()
 }
+
+describe('interpretOutput failure payload', () => {
+  const failed = JSON.stringify({
+    status: 1,
+    name: 'SourceConflictError',
+    message: 'Conflicts found.',
+    data: [{ type: 'ApexClass', fullName: 'A' }],
+    result: { files: [], refreshToken: 'secret' },
+  })
+
+  it('omits the payload unless the command asks for it', async () => {
+    const { interpretOutput } = await import('./cli-runner')
+    const res = interpretOutput(1, failed, '')
+    expect(res).toEqual({ ok: false, error: { kind: 'command_failed', name: 'SourceConflictError', message: 'Conflicts found.' } })
+  })
+
+  it('keeps the redacted result and data when asked', async () => {
+    const { interpretOutput } = await import('./cli-runner')
+    const res = interpretOutput(1, failed, '', true)
+    expect(res.ok).toBe(false)
+    if (res.ok) return
+    expect(res.error.payload).toEqual({
+      data: [{ type: 'ApexClass', fullName: 'A' }],
+      result: { files: [], refreshToken: REDACTED },
+    })
+  })
+})

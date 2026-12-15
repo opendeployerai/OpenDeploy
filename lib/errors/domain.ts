@@ -64,6 +64,7 @@ export function cliErrorClass(kind: CliErrorKind): CliErrorClass {
       return 'cli_timeout'
     case 'command_failed':
     case 'bad_output':
+    case 'canceled':
       return 'cli_failed'
   }
 }
@@ -82,9 +83,11 @@ export function classifyCliError(error: CliError): KnownError {
       return { class: 'cli_timeout', code: 'cli_timeout', message: CLI_TIMEOUT_MESSAGE, details: {} }
     case 'command_failed':
     case 'bad_output':
+    case 'canceled':
       return {
         class: 'cli_failed',
-        code: error.kind === 'bad_output' ? 'cli_bad_output' : 'cli_command_failed',
+        code:
+          error.kind === 'bad_output' ? 'cli_bad_output' : error.kind === 'canceled' ? 'cli_canceled' : 'cli_command_failed',
         message: redactText(error.message || CLI_COMMAND_FAILED_MESSAGE),
         details: { cliErrorName: redactText(error.name) },
       }

@@ -17,6 +17,73 @@ describe('redactText', () => {
   })
 })
 
+const OTP = 'c2Vzc2lvbi1vdHAtdmFsdWUtMTIzNDU2Nzg5MA'
+
+/** Shape of `sf org open --json --url-only`. */
+const ORG_OPEN_JSON = JSON.stringify({
+  status: 0,
+  result: {
+    orgId: '00D5g000004XyZaEAK',
+    url: `https://myorg.my.salesforce.com/secur/frontdoor.jsp?otp=${OTP}&startURL=%2Flightning%2Fsetup&cshc=abc`,
+    username: 'me@example.com',
+  },
+  warnings: [],
+})
+
+/** Shape of `sf org login web --json`. */
+const LOGIN_WEB_JSON = JSON.stringify({
+  status: 0,
+  result: {
+    accessToken: SESSION,
+    instanceUrl: 'https://myorg.my.salesforce.com',
+    loginUrl: 'https://login.salesforce.com',
+    orgId: '00D5g000004XyZaEAK',
+    refreshToken: '5Aep861abcdefREFRESHTOKENvalue',
+    username: 'me@example.com',
+    isDevHub: false,
+  },
+  warnings: [],
+})
+
+describe('frontdoor URLs', () => {
+  it('masks otp and startURL in `sf org open --json` output', () => {
+    const raw = redactText(ORG_OPEN_JSON)
+    expect(raw).not.toContain(OTP)
+    expect(raw).not.toContain('%2Flightning')
+    expect(raw).toContain(`frontdoor.jsp?otp=${REDACTED}&startURL=${REDACTED}&cshc=abc`)
+
+    const parsed = redact(JSON.parse(ORG_OPEN_JSON))
+    expect(parsed.result.username).toBe('me@example.com')
+    expect(JSON.stringify(parsed)).not.toContain(OTP)
+  })
+
+  it('masks sid in a legacy frontdoor.jsp URL', () => {
+    const url = `https://x.my.salesforce.com/frontdoor.jsp?sid=${SESSION}&retURL=/home`
+    expect(redactText(url)).toBe(`https://x.my.salesforce.com/frontdoor.jsp?sid=${REDACTED}&retURL=/home`)
+  })
+
+  it('leaves sid-like parameters alone outside frontdoor URLs', () => {
+    const url = 'https://example.com/page?sid=keep&otp=keep'
+    expect(redactText(url)).toBe(url)
+  })
+
+  it('removes tokens from `sf org login web --json` output', () => {
+    const raw = redactText(LOGIN_WEB_JSON)
+    expect(raw).not.toContain(SESSION)
+
+    const parsed = redact(JSON.parse(LOGIN_WEB_JSON))
+    expect(parsed.result.accessToken).toBe(REDACTED)
+    expect(parsed.result.refreshToken).toBe(REDACTED)
+    expect(parsed.result.username).toBe('me@example.com')
+    expect(parsed.result.instanceUrl).toBe('https://myorg.my.salesforce.com')
+  })
+
+  it('is idempotent', () => {
+    const once = redactText(ORG_OPEN_JSON)
+    expect(redactText(once)).toBe(once)
+  })
+})
+
 describe('redact', () => {
   it('replaces secret-named properties at any depth, case-insensitively', () => {
     const input = {
