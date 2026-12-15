@@ -1,0 +1,30 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": { "type": "ActiveScratchOrg", "url": "/services/data/v62.0/sobjects/ActiveScratchOrg/2AS000000000001AAA" },
+        "Id": "2AS000000000001AAA",
+        "SignupUsername": "test-abc123@example.com",
+        "ScratchOrg": "00D000000000004",
+        "Edition": "Developer",
+        "CreatedBy": { "attributes": { "type": "User", "url": "/services/data/v62.0/sobjects/User/005000000000001AAA" }, "Name": "Ada Lovelace" },
+        "CreatedDate": "2026-12-10T09:15:00.000+0000",
+        "ExpirationDate": "2026-12-17"
+      },
+      {
+        "attributes": { "type": "ActiveScratchOrg", "url": "/services/data/v62.0/sobjects/ActiveScratchOrg/2AS000000000002AAA" },
+        "Id": "2AS000000000002AAA",
+        "SignupUsername": "test-xyz789@example.com",
+        "ScratchOrg": "00D000000000007",
+        "Edition": "Enterprise",
+        "CreatedBy": null,
+        "CreatedDate": "2026-12-01T12:00:00.000+0000",
+        "ExpirationDate": "2026-12-31"
+      }
+    ],
+    "totalSize": 2,
+    "done": true
+  },
+  "warnings": []
+}

@@ -1,0 +1,21 @@
+{
+  "name": "SourceConflictError",
+  "message": "There are changes in your local files that conflict with the org changes you're trying to retrieve.",
+  "exitCode": 1,
+  "actions": [
+    "To overwrite the local changes, rerun this command with the --ignore-conflicts flag."
+  ],
+  "context": "RetrieveMetadata",
+  "data": [
+    {
+      "state": "Conflict",
+      "fullName": "Account.Region__c",
+      "type": "CustomField",
+      "filePath": "__PROJECT_ROOT__/force-app/main/default/objects/Account/fields/Region__c.field-meta.xml"
+    }
+  ],
+  "status": 1,
+  "commandName": "RetrieveMetadata",
+  "warnings": [],
+  "code": "1"
+}

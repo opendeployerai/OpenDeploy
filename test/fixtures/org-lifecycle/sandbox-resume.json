@@ -1,0 +1,18 @@
+{
+  "status": 0,
+  "result": {
+    "attributes": { "type": "SandboxProcess", "url": "/services/data/v62.0/tooling/sobjects/SandboxProcess/0GR000000000804AAA" },
+    "Id": "0GR000000000804AAA",
+    "Status": "Completed",
+    "SandboxName": "qa2",
+    "SandboxInfoId": "0GQ000000000704AAA",
+    "LicenseType": "DEVELOPER",
+    "CreatedDate": "2026-12-14T09:30:00.000+0000",
+    "CopyProgress": 100,
+    "SandboxOrganization": "00D000000000009",
+    "SourceId": null,
+    "Description": null,
+    "EndDate": "2026-12-14T10:10:00.000+0000"
+  },
+  "warnings": []
+}

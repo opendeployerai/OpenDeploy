@@ -1,0 +1,71 @@
+{
+  "status": 100,
+  "result": {
+    "summary": {
+      "failRate": "33%",
+      "failing": 1,
+      "hostname": "https://power-dream-1234-dev-ed.scratch.my.salesforce.com",
+      "orgId": "00D000000000004AAA",
+      "outcome": "Failed",
+      "passRate": "67%",
+      "passing": 2,
+      "skipped": 0,
+      "testExecutionTime": "512 ms",
+      "testRunId": "707000000000401AAA",
+      "testStartTime": "Sun Dec 14 2026 10:10:00 GMT+0000",
+      "testTotalTime": "512 ms",
+      "testsRan": 3,
+      "userId": "005000000000009AAA",
+      "username": "test-abc123@example.com",
+      "commandTime": "120 ms",
+      "testRunCoverage": "82%",
+      "orgWideCoverage": "76%"
+    },
+    "tests": [
+      {
+        "Id": "07M000000000501AAA",
+        "QueueItemId": "709000000000501AAA",
+        "StackTrace": null,
+        "Message": null,
+        "AsyncApexJobId": "707000000000401AAA",
+        "MethodName": "testCreate",
+        "Outcome": "Pass",
+        "ApexClass": { "Id": "01p000000000501AAA", "Name": "AccountServiceTest", "NamespacePrefix": null },
+        "RunTime": 120,
+        "FullName": "AccountServiceTest.testCreate"
+      },
+      {
+        "Id": "07M000000000502AAA",
+        "QueueItemId": "709000000000501AAA",
+        "StackTrace": "Class.AccountServiceTest.testRegionAssignment: line 27, column 1",
+        "Message": "System.AssertException: Assertion Failed: Expected: EMEA, Actual: null",
+        "AsyncApexJobId": "707000000000401AAA",
+        "MethodName": "testRegionAssignment",
+        "Outcome": "Fail",
+        "ApexClass": { "Id": "01p000000000501AAA", "Name": "AccountServiceTest", "NamespacePrefix": null },
+        "RunTime": 210,
+        "FullName": "AccountServiceTest.testRegionAssignment"
+      },
+      {
+        "Id": "07M000000000503AAA",
+        "QueueItemId": "709000000000502AAA",
+        "StackTrace": null,
+        "Message": null,
+        "AsyncApexJobId": "707000000000401AAA",
+        "MethodName": "testRouting",
+        "Outcome": "Pass",
+        "ApexClass": { "Id": "01p000000000502AAA", "Name": "LeadRouterTest", "NamespacePrefix": "acme" },
+        "RunTime": 182,
+        "FullName": "acme.LeadRouterTest.testRouting"
+      }
+    ],
+    "coverage": {
+      "coverage": [
+        { "id": "01p000000000601AAA", "name": "AccountService", "totalLines": 50, "lines": {}, "totalCovered": 41, "coveredPercent": 82 }
+      ],
+      "records": [],
+      "summary": { "totalLines": 50, "coveredLines": 41, "orgWideCoverage": "76%", "testRunCoverage": "82%" }
+    }
+  },
+  "warnings": []
+}

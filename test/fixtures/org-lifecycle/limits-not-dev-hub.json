@@ -1,0 +1,8 @@
+{
+  "status": 0,
+  "result": [
+    { "name": "DailyApiRequests", "max": 15000, "remaining": 14982 },
+    { "name": "DataStorageMB", "max": 5, "remaining": 5 }
+  ],
+  "warnings": []
+}

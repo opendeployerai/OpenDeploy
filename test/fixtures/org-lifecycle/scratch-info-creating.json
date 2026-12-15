@@ -1,0 +1,18 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": { "type": "ScratchOrgInfo", "url": "/services/data/v62.0/sobjects/ScratchOrgInfo/2SR000000000001AAA" },
+        "Status": "Creating",
+        "ErrorCode": null,
+        "SignupUsername": "test-new456@example.com",
+        "ScratchOrg": null,
+        "ExpirationDate": null
+      }
+    ],
+    "totalSize": 1,
+    "done": true
+  },
+  "warnings": []
+}

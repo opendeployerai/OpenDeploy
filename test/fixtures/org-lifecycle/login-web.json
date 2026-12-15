@@ -1,0 +1,24 @@
+{
+  "status": 0,
+  "result": {
+    "accessToken": "00D000000000006AAA!AQ0AQFakeAccessTokenValueForTestsOnly1234567890abcdefXYZ",
+    "instanceUrl": "https://acme-dev-hub.my.salesforce.com",
+    "orgId": "00D000000000006AAA",
+    "username": "hub@acme.example",
+    "loginUrl": "https://login.salesforce.com",
+    "refreshToken": "5Aep861FakeRefreshTokenValueForTestsOnly",
+    "clientId": "PlatformCLI",
+    "isDevHub": true,
+    "instanceApiVersion": "62.0",
+    "instanceApiVersionLastRetrieved": "12/14/2026, 9:00:00 AM",
+    "name": "Acme Dev Hub",
+    "instanceName": "NA224",
+    "namespacePrefix": null,
+    "isSandbox": false,
+    "isScratch": false,
+    "trailExpirationDate": null,
+    "tracksSource": false,
+    "alias": "acme-hub"
+  },
+  "warnings": []
+}

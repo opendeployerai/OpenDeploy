@@ -1,0 +1,27 @@
+{
+  "status": 0,
+  "result": {
+    "username": "test-new456@example.com",
+    "scratchOrgInfo": {
+      "attributes": { "type": "ScratchOrgInfo", "url": "/services/data/v62.0/sobjects/ScratchOrgInfo/2SR000000000001AAA" },
+      "Id": "2SR000000000001AAA",
+      "OwnerId": "005000000000001AAA",
+      "IsDeleted": false,
+      "Name": "00000123",
+      "Status": "New",
+      "Edition": "Developer",
+      "SignupUsername": "test-new456@example.com",
+      "DurationDays": 7,
+      "ExpirationDate": null,
+      "ScratchOrg": null,
+      "ErrorCode": null
+    },
+    "authFields": {
+      "accessToken": "[redacted]",
+      "instanceUrl": "https://acme-dev-hub.my.salesforce.com",
+      "orgId": "00D000000000006AAA"
+    },
+    "warnings": []
+  },
+  "warnings": []
+}

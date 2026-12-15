@@ -1,0 +1,31 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": { "type": "SandboxInfo", "url": "/services/data/v62.0/tooling/sobjects/SandboxInfo/0GQ000000000701AAA" },
+        "Id": "0GQ000000000701AAA",
+        "SandboxName": "dev",
+        "LicenseType": "DEVELOPER",
+        "Description": "Feature work"
+      },
+      {
+        "attributes": { "type": "SandboxInfo", "url": "/services/data/v62.0/tooling/sobjects/SandboxInfo/0GQ000000000702AAA" },
+        "Id": "0GQ000000000702AAA",
+        "SandboxName": "uat",
+        "LicenseType": "DEVELOPER PRO",
+        "Description": null
+      },
+      {
+        "attributes": { "type": "SandboxInfo", "url": "/services/data/v62.0/tooling/sobjects/SandboxInfo/0GQ000000000703AAA" },
+        "Id": "0GQ000000000703AAA",
+        "SandboxName": "Full1",
+        "LicenseType": "FULL",
+        "Description": "Staging copy"
+      }
+    ],
+    "totalSize": 3,
+    "done": true
+  },
+  "warnings": []
+}

@@ -1,0 +1,17 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": { "type": "SandboxProcess", "url": "/services/data/v62.0/tooling/sobjects/SandboxProcess/0GR000000000804AAA" },
+        "SandboxName": "qa2",
+        "Status": "Processing",
+        "CopyProgress": 15,
+        "CreatedDate": "2026-12-14T09:30:00.000+0000"
+      }
+    ],
+    "totalSize": 1,
+    "done": true
+  },
+  "warnings": []
+}

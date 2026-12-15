@@ -1,0 +1,47 @@
+{
+  "status": 1,
+  "result": {
+    "checkOnly": false,
+    "completedDate": "2026-12-14T10:05:10.000Z",
+    "createdDate": "2026-12-14T10:05:00.000Z",
+    "details": {
+      "componentFailures": [
+        {
+          "changed": false,
+          "columnNumber": "9",
+          "componentType": "ApexClass",
+          "created": false,
+          "deleted": false,
+          "fileName": "classes/AccountService.cls",
+          "fullName": "AccountService",
+          "lineNumber": "14",
+          "problem": "Variable does not exist: acct",
+          "problemType": "Error",
+          "success": false
+        }
+      ],
+      "componentSuccesses": [],
+      "runTestResult": { "numFailures": 0, "numTestsRun": 0, "totalTime": 0 }
+    },
+    "done": true,
+    "id": "0Af000000000202AAA",
+    "numberComponentErrors": 1,
+    "numberComponentsDeployed": 0,
+    "numberComponentsTotal": 1,
+    "status": "Failed",
+    "success": false,
+    "files": [
+      {
+        "fullName": "AccountService",
+        "type": "ApexClass",
+        "state": "Failed",
+        "filePath": "__PROJECT_ROOT__/force-app/main/default/classes/AccountService.cls",
+        "error": "Variable does not exist: acct (14:9)",
+        "problemType": "Error",
+        "lineNumber": 14,
+        "columnNumber": 9
+      }
+    ]
+  },
+  "warnings": []
+}

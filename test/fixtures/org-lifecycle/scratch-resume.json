@@ -1,0 +1,34 @@
+{
+  "status": 0,
+  "result": {
+    "username": "test-new456@example.com",
+    "scratchOrgInfo": {
+      "attributes": { "type": "ScratchOrgInfo", "url": "/services/data/v62.0/sobjects/ScratchOrgInfo/2SR000000000001AAA" },
+      "Id": "2SR000000000001AAA",
+      "Status": "Active",
+      "Edition": "Developer",
+      "SignupUsername": "test-new456@example.com",
+      "DurationDays": 7,
+      "ExpirationDate": "2026-12-21",
+      "ScratchOrg": "00D000000000008",
+      "LoginUrl": "https://site-ability-1234-dev-ed.scratch.my.salesforce.com",
+      "AuthCode": "[redacted]"
+    },
+    "authFields": {
+      "accessToken": "[redacted]",
+      "instanceUrl": "https://site-ability-1234-dev-ed.scratch.my.salesforce.com",
+      "orgId": "00D000000000008AAA",
+      "username": "test-new456@example.com",
+      "loginUrl": "https://site-ability-1234-dev-ed.scratch.my.salesforce.com",
+      "refreshToken": "[redacted]",
+      "clientId": "PlatformCLI",
+      "devHubUsername": "hub@acme.example",
+      "created": "1734339600000",
+      "expirationDate": "2026-12-21",
+      "createdOrgInstance": "CS42"
+    },
+    "orgId": "00D000000000008AAA",
+    "warnings": []
+  },
+  "warnings": []
+}

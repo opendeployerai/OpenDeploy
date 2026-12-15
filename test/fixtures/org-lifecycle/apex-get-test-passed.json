@@ -1,0 +1,27 @@
+{
+  "status": 0,
+  "result": {
+    "summary": {
+      "failRate": "0%",
+      "failing": 0,
+      "outcome": "Passed",
+      "passRate": "100%",
+      "passing": 4,
+      "skipped": 1,
+      "testRunId": "707000000000402AAA",
+      "testsRan": 4,
+      "testRunCoverage": "91.5%",
+      "orgWideCoverage": "80%"
+    },
+    "tests": [
+      {
+        "Id": "07M000000000511AAA",
+        "MethodName": "testCreate",
+        "Outcome": "Pass",
+        "ApexClass": { "Id": "01p000000000501AAA", "Name": "AccountServiceTest", "NamespacePrefix": null },
+        "FullName": "AccountServiceTest.testCreate"
+      }
+    ]
+  },
+  "warnings": []
+}

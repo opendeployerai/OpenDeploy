@@ -1,0 +1,9 @@
+{
+  "status": 0,
+  "result": {
+    "orgId": "00D000000000004AAA",
+    "url": "https://power-dream-1234-dev-ed.scratch.my.salesforce.com/secur/frontdoor.jsp?otp=FakeOneTimePassword123&startURL=%2Flightning&cshc=abc",
+    "username": "test-abc123@example.com"
+  },
+  "warnings": []
+}

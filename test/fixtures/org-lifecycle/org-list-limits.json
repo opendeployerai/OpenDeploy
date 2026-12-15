@@ -1,0 +1,11 @@
+{
+  "status": 0,
+  "result": [
+    { "name": "ActiveScratchOrgs", "max": 40, "remaining": 37 },
+    { "name": "DailyApiRequests", "max": 15000, "remaining": 14982 },
+    { "name": "DailyScratchOrgs", "max": 80, "remaining": 0 },
+    { "name": "DataStorageMB", "max": 5, "remaining": 5 },
+    { "name": "Package2VersionCreates", "max": 50, "remaining": 50 }
+  ],
+  "warnings": []
+}

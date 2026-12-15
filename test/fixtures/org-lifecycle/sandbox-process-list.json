@@ -1,0 +1,31 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": { "type": "SandboxProcess", "url": "/services/data/v62.0/tooling/sobjects/SandboxProcess/0GR000000000801AAA" },
+        "SandboxName": "Full1",
+        "Status": "Processing",
+        "CopyProgress": 42,
+        "CreatedDate": "2026-12-14T08:00:00.000+0000"
+      },
+      {
+        "attributes": { "type": "SandboxProcess", "url": "/services/data/v62.0/tooling/sobjects/SandboxProcess/0GR000000000802AAA" },
+        "SandboxName": "dev",
+        "Status": "Completed",
+        "CopyProgress": 100,
+        "CreatedDate": "2026-11-02T08:00:00.000+0000"
+      },
+      {
+        "attributes": { "type": "SandboxProcess", "url": "/services/data/v62.0/tooling/sobjects/SandboxProcess/0GR000000000803AAA" },
+        "SandboxName": "uat",
+        "Status": "Completed",
+        "CopyProgress": null,
+        "CreatedDate": "2026-10-01T08:00:00.000+0000"
+      }
+    ],
+    "totalSize": 3,
+    "done": true
+  },
+  "warnings": []
+}

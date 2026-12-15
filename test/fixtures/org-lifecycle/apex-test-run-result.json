@@ -1,0 +1,17 @@
+{
+  "status": 0,
+  "result": {
+    "records": [
+      {
+        "attributes": { "type": "ApexTestRunResult", "url": "/services/data/v62.0/sobjects/ApexTestRunResult/05m000000000401AAA" },
+        "Status": "Processing",
+        "MethodsCompleted": 12,
+        "MethodsEnqueued": 30,
+        "MethodsFailed": 2
+      }
+    ],
+    "totalSize": 1,
+    "done": true
+  },
+  "warnings": []
+}
