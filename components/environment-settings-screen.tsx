@@ -6,6 +6,7 @@ import useSWR, { useSWRConfig } from 'swr'
 import { ArrowDown, ArrowUp, Check, Copy, RefreshCw } from 'lucide-react'
 import { ApprovalsLink } from '@/components/approvals-link'
 import { EnvironmentTrackingSheet } from '@/components/environment-tracking-sheet'
+import { ReconnectButton } from '@/components/reconnect-button'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -31,6 +32,7 @@ import {
   WINDOW_MAX_DAYS,
   WINDOW_MIN_DAYS,
 } from '@/lib/environments/settings-view'
+import { reconnectPlan } from '@/lib/orgs/reconnect-plan'
 import { cn } from '@/lib/utils'
 
 const ORGS_ENDPOINT = '/api/orgs'
@@ -196,6 +198,7 @@ export function EnvironmentSettingsScreen() {
                   onRemove={() => setRemoving(env)}
                   onTrack={() => setTrackingEnv(env)}
                   onRenamed={reload}
+                  onReconnected={reload}
                 />
               ))}
             </ol>
@@ -314,6 +317,7 @@ function EnvironmentRow({
   onRemove,
   onTrack,
   onRenamed,
+  onReconnected,
 }: {
   environment: EnvironmentWithStatus
   isFirst: boolean
@@ -322,6 +326,7 @@ function EnvironmentRow({
   onRemove: () => void
   onTrack: () => void
   onRenamed: () => Promise<void>
+  onReconnected: () => Promise<void>
 }) {
   const inputId = useId()
   const errorId = useId()
@@ -457,6 +462,13 @@ function EnvironmentRow({
             This environment is unavailable. Run this command in a terminal to authorize it again, then refresh:
           </p>
           <CopyCommand command={status.loginCommand} />
+          <p className="text-xs text-muted-foreground">Or log in from OpenDeploy:</p>
+          <ReconnectButton
+            plan={reconnectPlan(environment)}
+            username={environment.username}
+            label={environment.label}
+            onReconnected={onReconnected}
+          />
         </div>
       ) : null}
     </li>
