@@ -137,6 +137,12 @@ export type OrgWithStatus = {
   instanceUrl: string | null
   orgType: OrgType
   connectedStatus: string
+  /** Whether the Salesforce CLI reports the org as a Dev_Hub (org-lifecycle-management R3.1). */
+  isDevHub: boolean
+  /** Whether the CLI reports the org (a scratch org) as expired or deleted (R5.5). */
+  isExpired: boolean
+  /** A scratch org's expiration date (YYYY-MM-DD), otherwise null. */
+  expirationDate: string | null
   /** The active Environment saved for this org, or null when it is not saved. */
   environment: Environment | null
 }
@@ -222,6 +228,9 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
           instanceUrl: org.instanceUrl,
           orgType: classifyOrg(org),
           connectedStatus: org.connectedStatus,
+          isDevHub: org.isDevHub,
+          isExpired: org.isExpired,
+          expirationDate: org.expirationDate,
           environment: byUsername.get(org.username) ?? null,
         })),
         environments: environments.map((env) => ({ ...env, availability: availability(env, orgs) })),

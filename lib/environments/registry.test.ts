@@ -22,6 +22,9 @@ function org(overrides: Partial<AuthorizedOrg> = {}): AuthorizedOrg {
     isSandbox: false,
     isScratch: false,
     connectedStatus: 'Connected',
+    isDevHub: false,
+    isExpired: false,
+    expirationDate: null,
     ...overrides,
   }
 }
@@ -153,6 +156,18 @@ describe('createOrgRegistry', () => {
     ])
     expect(result.environments).toHaveLength(1)
     expect(result.environments[0].availability).toEqual({ available: true })
+  })
+
+  it('reports the Dev Hub flag and scratch org expiry from the CLI (org-lifecycle-management R3.1, R5.5)', async () => {
+    gateway.orgs = [
+      org({ isDevHub: true }),
+      org({ username: 'scratch@example.com', isScratch: true, isExpired: true, expirationDate: '2026-04-01' }),
+    ]
+    const { orgs } = await registry().listOrgsWithStatus()
+    expect(orgs.map((o) => [o.username, o.isDevHub, o.isExpired, o.expirationDate])).toEqual([
+      ['dev@example.com', true, false, null],
+      ['scratch@example.com', false, true, '2026-04-01'],
+    ])
   })
 
   it('reuses the org list for 30 seconds unless refreshed', async () => {

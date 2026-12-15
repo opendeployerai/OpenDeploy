@@ -32,6 +32,12 @@ export type AuthorizedOrg = {
   isScratch: boolean
   /** The CLI's `connectedStatus`, such as `Connected` or `RefreshTokenAuthError`. */
   connectedStatus: string
+  /** From the CLI's `isDevHub` flag, or membership in `devHubs` (org-lifecycle-management R3.1). */
+  isDevHub: boolean
+  /** True when the CLI reports a scratch org as expired or deleted (org-lifecycle-management R5.5). */
+  isExpired: boolean
+  /** A scratch org's `expirationDate` (YYYY-MM-DD) as the CLI reports it, otherwise null. */
+  expirationDate: string | null
 }
 
 /**

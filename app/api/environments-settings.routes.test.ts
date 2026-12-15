@@ -98,10 +98,17 @@ describe('GET /api/orgs', () => {
     const body = await response.json()
     expect(body.orgs).toHaveLength(5)
     const dev = body.orgs.find((org: { username: string }) => org.username === DEV)
-    expect(dev).toMatchObject({ alias: 'sample-dev', orgType: 'sandbox', connectedStatus: 'Connected' })
+    expect(dev).toMatchObject({
+      alias: 'sample-dev',
+      orgType: 'sandbox',
+      connectedStatus: 'Connected',
+      isDevHub: false,
+      isExpired: false,
+      expirationDate: null,
+    })
     expect(dev.environment.label).toBe('Dev')
     const prod = body.orgs.find((org: { alias: string }) => org.alias === 'sample-prod')
-    expect(prod).toMatchObject({ orgType: 'production', environment: null })
+    expect(prod).toMatchObject({ orgType: 'production', isDevHub: true, environment: null })
   })
 
   it('reuses the org list and re-reads it with ?refresh=1', async () => {

@@ -81,6 +81,9 @@ describe('Property 10: Org type comes only from CLI flags', () => {
             isSandbox,
             isScratch,
             connectedStatus: 'Connected',
+            isDevHub: false,
+            isExpired: false,
+            expirationDate: null,
           }
           const gateway = {
             mode: 'cli' as const,

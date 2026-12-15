@@ -175,7 +175,16 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) 
 
 /* ------------------------------------------------------------ org list */
 
-const ORG_GROUPS = ['nonScratchOrgs', 'sandboxes', 'scratchOrgs', 'other'] as const
+const ORG_GROUPS = ['nonScratchOrgs', 'devHubs', 'sandboxes', 'scratchOrgs', 'other'] as const
+
+/** Scratch org `status` values that mean the org can no longer be used (org-lifecycle-management R5.5). */
+const EXPIRED_STATUSES = new Set(['expired', 'deleted'])
+
+function isExpiredOf(raw: JsonRecord): boolean {
+  if (bool(raw.isExpired)) return true
+  const status = str(raw.status)
+  return status !== null && EXPIRED_STATUSES.has(status.toLowerCase())
+}
 
 function connectedStatusOf(raw: JsonRecord): string {
   const connected = str(raw.connectedStatus)
@@ -197,13 +206,17 @@ export function parseOrgList(result: unknown): AuthorizedOrg[] {
       const username = str(raw.username)
       if (!username) continue
       const isScratch = group === 'scratchOrgs' || bool(raw.isScratch)
+      const isDevHub = group === 'devHubs' || bool(raw.isDevHub)
       const existing = byUsername.get(username)
       if (existing) {
         existing.isScratch ||= isScratch
         existing.isSandbox ||= bool(raw.isSandbox)
+        existing.isDevHub ||= isDevHub
+        existing.isExpired ||= isExpiredOf(raw)
         existing.alias ??= str(raw.alias)
         existing.orgId ??= str(raw.orgId)
         existing.instanceUrl ??= str(raw.instanceUrl)
+        existing.expirationDate ??= str(raw.expirationDate)
         continue
       }
       byUsername.set(username, {
@@ -214,6 +227,9 @@ export function parseOrgList(result: unknown): AuthorizedOrg[] {
         isSandbox: bool(raw.isSandbox),
         isScratch,
         connectedStatus: connectedStatusOf(raw),
+        isDevHub,
+        isExpired: isExpiredOf(raw),
+        expirationDate: str(raw.expirationDate),
       })
     }
   }

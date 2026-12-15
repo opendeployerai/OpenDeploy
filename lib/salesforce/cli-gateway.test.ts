@@ -10,6 +10,7 @@ import {
   InvalidGatewayArgumentError,
   NAMESPACE_CACHE_TTL_MS,
   ORG_NAMESPACE_QUERY,
+  parseOrgList,
   SOURCE_MEMBER_QUERY,
 } from './cli-gateway'
 import { resetSfLocationForTests } from './cli-locate'
@@ -96,6 +97,9 @@ describe('listOrgs', () => {
         isSandbox: false,
         isScratch: false,
         connectedStatus: 'Connected',
+        isDevHub: true,
+        isExpired: false,
+        expirationDate: null,
       },
       {
         username: 'uat@acme.example.uat',
@@ -105,6 +109,9 @@ describe('listOrgs', () => {
         isSandbox: true,
         isScratch: false,
         connectedStatus: 'RefreshTokenAuthError',
+        isDevHub: false,
+        isExpired: false,
+        expirationDate: null,
       },
       {
         username: 'dev@acme.example.sandbox',
@@ -114,6 +121,9 @@ describe('listOrgs', () => {
         isSandbox: true,
         isScratch: false,
         connectedStatus: 'Connected',
+        isDevHub: false,
+        isExpired: false,
+        expirationDate: null,
       },
       {
         username: 'test-abc123@example.com',
@@ -123,9 +133,41 @@ describe('listOrgs', () => {
         isSandbox: false,
         isScratch: true,
         connectedStatus: 'Connected',
+        isDevHub: false,
+        isExpired: false,
+        expirationDate: '2026-06-01',
+      },
+      {
+        username: 'test-old999@example.com',
+        alias: 'old-scratch',
+        orgId: '00D000000000005AAA',
+        instanceUrl: 'https://old-scratch-5678-dev-ed.scratch.my.salesforce.com',
+        isSandbox: false,
+        isScratch: true,
+        connectedStatus: 'Expired',
+        isDevHub: false,
+        isExpired: true,
+        expirationDate: '2026-04-01',
       },
     ])
     expect((await readLog())[0].argv).toEqual(['org', 'list', '--json'])
+  })
+})
+
+describe('parseOrgList', () => {
+  it('marks an org listed only under devHubs as a Dev Hub', () => {
+    const [hub] = parseOrgList({
+      nonScratchOrgs: [{ username: 'hub@acme.example', connectedStatus: 'Connected' }],
+      devHubs: [{ username: 'hub@acme.example', connectedStatus: 'Connected' }],
+    })
+    expect(hub).toMatchObject({ username: 'hub@acme.example', isDevHub: true, isExpired: false })
+  })
+
+  it('treats a Deleted scratch org status as expired', () => {
+    const [org] = parseOrgList({
+      scratchOrgs: [{ username: 'gone@example.com', status: 'Deleted', expirationDate: '2026-01-02' }],
+    })
+    expect(org).toMatchObject({ isScratch: true, isExpired: true, expirationDate: '2026-01-02' })
   })
 })
 

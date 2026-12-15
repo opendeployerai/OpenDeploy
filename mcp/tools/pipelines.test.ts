@@ -277,6 +277,9 @@ beforeEach(async () => {
     isSandbox: env.orgType !== 'production',
     isScratch: false,
     connectedStatus: 'Connected',
+    isDevHub: false,
+    isExpired: false,
+    expirationDate: null,
   }))
   runner = new FakeRunner()
   const approvals = createApprovalService({

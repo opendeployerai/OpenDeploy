@@ -56,6 +56,8 @@ describe('orgs and changes', () => {
       ['sample-prod', false],
     ])
     expect(orgs.every((org) => org.connectedStatus === 'Connected' && !org.isScratch)).toBe(true)
+    expect(orgs.filter((org) => org.isDevHub).map((org) => org.alias)).toEqual(['sample-prod'])
+    expect(orgs.every((org) => !org.isExpired && org.expirationDate === null)).toBe(true)
   })
 
   it('lists sample-dev changes keyed by Type:FullName', async () => {

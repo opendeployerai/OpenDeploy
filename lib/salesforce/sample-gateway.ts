@@ -16,7 +16,8 @@ import { getOrgBody, getSourceChanges, type SampleOrgKey } from '../source-org'
 import { getStorage } from '../storage'
 import type { Storage, TestLevel } from '../storage/types'
 import type { AuditEntry } from '../org-history/audit-map'
-import { assertKnownOrg, formatChangeId, isValidMetadataId } from './args'
+import { formatChangeId, isValidMetadataId, UnknownOrgError } from './args'
+import { findSimulatedOrg, listAllSampleOrgs, SAMPLE_ORGS, type SampleOrg } from './sample-orgs'
 import {
   OrgGatewayError,
   type AuditTrailQuery,
@@ -55,27 +56,15 @@ export const SAMPLE_TEST_COUNTS: Record<TestLevel, number> = {
   RunAllTestsInOrg: 8,
 }
 
-type SampleOrg = AuthorizedOrg & { environment: SampleOrgKey }
-
-const SAMPLE_ORGS: readonly SampleOrg[] = [
-  sampleOrg('dev', '00DSAMPLE0000000DEV', true),
-  sampleOrg('qa', '00DSAMPLE00000000QA', true),
-  sampleOrg('uat', '00DSAMPLE0000000UAT', true),
-  sampleOrg('hotfix', '00DSAMPLE0000HOTFIX', true),
-  sampleOrg('prod', '00DSAMPLE000000PROD', false),
-]
-
-function sampleOrg(environment: SampleOrgKey, orgId: string, isSandbox: boolean): SampleOrg {
-  return {
-    environment,
-    username: `sample-${environment}@opendeploy.sample`,
-    alias: `sample-${environment}`,
-    orgId,
-    instanceUrl: null,
-    isSandbox,
-    isScratch: false,
-    connectedStatus: 'Connected',
-  }
+/**
+ * The sample data a simulated org (org-lifecycle-management R15.1) reports:
+ * a scratch org looks like the dev org, a sandbox like the QA org, and any
+ * other org like production.
+ */
+function simulatedEnvironment(org: AuthorizedOrg): SampleOrgKey {
+  if (org.isScratch) return 'dev'
+  if (org.isSandbox) return 'qa'
+  return 'prod'
 }
 
 /** The sample data uses short type labels; the gateway uses Salesforce metadata type names. */
@@ -310,15 +299,8 @@ export class SampleOrgGateway implements OrgGateway {
   }
 
   async listOrgs(): Promise<AuthorizedOrg[]> {
-    return SAMPLE_ORGS.map((entry): AuthorizedOrg => ({
-      username: entry.username,
-      alias: entry.alias,
-      orgId: entry.orgId,
-      instanceUrl: entry.instanceUrl,
-      isSandbox: entry.isSandbox,
-      isScratch: entry.isScratch,
-      connectedStatus: entry.connectedStatus,
-    }))
+    // The built-in sample orgs plus the ones the SampleLifecycleGateway simulates.
+    return listAllSampleOrgs()
   }
 
   async listChanges(org: string, options: { windowDays: number; now: Date }): Promise<ChangeListing> {
@@ -526,8 +508,11 @@ export class SampleOrgGateway implements OrgGateway {
   }
 
   private resolveOrg(org: string): SampleOrg {
-    assertKnownOrg(org, SAMPLE_ORGS)
-    return SAMPLE_ORGS.find((candidate) => candidate.username === org || candidate.alias === org)!
+    const base = SAMPLE_ORGS.find((candidate) => candidate.username === org || candidate.alias === org)
+    if (base) return base
+    const simulatedOrg = findSimulatedOrg(org)
+    if (simulatedOrg) return { ...simulatedOrg, environment: simulatedEnvironment(simulatedOrg) }
+    throw new UnknownOrgError(String(org))
   }
 }
 

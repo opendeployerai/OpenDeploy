@@ -54,7 +54,19 @@
         "connectedStatus": "RefreshTokenAuthError"
       }
     ],
-    "devHubs": [],
+    "devHubs": [
+      {
+        "accessToken": "[redacted]",
+        "instanceUrl": "https://acme.my.salesforce.com",
+        "orgId": "00D000000000001AAA",
+        "username": "admin@acme.example",
+        "loginUrl": "https://login.salesforce.com",
+        "clientId": "PlatformCLI",
+        "alias": "acme-prod",
+        "isSandbox": false,
+        "connectedStatus": "Connected"
+      }
+    ],
     "scratchOrgs": [
       {
         "accessToken": "[redacted]",
@@ -70,6 +82,21 @@
         "isExpired": false,
         "status": "Active",
         "expirationDate": "2026-06-01"
+      },
+      {
+        "accessToken": "[redacted]",
+        "instanceUrl": "https://old-scratch-5678-dev-ed.scratch.my.salesforce.com",
+        "orgId": "00D000000000005AAA",
+        "username": "test-old999@example.com",
+        "loginUrl": "https://old-scratch-5678-dev-ed.scratch.my.salesforce.com",
+        "clientId": "PlatformCLI",
+        "isDevHub": false,
+        "alias": "old-scratch",
+        "isSandbox": false,
+        "isScratch": true,
+        "isExpired": true,
+        "status": "Expired",
+        "expirationDate": "2026-04-01"
       }
     ]
   },
