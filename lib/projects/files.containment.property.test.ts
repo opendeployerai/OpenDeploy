@@ -239,11 +239,15 @@ const insideTargets = [
   'force-app/toroot/force-app/main/default/classes/A.cls',
 ]
 
+// A backslash separates path segments only on Windows. On POSIX it is a legal file name character,
+// so the path with backslashes names one missing entry and must not be expected to resolve.
+// The mixed-separator inputs stay covered on every host by the oracle based property above.
+const insideSeparatorArb = process.platform === 'win32' ? separatorArb : fc.constant('/')
 const insideArb = fc
   .tuple(
     fc.constantFrom(...insideTargets),
     fc.array(fc.constantFrom('./', 'main/../', 'zz/../'), { maxLength: 2 }),
-    separatorArb,
+    insideSeparatorArb,
     fc.boolean(),
   )
   .filter(([target]) => {
