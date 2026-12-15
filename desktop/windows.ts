@@ -27,6 +27,20 @@ export function secureWebPreferences(preload?: string): WebPreferences {
   }
 }
 
+/**
+ * The white rocket mark from `brand/rocket-mark-white.svg`, inlined so the
+ * splash page loads nothing (its CSP is `default-src 'none'`).
+ */
+export const SPLASH_MARK_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 512 512" aria-hidden="true">' +
+  '<g transform="translate(21.41 21.41) scale(19.5491)" fill="none" stroke="#ffffff" stroke-width="1.23" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M6.53 14.96Q6.24 14.67 6.53 14.39L7.99 12.93Q8.27 12.64 8.56 12.93L11.07 15.44Q11.36 15.73 11.07 16.01L9.61 17.47Q9.33 17.76 9.04 17.47Z"/>' +
+  '<path d="M8.27 12.64C9.13 7.92 14.79 2.53 21.51 1.63Q22.47 1.53 22.37 2.49C21.47 9.21 16.08 14.87 11.36 15.73"/>' +
+  '<path d="M10.46 7.53L6.14 7.97Q5.23 8.06 4.75 8.84L3.15 11.46Q2.68 12.24 3.59 12.28L7.95 12.48"/>' +
+  '<path d="M16.47 13.54L16.03 17.86Q15.94 18.77 15.16 19.25L12.54 20.85Q11.76 21.32 11.72 20.41L11.52 16.05"/>' +
+  '<path d="M5.6 16.46C3.84 16.53 2.16 18.55 1.63 21.82Q1.54 22.46 2.18 22.37C5.45 21.84 7.47 20.16 7.54 18.4"/>' +
+  '<circle cx="16.39" cy="7.61" r="1.55"/></g></svg>'
+
 /** Static Splash_Window page. No scripts. */
 export function splashHtml(): string {
   return [
@@ -42,7 +56,7 @@ export function splashHtml(): string {
     '.bar i{display:block;width:40%;height:100%;background:#38bdf8;animation:s 1.2s ease-in-out infinite;}',
     '@keyframes s{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}',
     '</style></head><body>',
-    `<h1>${APP_TITLE}</h1><div class="bar"><i></i></div><p>Starting OpenDeploy\u2026</p>`,
+    `${SPLASH_MARK_SVG}<h1>${APP_TITLE}</h1><div class="bar"><i></i></div><p>Starting OpenDeploy\u2026</p>`,
     '</body></html>',
   ].join('')
 }

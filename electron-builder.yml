@@ -50,10 +50,16 @@ win:
     - target: nsis
       arch:
         - x64
+  # App icon for OpenDeploy.exe, its windows and taskbar button, and the shortcuts.
+  # Built from brand/icon-512.png by scripts/build-app-icon.mjs.
+  icon: brand/icon.ico
   # rcedit writes the version into FileVersion/ProductVersion of OpenDeploy.exe (R14.10).
   signAndEditExecutable: true
 
 nsis:
+  installerIcon: brand/icon.ico
+  uninstallerIcon: brand/icon.ico
+  installerHeaderIcon: brand/icon.ico
   artifactName: OpenDeploy-Setup-${version}.${ext}
   # Assisted, per-user installer: no admin rights (R11.1). desktop/installer.nsh
   # also skips the "all users" choice.
