@@ -3,6 +3,7 @@ import { connection } from 'next/server'
 import { AgentAccessLink } from '@/components/agent-access-link'
 import { ApprovalsLink } from '@/components/approvals-link'
 import { AskAiButton } from '@/components/assistant-panel'
+import { BrandLogo } from '@/components/brand-logo'
 import { DashboardBanners } from '@/components/dashboard-banners'
 import { DeploymentConsole } from '@/components/deployment-console'
 import { OrgsLink } from '@/components/orgs-link'
@@ -37,7 +38,9 @@ export default async function DashboardPage() {
     <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col gap-12 px-6 py-12 md:px-10">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold tracking-tight">OpenDeploy</h1>
+          <h1 className="text-xl font-semibold tracking-tight">
+            <BrandLogo />
+          </h1>
           <p className="text-sm text-muted-foreground">
             Promote changes through environments, one deployment at a time.
           </p>

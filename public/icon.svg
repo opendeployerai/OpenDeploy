@@ -1,26 +1,16 @@
-<svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <style>
-    @media (prefers-color-scheme: light) {
-      .background { fill: black; }
-      .foreground { fill: white; }
-    }
+    .mark { stroke: #0f3256; }
     @media (prefers-color-scheme: dark) {
-      .background { fill: white; }
-      .foreground { fill: black; }
+      .mark { stroke: #ffffff; }
     }
   </style>
-  <g clip-path="url(#clip0_7960_43945)">
-    <rect class="background" width="180" height="180" rx="37" />
-    <g style="transform: scale(95%); transform-origin: center">
-      <path class="foreground"
-        d="M101.141 53H136.632C151.023 53 162.689 64.6662 162.689 79.0573V112.904H148.112V79.0573C148.112 78.7105 148.098 78.3662 148.072 78.0251L112.581 112.898C112.701 112.902 112.821 112.904 112.941 112.904H148.112V126.672H112.941C98.5504 126.672 86.5638 114.891 86.5638 100.5V66.7434H101.141V100.5C101.141 101.15 101.191 101.792 101.289 102.422L137.56 66.7816C137.255 66.7563 136.945 66.7434 136.632 66.7434H101.141V53Z" />
-      <path class="foreground"
-        d="M65.2926 124.136L14 66.7372H34.6355L64.7495 100.436V66.7372H80.1365V118.47C80.1365 126.278 70.4953 129.958 65.2926 124.136Z" />
-    </g>
+  <g class="mark" transform="translate(21.41 21.41) scale(19.5491)" fill="none" stroke-width="1.23" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.53 14.96Q6.24 14.67 6.53 14.39L7.99 12.93Q8.27 12.64 8.56 12.93L11.07 15.44Q11.36 15.73 11.07 16.01L9.61 17.47Q9.33 17.76 9.04 17.47Z"/>
+    <path d="M8.27 12.64C9.13 7.92 14.79 2.53 21.51 1.63Q22.47 1.53 22.37 2.49C21.47 9.21 16.08 14.87 11.36 15.73"/>
+    <path d="M10.46 7.53L6.14 7.97Q5.23 8.06 4.75 8.84L3.15 11.46Q2.68 12.24 3.59 12.28L7.95 12.48"/>
+    <path d="M16.47 13.54L16.03 17.86Q15.94 18.77 15.16 19.25L12.54 20.85Q11.76 21.32 11.72 20.41L11.52 16.05"/>
+    <path d="M5.6 16.46C3.84 16.53 2.16 18.55 1.63 21.82Q1.54 22.46 2.18 22.37C5.45 21.84 7.47 20.16 7.54 18.4"/>
+    <circle cx="16.39" cy="7.61" r="1.55"/>
   </g>
-  <defs>
-    <clipPath id="clip0_7960_43945">
-      <rect width="180" height="180" fill="white" />
-    </clipPath>
-  </defs>
 </svg>

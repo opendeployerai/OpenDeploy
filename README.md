@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/rocket-logo-horizontal-white.svg">
+  <img alt="OpenDeploy" src="brand/rocket-logo-horizontal.svg" width="360">
+</picture>
+
 # OpenDeploy
 
 OpenDeploy is a local web app for moving Salesforce metadata between orgs. It runs on your own machine, uses the Salesforce CLI (`sf`) for every org operation, and stores its data in a SQLite file. There are no accounts, no sign-in, and no hosted services. An AI assistant is available if you configure a model provider.
