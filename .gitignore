@@ -32,3 +32,6 @@ next-env.d.ts
 *.db-wal
 *.db-shm
 .opendeploy/
+
+# Playwright MCP screenshots and logs
+/.playwright-mcp/
