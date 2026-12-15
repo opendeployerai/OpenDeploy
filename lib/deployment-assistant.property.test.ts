@@ -40,6 +40,14 @@ const ALLOWED = [
   'pushToScratchOrg',
   'runApexTests',
   'getOrgOperation',
+  // bulk-data-migration R14.1: data migration tools.
+  'listMigrationPlans',
+  'getMigrationPlan',
+  'startMigrationDryRun',
+  'startMigrationRun',
+  'getMigrationRun',
+  'startDataComparison',
+  'getDataComparison',
 ]
 
 const FORBIDDEN = /commit|merge|push|promot|branch|checkout|reset|rebase|versionControl|enableVersionControl|disableVersionControl|startDeployment|^start/i
@@ -47,6 +55,8 @@ const FORBIDDEN = /commit|merge|push|promot|branch|checkout|reset|rebase|version
 const READ_ONLY_EXCEPTIONS = new Set(['showPromotionStatus'])
 /** A Scratch_Push deploys source to a Managed_Scratch_Org; it is not a Git push (org-lifecycle R13.1). */
 const SCRATCH_EXCEPTIONS = new Set(['pushToScratchOrg'])
+/** Data migration starts go through migrationToolGate; none edits plans, retries, rolls back, or copies (bulk-data-migration R14.7). */
+const MIGRATION_EXCEPTIONS = new Set(['startMigrationDryRun', 'startMigrationRun', 'startDataComparison'])
 
 const stubModel = { specificationVersion: 'v3', provider: 'stub', modelId: 'stub' } as never
 
@@ -142,8 +152,10 @@ describe('Property 31: assistant tool set', () => {
     for (const name of ALLOWED) expect(names).toContain(name)
     expect([...names].sort()).toEqual([...ALLOWED].sort())
     for (const name of names) {
-      if (!READ_ONLY_EXCEPTIONS.has(name) && !SCRATCH_EXCEPTIONS.has(name)) expect(name).not.toMatch(FORBIDDEN)
+      if (!READ_ONLY_EXCEPTIONS.has(name) && !SCRATCH_EXCEPTIONS.has(name) && !MIGRATION_EXCEPTIONS.has(name)) expect(name).not.toMatch(FORBIDDEN)
     }
+    // No plan editing, retry, rollback, or copy tool (bulk-data-migration R14.7).
+    for (const name of names) expect(name).not.toMatch(/(save|create|update|delete|edit)MigrationPlan|retry|rollback|copy/i)
     // No org login, Dev Hub designation, or sandbox tool (org-lifecycle R13.9).
     for (const name of names) expect(name).not.toMatch(/login|designate|sandbox|setDevHub|clearDevHub|reconnect/i)
     // createUserStory is the only mutating pipeline tool.

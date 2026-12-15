@@ -25,6 +25,7 @@ import type {
 import type { ClientIdentity, TargetRef, ToolDescriptor, ToolTargets } from '../tool'
 import { type AgentAccessLevel, lowest, rank, type ToolCategory } from './levels'
 import { BRANCH_GUARDED_TOOLS, type BranchClass, classifyBranch } from './protected-branches'
+import { type MigrationDenial, migrationToolGate } from './migration-gate'
 import { type ScratchDenial, scratchToolGate } from './scratch-gate'
 
 /** The two tools that answer while Agent_Access is off (R6.2). */
@@ -85,6 +86,7 @@ export type Denial =
     }
   | { code: 'protected_branch'; errorCode: 'protected_branch'; branch: string }
   | Extract<ScratchDenial, { code: 'devhub_not_saved' | 'not_managed_scratch_org' }>
+  | Extract<MigrationDenial, { code: 'production_migration_ui_only' }>
 
 export type Decision =
   | { allow: true; effective: AgentAccessLevel; route: 'direct' | 'approval' }
@@ -132,6 +134,9 @@ export function requirementFor(
     case 'scratch-org-write':
       // No Approval_Request, even for a scratch org (org-lifecycle R13.5); `scratchToolGate` decides these calls.
       return { needs: 'non-production', route: 'direct' }
+    case 'data-nonprod-write':
+      // Never an Approval_Request: a production target is refused (bulk-data-migration R14.4); `migrationToolGate` decides these calls.
+      return { needs: 'non-production', route: 'direct' }
   }
 }
 
@@ -169,6 +174,9 @@ export function authorize(tool: ToolDescriptor, ctx: AuthorizeContext): Decision
     return deny({ code: 'not_found', errorCode: 'not_found', scope: 'project', label: hiddenProject.label })
   }
 
+  // `start_migration_run` follows its own gate (bulk-data-migration R14.3, R14.4).
+  if (category === 'data-nonprod-write') return authorizeMigrationRun(ctx.targets)
+
   // Rule 3: the lowest level of every named target governs (R6.6).
   const effective = lowest(allLevels(ctx.targets))
 
@@ -205,6 +213,32 @@ function authorizeScratch(tool: ToolDescriptor, category: ToolCategory, ctx: Aut
     settingsAddress: ctx.settingsAddress,
   })
   return decision.allow ? decision : deny(decision.denial)
+}
+
+/**
+ * A `data-nonprod-write` call: the Environment it only reads is the source
+ * and the one it changes is the target. A call that names no target fails
+ * closed as `permission_denied` at `off`; one that names no separate source
+ * uses the target for both.
+ */
+function authorizeMigrationRun(targets: TargetFacts): Decision {
+  const target = targets.environments.find((env) => env.role !== 'read')
+  if (!target) {
+    return deny({ code: 'access_denied', errorCode: 'permission_denied', scope: 'environment', label: 'target', level: 'off', needs: 'non-production' })
+  }
+  const source = targets.environments.find((env) => env.role === 'read') ?? target
+  const decision = migrationToolGate({ tool: 'start_migration_run', source, target })
+  if (decision.allow) return { allow: true, effective: lowest([source.level, target.level]), route: 'direct' }
+  const { denial } = decision
+  if (denial.code === 'production_migration_ui_only') return deny(denial)
+  return deny({
+    code: 'access_denied',
+    errorCode: 'permission_denied',
+    scope: denial.scope,
+    label: denial.label,
+    level: denial.level,
+    needs: denial.needs,
+  })
 }
 
 function allLevels(targets: TargetFacts): AgentAccessLevel[] {
@@ -342,7 +376,33 @@ class FactLoader {
         return
       case 'scratch_org':
         return this.addScratchOrg(ref.org)
+      case 'migration_plan': {
+        const plan = await this.storage.migrationPlans.get(ref.id)
+        if (!plan || plan.mode !== this.mode) throw notFound('migration_plan', ref.id)
+        return this.addMigrationPair(plan, ref.targetRole ?? 'read')
+      }
+      case 'migration_run': {
+        const run = await this.storage.migrationRuns.get(ref.id)
+        if (!run || run.mode !== this.mode) throw notFound('migration_run', ref.id)
+        return this.addMigrationPair(run, 'read')
+      }
+      case 'data_comparison': {
+        const comparison = await this.storage.dataComparisons.get(ref.id)
+        if (!comparison || comparison.mode !== this.mode) throw notFound('data_comparison', ref.id)
+        return this.addMigrationPair(comparison, 'read')
+      }
     }
+  }
+
+  /**
+   * The source and target Environments of a Data_Migrator record
+   * (bulk-data-migration R14.2, R14.3). The source is only read. A removed
+   * Environment is skipped, so the record's history stays readable; the
+   * DataMigrationService refuses to start work with it (R13.1).
+   */
+  private async addMigrationPair(record: { sourceEnvId: string; targetEnvId: string }, targetRole: 'read' | 'change'): Promise<void> {
+    await this.addEnvironmentById(record.sourceEnvId, 'read')
+    await this.addEnvironmentById(record.targetEnvId, targetRole)
   }
 
   // --- Dev Hub and scratch orgs (org-lifecycle R13.3 to R13.7) ---

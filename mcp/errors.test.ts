@@ -19,11 +19,11 @@ function code(source: ErrorSource): ErrorCode {
 }
 
 describe('ERROR_CODES', () => {
-  it('lists the 27 codes of the design table plus the two scratch org codes, in order, each documented', () => {
-    expect(ERROR_CODES).toHaveLength(29)
+  it('lists the 27 codes of the design table plus the scratch org and data migration codes, in order, each documented', () => {
+    expect(ERROR_CODES).toHaveLength(30)
     expect(ERROR_CODES[0]).toBe('agent_access_off')
-    expect(ERROR_CODES.slice(11, 13)).toEqual(['devhub_not_saved', 'not_managed_scratch_org'])
-    expect(ERROR_CODES[28]).toBe('internal_error')
+    expect(ERROR_CODES.slice(11, 14)).toEqual(['devhub_not_saved', 'not_managed_scratch_org', 'production_migration_ui_only'])
+    expect(ERROR_CODES[29]).toBe('internal_error')
     expect(Object.keys(ERROR_CODE_DOCS)).toEqual([...ERROR_CODES])
   })
 })

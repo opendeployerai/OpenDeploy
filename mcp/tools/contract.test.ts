@@ -518,7 +518,64 @@ const FIXTURES: Record<string, Fixture> = {
     notFound: () => ({ operationId: 'op_missing' }),
   },
   delete_scratch_org: { valid: async () => (await scratchWorld(), { org: DELETE_ALIAS }) },
+
+  // Data migration (bulk-data-migration R14): a saved plan from Dev to QA on the sample data.
+  list_migration_plans: { valid: async () => (await migrationPlan(), {}) },
+  get_migration_plan: { valid: async () => ({ planId: await migrationPlan() }), notFound: () => ({ planId: UNKNOWN_PLAN }) },
+  start_migration_dry_run: { valid: async () => ({ planId: await migrationPlan() }), notFound: () => ({ planId: UNKNOWN_PLAN }) },
+  start_migration_run: {
+    valid: async () => ({ planId: await migrationPlan(), idempotencyKey: 'contract-run-1' }),
+    notFound: () => ({ planId: UNKNOWN_PLAN, idempotencyKey: 'contract-run-2' }),
+  },
+  get_migration_run: {
+    valid: async () => {
+      const runs = await h.storage.migrationRuns.listForPlan(await migrationPlan())
+      if (runs.length === 0) throw new Error('start_migration_run left no Migration_Run')
+      return { runId: runs[0].id }
+    },
+    notFound: () => ({ runId: 'run_missing' }),
+  },
+  start_data_comparison: { valid: async () => ({ planId: await migrationPlan() }), notFound: () => ({ planId: UNKNOWN_PLAN }) },
+  get_data_comparison: {
+    valid: async () => {
+      const comparisons = await h.storage.dataComparisons.list('sample')
+      if (comparisons.length === 0) throw new Error('start_data_comparison left no Data_Comparison')
+      return { comparisonId: comparisons[0].id }
+    },
+    notFound: () => ({ comparisonId: 'comparison_missing' }),
+  },
 }
+
+const UNKNOWN_PLAN = 'plan_missing'
+
+/** A Migration_Plan from Dev to QA: Account, upserted on its External ID field. */
+const migrationPlan = () =>
+  once('migrationPlan', async () => {
+    const envs = (await h.storage.environments.list()).filter((e) => e.mode === 'sample' && e.removedAt === null)
+    const id = (label: string) => {
+      const env = envs.find((e) => e.label === label)
+      if (!env) throw new Error(`no sample Environment ${label}`)
+      return env.id
+    }
+    const plan = await h.storage.migrationPlans.create({
+      mode: 'sample',
+      name: 'Contract plan',
+      sourceEnvId: id('Dev'),
+      targetEnvId: id('QA'),
+      objects: [
+        {
+          object: 'Account',
+          fields: ['Name', 'Legacy_Id__c'],
+          filter: { condition: null, limit: null },
+          operation: { kind: 'upsert', externalIdField: 'Legacy_Id__c' },
+          lookupRules: {},
+          maskingRules: {},
+        },
+      ],
+      options: { skipMigrated: true },
+    })
+    return plan.id
+  })
 
 const SCRATCH_ALIAS = 'contract-scratch'
 const DELETE_ALIAS = 'contract-doomed'

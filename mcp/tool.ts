@@ -23,7 +23,7 @@ export type ServiceArea = 'projects' | 'git' | 'pipeline'
 export const SERVICE_AREAS = ['projects', 'git', 'pipeline'] as const satisfies readonly ServiceArea[]
 
 /** The catalog section a tool belongs to (README table, Workflow_Guide). */
-export type ToolGroup = 'environment' | 'deployment' | 'project' | 'git' | 'story' | 'pipeline' | 'approval' | 'job' | 'org' | 'meta'
+export type ToolGroup = 'environment' | 'deployment' | 'project' | 'git' | 'story' | 'pipeline' | 'approval' | 'job' | 'org' | 'data' | 'meta'
 
 /** The client name and version an MCP_Client reports at initialize. Self-reported, not authenticated. */
 export type ClientIdentity = { name: string; version: string }
@@ -82,6 +82,11 @@ export type ToolDescriptor = {
  *   org tool (org-lifecycle R13.3, R13.4).
  * - `scratch_org` names a scratch org by username or alias; it also adds the
  *   Dev Hub and, when the org is saved, its Environment (org-lifecycle R13.6, R13.7).
+ * - `migration_plan`, `migration_run`, and `data_comparison` name a record of
+ *   the Data_Migrator by id; each resolves to its source Environment (read)
+ *   and its target Environment. The target is read too unless `targetRole`
+ *   is `change`, which only `start_migration_run` uses (bulk-data-migration
+ *   R14.2, R14.3).
  */
 export type TargetRef =
   | { scope: 'environment'; label: string; role?: 'read' | 'change' }
@@ -93,6 +98,8 @@ export type TargetRef =
   | { scope: 'branch'; project: string; name: string }
   | { scope: 'dev_hub' }
   | { scope: 'scratch_org'; org: string }
+  | { scope: 'migration_plan'; id: string; targetRole?: 'read' | 'change' }
+  | { scope: 'migration_run' | 'data_comparison'; id: string }
 
 /** The part of a tool definition `loadTargetFacts` calls. */
 export type ToolTargets<I> = {
@@ -188,7 +195,7 @@ export type AnyToolDefinition = ToolDefinition<any, any>
 export const IDEMPOTENCY_KEY_FIELD = 'idempotencyKey'
 
 const TOOL_NAME = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
-const TOOL_GROUPS: ReadonlySet<string> = new Set<ToolGroup>(['environment', 'deployment', 'project', 'git', 'story', 'pipeline', 'approval', 'job', 'org', 'meta'])
+const TOOL_GROUPS: ReadonlySet<string> = new Set<ToolGroup>(['environment', 'deployment', 'project', 'git', 'story', 'pipeline', 'approval', 'job', 'org', 'data', 'meta'])
 const TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategory>([
   'meta',
   'read',
@@ -198,6 +205,7 @@ const TOOL_CATEGORIES: ReadonlySet<string> = new Set<ToolCategory>([
   'org-prod-validate',
   'org-prod-write',
   'scratch-org-write',
+  'data-nonprod-write',
 ])
 const AREAS: ReadonlySet<string> = new Set<string>(SERVICE_AREAS)
 

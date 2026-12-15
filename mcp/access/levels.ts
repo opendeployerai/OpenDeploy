@@ -38,3 +38,4 @@ export type ToolCategory =
   | 'org-prod-validate' // Check_Only_Validation against a Production_Environment
   | 'org-prod-write' // Approval_Gated_Action
   | 'scratch-org-write' // create, delete, push to, or run tests in a scratch org; never an Approval_Request (org-lifecycle R13.5)
+  | 'data-nonprod-write' // start a Migration_Run into a non-production Environment; a production target is refused (bulk-data-migration R14.3, R14.4)

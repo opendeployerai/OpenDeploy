@@ -83,6 +83,9 @@ function oracleRow(tool: ToolDescriptor, targets: TargetFacts): Row {
     case 'scratch-org-write':
       // Not in this table: scratchToolGate decides these calls (scratch-gate.test.ts).
       throw new Error('scratch-org-write is outside the decision table')
+    case 'data-nonprod-write':
+      // Not in this table: migrationToolGate decides these calls (migration-gate.test.ts).
+      throw new Error('data-nonprod-write is outside the decision table')
   }
 }
 

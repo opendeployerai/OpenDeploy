@@ -53,7 +53,14 @@
     "delete_scratch_org",
     "push_to_scratch_org",
     "start_apex_tests",
-    "get_org_operation"
+    "get_org_operation",
+    "list_migration_plans",
+    "get_migration_plan",
+    "start_migration_dry_run",
+    "start_migration_run",
+    "get_migration_run",
+    "start_data_comparison",
+    "get_data_comparison"
   ],
   "errorCodes": [
     "agent_access_off",
@@ -69,6 +76,7 @@
     "environment_unavailable",
     "devhub_not_saved",
     "not_managed_scratch_org",
+    "production_migration_ui_only",
     "target_busy",
     "project_busy",
     "working_tree_dirty",

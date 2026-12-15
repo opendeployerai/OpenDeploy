@@ -6,17 +6,28 @@
  * deployment to a production target (Req 13.3), describe component errors and
  * test failures in plain language (Req 13.4), and pass every result through
  * `redact` before it reaches the model (Req 12.6).
+ *
+ * The data migration tools (bulk-data-migration R14.1, R14.6, R14.7) call the
+ * DataMigrationService with the `agent` actor behind the MCP_Server's
+ * `migrationToolGate`, and return no record field values.
  */
 
 import { tool, ToolLoopAgent, type InferAgentUIMessage, type LanguageModel } from 'ai'
 import { z } from 'zod'
 
-import { loadTargetFacts } from '../mcp/access/authorize'
+import { AGENT_ACCESS_SETTINGS_PATH, loadTargetFacts } from '../mcp/access/authorize'
+import { rank } from '../mcp/access/levels'
+import { MIGRATION_WRITE_TOOL, migrationToolGate, type MigrationDenial, type MigrationToolName } from '../mcp/access/migration-gate'
 import { scratchToolGate, type ScratchDenial } from '../mcp/access/scratch-gate'
 import type { TargetRef } from '../mcp/tool'
 import { createModel } from './ai/model'
 import { listChanges as defaultListChanges, type FinderListing } from './changes/finder'
 import { getConfig, type AiSettings } from './config'
+import { agentComparisonView, agentPlanView, agentRunView, stripValues } from './data-migration/agent-views'
+import { getDataMigrationService, type DataMigrationService } from './data-migration/service'
+import type { ComparisonObjectInput } from './data-migration/service-comparisons'
+import type { RunView } from './data-migration/service-runs'
+import { FINAL_RUN_STATUSES, type DataMigrationError, type DataResult, type MatchKey, type MigrationRun } from './data-migration/types'
 import { getDeploymentService, type DeploymentService, type ServiceFailure, type ValidationCheck } from './deployments/service'
 import { getOrgRegistry, type EnvironmentWithStatus } from './environments/registry'
 import { redactGitText } from './git/redact'
@@ -76,6 +87,12 @@ Scratch orgs:
 - You can delete, push to, and run tests in only the scratch orgs OpenDeployer created (managed true). deleteScratchOrg deletes one org; only use it when the user asked for that org to be deleted.
 - These tools follow the user's agent access settings. If one is refused, explain the reason it gives. You cannot log in to orgs, designate a Dev Hub, save a scratch org as an environment, or create, refresh, or delete sandboxes; tell the user to do those on the Orgs screen.
 
+Data migration:
+- Use listMigrationPlans and getMigrationPlan to find the saved Migration_Plans. startMigrationDryRun, startMigrationRun, and startDataComparison return at once; use getMigrationRun and getDataComparison to report progress and counts when the user asks.
+- Suggest a dry run before a run. Only start a run when the user asked for records to be copied. A run into a production org is refused; tell the user to start it on the Data screen.
+- You see counts, statuses, and error messages, never record values. You cannot create, edit, or delete plans, retry a run, roll back a run, or copy missing records; tell the user to do those on the Data screen.
+- These tools follow the user's agent access settings. If one is refused, explain the reason it gives.
+
 Rules:
 - Never invent environment labels, change ids, or deployment ids. Use only values returned by tools.
 - Only deploy when the user has asked for a deployment in this conversation.
@@ -112,7 +129,19 @@ export type AssistantOrgs = Pick<
   'getDevHub' | 'readQuota' | 'createScratchOrg' | 'deleteScratchOrgs' | 'push' | 'startTests'
 >
 
+/**
+ * The Data_Migrator operations the data migration tools call: the same ones the
+ * Data_Migration_Screen uses (bulk-data-migration R14.1). No plan editing, retry,
+ * rollback, or copy operation (R14.7).
+ */
+export type AssistantDataMigration = Pick<
+  DataMigrationService,
+  'listPlans' | 'getPlan' | 'startDryRun' | 'startRun' | 'getRun' | 'startComparison' | 'getComparison'
+>
+
 export type DeploymentAssistantDeps = {
+  /** Defaults to `getDataMigrationService()`. */
+  dataMigration?: AssistantDataMigration
   service?: AssistantService
   projects?: AssistantProjects
   localChanges?: AssistantLocalChanges
@@ -307,6 +336,57 @@ function gateFailure(denial: ScratchDenial) {
   }
 }
 
+// --- Data migration results (bulk-data-migration R14) -----------------------
+
+/** Address of the Data_Migration_Screen. */
+const DATA_MIGRATION_PATH = '/data'
+
+/** A `migrationToolGate` refusal in plain language, with the same Error_Code the MCP_Server returns. */
+function migrationGateFailure(denial: MigrationDenial) {
+  switch (denial.code) {
+    case 'production_migration_ui_only':
+      return {
+        error: `${denial.label} is a production org. Production data migrations must be started by the user on the Data screen at ${DATA_MIGRATION_PATH}; pick a non-production target or ask the user.`,
+        code: denial.errorCode,
+      }
+    case 'access_denied':
+      return {
+        error: `The ${denial.side} environment ${denial.label} has agent access ${denial.level}; this needs ${denial.needs} or higher. The user can change it in the agent access settings.`,
+        code: denial.errorCode,
+      }
+  }
+}
+
+/** A failed Data_Migrator call as a tool result; the message is value-stripped (R14.6). */
+function migrationFailure(error: DataMigrationError) {
+  return {
+    error: stripValues(error.message, [error.object, error.field]),
+    code: error.code,
+    ...(error.object ? { object: error.object } : {}),
+    ...(error.field ? { field: error.field } : {}),
+  }
+}
+
+function isFinalRun(run: Pick<MigrationRun, 'status'>): boolean {
+  return FINAL_RUN_STATUSES.includes(run.status)
+}
+
+/** Choices for one compared object, as the model gives them. */
+type ComparisonChoice = {
+  object: string
+  comparedFields?: string[]
+  matchKey?: MatchKey
+  filter?: { condition?: string; maxRows?: number }
+}
+
+function toComparisonObject(choice: ComparisonChoice): ComparisonObjectInput {
+  const out: ComparisonObjectInput = { object: choice.object }
+  if (choice.comparedFields) out.comparedFields = [...choice.comparedFields]
+  if (choice.matchKey) out.matchKey = choice.matchKey
+  if (choice.filter) out.sourceFilter = { condition: choice.filter.condition ?? null, limit: choice.filter.maxRows ?? null }
+  return out
+}
+
 // --- Actions ---------------------------------------------------------------
 
 type EnvironmentLookup =
@@ -387,6 +467,75 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
       scratchOrg: scratch?.scratchOrg,
     })
     return decision.allow ? null : gateFailure(decision.denial)
+  }
+
+  const dataMigration = () => deps.dataMigration ?? getDataMigrationService()
+
+  /** Refusal while Agent_Access is off, as the MCP_Server gives it (mcp-server R6.2). */
+  async function agentAccessOff() {
+    const settings = await storage().agentSettings.get()
+    if (settings.enabled) return null
+    return {
+      error: `Agent access is off, so data migration tools are not available. The user can turn it on at ${AGENT_ACCESS_SETTINGS_PATH}.`,
+      code: 'agent_access_off',
+    }
+  }
+
+  /**
+   * The MCP_Server's data migration gate, with facts read the same way (bulk-data-migration
+   * R14.2 to R14.4): the source and target Environments of the named plan, run, or comparison,
+   * or the two named Environments, with their current Agent_Access_Levels. Returns a refusal
+   * result, or null when the call may go ahead.
+   */
+  async function migrationGate(tool: MigrationToolName, refs: TargetRef[]) {
+    const off = await agentAccessOff()
+    if (off) return off
+    const loaded = await loadTargetFacts({ targets: () => refs }, undefined, { storage, mode })
+    if (!loaded.ok) {
+      const { scope, label, validLabels } = loaded.failure
+      return { error: `No ${scope.replace(/_/g, ' ')} "${label}" is available.`, code: 'not_found', ...(validLabels ? { validLabels } : {}) }
+    }
+    const envs = loaded.facts.environments
+    // An Environment at `off` looks absent, as on the MCP_Server (mcp-server R6.7).
+    const hidden = envs.find((env) => env.level === 'off')
+    if (hidden) return { error: `No environment "${hidden.label}" is available.`, code: 'not_found' }
+    const write = tool === MIGRATION_WRITE_TOOL
+    // The source is added first and only read; a run changes the target. A removed
+    // Environment is skipped, so the other one stands for both, as `authorize` does.
+    const target = write ? envs.find((env) => env.role !== 'read') : (envs[1] ?? envs[0])
+    if (!target) {
+      return write
+        ? { error: 'The target environment of this plan is not available, so no run can start.', code: 'permission_denied' }
+        : null
+    }
+    const source = (write ? envs.find((env) => env.role === 'read') : envs[0]) ?? target
+    const decision = migrationToolGate({ tool, source, target })
+    return decision.allow ? null : migrationGateFailure(decision.denial)
+  }
+
+  async function envLabel(envId: string): Promise<string | null> {
+    return (await storage().environments.get(envId))?.label ?? null
+  }
+
+  /** A run with its steps for the model: counts, statuses, and value-stripped messages (R14.6). */
+  async function runResult(view: Pick<RunView, 'run' | 'steps'>) {
+    const run = agentRunView(view.run, view.steps)
+    const [source, target] = await Promise.all([envLabel(run.sourceEnvId), envLabel(run.targetEnvId)])
+    return { run, source, target, final: isFinalRun(run) }
+  }
+
+  async function startedRun(started: DataResult<MigrationRun>) {
+    if (!started.ok) return migrationFailure(started.error)
+    const view = await dataMigration().getRun(started.value.id)
+    if (!view) return { error: `No migration run with id ${started.value.id} exists.`, code: 'not_found' }
+    return { started: true, ...(await runResult(view)) }
+  }
+
+  /** The saved, not removed Environment of this mode with this label, ignoring case, or id. */
+  async function migrationEnvironment(label: string) {
+    const envs = (await storage().environments.list()).filter((env) => env.mode === mode() && env.removedAt === null)
+    const wanted = label.trim().toLowerCase()
+    return envs.find((env) => env.label.toLowerCase() === wanted) ?? envs.find((env) => env.id === label.trim()) ?? null
   }
 
   /** Finds a registered project by label (ignoring case and spaces) or by id. */
@@ -835,6 +984,114 @@ export function createAssistantActions(deps: Omit<DeploymentAssistantDeps, 'mode
         }
         return { operation: operationView(op) }
       }),
+
+    // --- Data migration (bulk-data-migration R14): the Data_Migration_Screen's operations behind
+    // the MCP gate, with the `agent` actor. Results carry ids, labels, names, counts, statuses,
+    // and value-stripped messages, never record field values (R14.6).
+
+    listMigrationPlans: () =>
+      safely(async () => {
+        const off = await agentAccessOff()
+        if (off) return off
+        const [plans, levelRows] = await Promise.all([dataMigration().listPlans(), storage().accessLevels.list('environment')])
+        const levels = new Map(levelRows.map((row) => [row.scopeId, row.level] as const))
+        // A plan is listed only when both its Environments are `read-only` or higher (R14.2).
+        const readable = (envId: string) => rank(levels.get(envId) ?? 'off') >= rank('read-only')
+        const visible = plans
+          .filter((plan) => readable(plan.sourceEnvId) && readable(plan.targetEnvId))
+          .map((plan) => ({
+            id: plan.id,
+            name: plan.name,
+            source: plan.sourceLabel,
+            target: plan.targetLabel,
+            objectCount: plan.objectCount,
+            latestRun: plan.latestRun
+              ? { id: plan.latestRun.id, status: plan.latestRun.status, finishedAt: plan.latestRun.finishedAt }
+              : null,
+          }))
+        return { total: visible.length, plans: visible }
+      }),
+
+    getMigrationPlan: ({ planId }: { planId: string }) =>
+      safely(async () => {
+        const denied = await migrationGate('get_migration_plan', [{ scope: 'migration_plan', id: planId }])
+        if (denied) return denied
+        const plan = await dataMigration().getPlan(planId)
+        if (!plan) return { error: `No migration plan with id ${planId} exists.`, code: 'not_found' }
+        const [source, target] = await Promise.all([envLabel(plan.sourceEnvId), envLabel(plan.targetEnvId)])
+        return { plan: agentPlanView(plan), source, target }
+      }),
+
+    startMigrationDryRun: ({ planId }: { planId: string }) =>
+      safely(async () => {
+        const denied = await migrationGate('start_migration_dry_run', [{ scope: 'migration_plan', id: planId }])
+        if (denied) return denied
+        return startedRun(await dataMigration().startDryRun(planId, 'agent'))
+      }),
+
+    startMigrationRun: ({ planId }: { planId: string }) =>
+      safely(async () => {
+        const denied = await migrationGate('start_migration_run', [{ scope: 'migration_plan', id: planId, targetRole: 'change' }])
+        if (denied) return denied
+        return startedRun(await dataMigration().startRun(planId, {}, 'agent'))
+      }),
+
+    getMigrationRun: ({ runId }: { runId: string }) =>
+      safely(async () => {
+        const denied = await migrationGate('get_migration_run', [{ scope: 'migration_run', id: runId }])
+        if (denied) return denied
+        const view = await dataMigration().getRun(runId)
+        if (!view) return { error: `No migration run with id ${runId} exists.`, code: 'not_found' }
+        const children = view.children.map((c) => ({ id: c.id, kind: c.kind, status: c.status, startedAt: c.startedAt, finishedAt: c.finishedAt }))
+        return { ...(await runResult(view)), children }
+      }),
+
+    startDataComparison: (input: { planId?: string; source?: string; target?: string; object?: ComparisonChoice }) =>
+      safely(async () => {
+        let started: DataResult<{ id: string }>
+        if (input.planId !== undefined) {
+          if (input.source !== undefined || input.target !== undefined || input.object !== undefined) {
+            return { error: 'Give either a plan id, or a source, a target, and an object, not both.' }
+          }
+          const denied = await migrationGate('start_data_comparison', [{ scope: 'migration_plan', id: input.planId }])
+          if (denied) return denied
+          started = await dataMigration().startComparison({ planId: input.planId }, 'agent')
+        } else {
+          if (input.source === undefined || input.target === undefined || input.object === undefined) {
+            return { error: 'Give a plan id, or a source, a target, and an object.' }
+          }
+          const off = await agentAccessOff()
+          if (off) return off
+          const [source, target] = await Promise.all([migrationEnvironment(input.source), migrationEnvironment(input.target)])
+          const unknown = !source ? input.source : !target ? input.target : null
+          if (unknown !== null || !source || !target) return { error: `No environment "${unknown}" is available.`, code: 'not_found' }
+          const denied = await migrationGate('start_data_comparison', [
+            { scope: 'environment', label: source.label, role: 'read' },
+            { scope: 'environment', label: target.label, role: 'read' },
+          ])
+          if (denied) return denied
+          started = await dataMigration().startComparison(
+            { sourceEnvId: source.id, targetEnvId: target.id, object: toComparisonObject(input.object) },
+            'agent',
+          )
+        }
+        if (!started.ok) return migrationFailure(started.error)
+        const view = await dataMigration().getComparison(started.value.id)
+        if (!view) return { error: `No data comparison with id ${started.value.id} exists.`, code: 'not_found' }
+        const comparison = agentComparisonView(view)
+        return { started: true, comparison, final: comparison.status !== 'pending' && comparison.status !== 'running' }
+      }),
+
+    getDataComparison: ({ comparisonId }: { comparisonId: string }) =>
+      safely(async () => {
+        const denied = await migrationGate('get_data_comparison', [{ scope: 'data_comparison', id: comparisonId }])
+        if (denied) return denied
+        const view = await dataMigration().getComparison(comparisonId)
+        if (!view) return { error: `No data comparison with id ${comparisonId} exists.`, code: 'not_found' }
+        // `agentComparisonView` keeps the category counts and drops the differing records (R14.6).
+        const comparison = agentComparisonView(view)
+        return { comparison, final: comparison.status !== 'pending' && comparison.status !== 'running' }
+      }),
   }
 }
 
@@ -844,6 +1101,7 @@ export type AssistantActions = ReturnType<typeof createAssistantActions>
 
 const deploymentIdInput = z.object({ deploymentId: z.string().min(1) })
 const projectInput = z.object({ project: z.string().min(1).describe('Label of the project') })
+const migrationPlanInput = z.object({ planId: z.string().min(1).max(200).describe('Migration_Plan id, from listMigrationPlans') })
 
 function createTools(actions: AssistantActions) {
   return {
@@ -1029,6 +1287,81 @@ function createTools(actions: AssistantActions) {
         'Get one scratch org operation (creation, deletion, push, pull, or test run) by id: its status, progress, result, and error. final is true once it succeeded, failed, or was canceled.',
       inputSchema: z.object({ operationId: z.string().min(1).max(200) }),
       execute: (input) => actions.getOrgOperation(input),
+    }),
+
+    listMigrationPlans: tool({
+      description:
+        'List the saved data Migration_Plans with id, name, source and target environment labels, object count, and the status of the latest run. Plans are created and edited by the user on the Data screen. Changes nothing.',
+      inputSchema: z.object({}),
+      execute: () => actions.listMigrationPlans(),
+    }),
+
+    getMigrationPlan: tool({
+      description:
+        'Get one Migration_Plan: for each object the fields, insert or upsert, whether a filter applies, the row limit, and the lookup and masking rule kinds. Filter conditions and masking values are not returned. Changes nothing.',
+      inputSchema: migrationPlanInput,
+      execute: (input) => actions.getMigrationPlan(input),
+    }),
+
+    startMigrationDryRun: tool({
+      description:
+        'Start a dry run of a Migration_Plan: reads the source org and reports per object how many rows would load or fail and the problems found, without writing to the target org. Returns at once; read the result with getMigrationRun.',
+      inputSchema: migrationPlanInput,
+      execute: (input) => actions.startMigrationDryRun(input),
+    }),
+
+    startMigrationRun: tool({
+      description:
+        'Start a data Migration_Run of a Migration_Plan: copies the records from the source org into the target org. Returns at once; read the counts with getMigrationRun. A production target is refused; the user starts those on the Data screen.',
+      inputSchema: migrationPlanInput,
+      execute: (input) => actions.startMigrationRun(input),
+    }),
+
+    getMigrationRun: tool({
+      description:
+        'Get one Migration_Run or dry run by id: status, totals, and for each step the object, status, and exported, succeeded, failed, and skipped counts with error messages. Record values are not returned. final is true once it finished.',
+      inputSchema: z.object({ runId: z.string().min(1).max(200).describe('Run id, from startMigrationRun or startMigrationDryRun') }),
+      execute: (input) => actions.getMigrationRun(input),
+    }),
+
+    startDataComparison: tool({
+      description:
+        'Start a Data_Comparison: counts records only in the source, only in the target, identical, different, and with a duplicate key. Give planId to compare every object of a plan, or source, target, and object to compare one object. Changes nothing in either org. Returns at once; read it with getDataComparison.',
+      inputSchema: z.object({
+        planId: z.string().min(1).max(200).optional().describe('Migration_Plan id, from listMigrationPlans'),
+        source: z.string().min(1).max(200).optional().describe('Without planId: label of the source environment'),
+        target: z.string().min(1).max(200).optional().describe('Without planId: label of the target environment'),
+        object: z
+          .object({
+            object: z.string().min(1).max(255).describe('Object API name, such as Account'),
+            comparedFields: z.array(z.string().min(1).max(255)).min(1).max(500).optional().describe('Field API names to compare; default: every compatible field'),
+            matchKey: z
+              .union([
+                z.object({ kind: z.literal('id_map') }),
+                z.object({ kind: z.literal('external_id'), field: z.string().min(1).max(255) }),
+                z.object({ kind: z.literal('composite'), fields: z.array(z.string().min(1).max(255)).min(1).max(3) }),
+              ])
+              .optional()
+              .describe('How records are paired; required when the object has no default'),
+            filter: z
+              .object({
+                condition: z.string().min(1).max(4000).optional().describe('SOQL WHERE condition without the WHERE keyword'),
+                maxRows: z.number().int().min(1).max(50_000_000).optional(),
+              })
+              .optional()
+              .describe('Filter used in both orgs'),
+          })
+          .optional()
+          .describe('Without planId: the one object to compare'),
+      }),
+      execute: (input) => actions.startDataComparison(input),
+    }),
+
+    getDataComparison: tool({
+      description:
+        "Get one Data_Comparison by id: its status and each object's counts of records only in the source, only in the target, identical, different, and with a duplicate key. The differing records are shown to the user on the Data screen only.",
+      inputSchema: z.object({ comparisonId: z.string().min(1).max(200).describe('Data_Comparison id, from startDataComparison') }),
+      execute: (input) => actions.getDataComparison(input),
     }),
   }
 }

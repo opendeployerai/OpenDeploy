@@ -25,6 +25,8 @@ import type {
   RetryResult,
   StartFailure,
 } from '@/lib/pipeline/promotion-runner'
+import { stripValues } from '@/lib/data-migration/agent-views'
+import type { DataMigrationError } from '@/lib/data-migration/types'
 import type { OrgLifecycleError } from '@/lib/orgs/service'
 import type { RetrieveRefusal } from '@/lib/projects/retrieve'
 import type { ProjectBusy } from '@/lib/projects/lock'
@@ -52,6 +54,7 @@ export const ERROR_CODES = [
   'environment_unavailable',
   'devhub_not_saved',
   'not_managed_scratch_org',
+  'production_migration_ui_only',
   'target_busy',
   'project_busy',
   'working_tree_dirty',
@@ -125,6 +128,10 @@ export const ERROR_CODE_DOCS: Readonly<Record<ErrorCode, { message: string; next
   not_managed_scratch_org: {
     message: 'Scratch org "<org>" was not created by OpenDeployer; agents can delete, push to, or test only those.',
     nextAction: 'call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org`',
+  },
+  production_migration_ui_only: {
+    message: 'Environment "<label>" is a production org; production data migrations must be started on the Data_Migration_Screen.',
+    nextAction: 'ask the Local_User to start the run on the Data_Migration_Screen at `<data address>`, or pick a non-production target',
   },
   target_busy: {
     message: 'Deployment "<name>" is already running on <target>.',
@@ -261,6 +268,12 @@ export type ErrorSource =
   | { from: 'project_busy'; busy: ProjectBusy; projectLabel?: string }
   /** An OrgLifecycleService refusal from a scratch org tool (org-lifecycle R13). `projectLabel` names the project in `project_busy`. */
   | { from: 'org_lifecycle'; error: OrgLifecycleError | OrgOperationMissing; projectLabel?: string }
+  /**
+   * A DataMigrationService refusal from a migration tool (bulk-data-migration
+   * R14). `kind` names the record in `not_found` ("migration plan"), and
+   * `targetLabel` the target in `production_migration_ui_only`.
+   */
+  | { from: 'data_migration'; error: DataMigrationError; kind?: string; targetLabel?: string }
   | { from: 'approval'; result: ApprovalFailure }
   /** `action` fills the `protected_branch` message, such as "commit" or "push". */
   | { from: 'denial'; denial: Denial; action?: string }
@@ -349,6 +362,10 @@ const LIST_TOOL: Record<string, string> = {
   file: 'call `list_local_changes` to see the project files',
   'scratch org': 'call `list_scratch_orgs`',
   'org operation': 'use the operationId returned by the scratch org tool that started the operation',
+  'migration plan': 'call `list_migration_plans`',
+  'migration run': 'use the runId returned by `start_migration_run` or `start_migration_dry_run`, or the latest run from `list_migration_plans`',
+  'data comparison': 'use the comparisonId returned by `start_data_comparison`',
+  object: 'call `get_migration_plan` to see the objects of the plan',
 }
 const DEFAULT_NOT_FOUND_NEXT = 'call `list_environments`, `list_projects`, or the matching list tool'
 
@@ -423,6 +440,18 @@ function notManagedScratchOrg(org: string): ToolFailure {
     `Scratch org "${org}" was not created by OpenDeployer; agents can delete, push to, or test only those.`,
     'call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org`',
     { org },
+  )
+}
+
+/** Address of the Data_Migration_Screen, named in `production_migration_ui_only`. */
+const DATA_MIGRATION_PATH = '/data'
+
+function productionMigrationUiOnly(label: string): ToolFailure {
+  return fail(
+    'production_migration_ui_only',
+    `Environment "${label}" is a production org; production data migrations must be started on the Data_Migration_Screen.`,
+    `ask the Local_User to start the run on the Data_Migration_Screen at \`${DATA_MIGRATION_PATH}\`, or pick a non-production target`,
+    { label, dataAddress: DATA_MIGRATION_PATH },
   )
 }
 
@@ -1037,6 +1066,58 @@ function fromOrgLifecycle(source: Extract<ErrorSource, { from: 'org_lifecycle' }
   }
 }
 
+const MIGRATION_BUSY_NEXT = 'call `get_migration_run` on the running run until it finishes, then try again'
+
+/**
+ * DataMigrationService codes (bulk-data-migration design "Error Handling") to
+ * Error_Codes. Messages pass through the `stripValues` allowlist, keeping
+ * only OpenDeploy's value-free messages, or a status code and the error's
+ * object and field names, so a filter or row error never carries a record
+ * value to the Agent (R14.6). Codes of the plan
+ * editing, retry, rollback, and copy operations cannot come from an agent tool
+ * (R14.7); they still map, to `invalid_input`, so the switch stays exhaustive.
+ */
+function fromDataMigration(source: Extract<ErrorSource, { from: 'data_migration' }>): ToolFailure {
+  const { error } = source
+  const message = stripValues(error.message, [error.object, error.field])
+  const details: Record<string, unknown> = { code: error.code }
+  if (error.rule !== undefined) details.rule = error.rule
+  if (error.object !== undefined) details.object = error.object
+  if (error.field !== undefined) details.field = error.field
+  switch (error.code) {
+    case 'invalid_plan':
+    case 'invalid_plan_name':
+    case 'same_environment':
+    case 'invalid_filter':
+    case 'invalid_operation':
+    case 'invalid_lookup_rule':
+    case 'invalid_masking_rule':
+    case 'unknown_field':
+    case 'plan_cycle':
+    case 'confirmation_mismatch':
+    case 'rollback_expired':
+    case 'comparison_stale':
+    case 'nothing_to_retry':
+    case 'nothing_to_copy':
+      return invalidInput(message, { details })
+    case 'unknown_object':
+      return notFound('object', undefined, { message })
+    case 'not_found':
+      return notFound(source.kind ?? 'record', undefined, { message })
+    case 'environment_unavailable':
+      return environmentUnavailable(undefined, 'not authorized or disconnected', null, { ...details, reason: message })
+    case 'target_busy':
+    case 'plan_locked':
+      return fail('target_busy', message, MIGRATION_BUSY_NEXT, details)
+    case 'production_migration_ui_only':
+      return productionMigrationUiOnly(source.targetLabel ?? 'target')
+    case 'cli_error':
+      return error.cliError ? fromCli(error.cliError, details) : cliFailed(message, details)
+    default:
+      return unmapped(error.code, 'data migration error')
+  }
+}
+
 const INVALIDATED_FIELD: Record<ApprovalInvalidation, string> = {
   selection: 'selection',
   validation: 'validation',
@@ -1126,6 +1207,8 @@ function fromDenial(denial: Denial, action: string | undefined): ToolFailure {
       return devhubNotSaved()
     case 'not_managed_scratch_org':
       return notManagedScratchOrg(denial.org)
+    case 'production_migration_ui_only':
+      return productionMigrationUiOnly(denial.label)
     default:
       return unmapped(denial, 'access denial')
   }
@@ -1231,7 +1314,10 @@ export function toToolError(source: ErrorSource, options: ToToolErrorOptions = {
     case 'denial':
       return fromDenial(source.denial, source.action)
     case 'lookup':
-      return notFound(source.failure.scope, source.failure.label, { validLabels: source.failure.validLabels })
+      // `migration_plan` reads as "Migration plan".
+      return notFound(source.failure.scope.replace(/_/g, ' '), source.failure.label, { validLabels: source.failure.validLabels })
+    case 'data_migration':
+      return fromDataMigration(source)
     case 'path':
       return source.decision.reason === 'not_found'
         ? notFound('file', source.path, { message: 'The file was not found' })

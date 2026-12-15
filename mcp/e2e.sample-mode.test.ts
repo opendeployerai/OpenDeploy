@@ -268,6 +268,34 @@ describe('sample mode over MCP (R26)', () => {
       await call('start_apex_tests', { org: 'mcp-sample-scratch' })
       await call('delete_scratch_org', { org: 'mcp-sample-scratch' })
 
+      // Data migration, with a saved plan from Dev to QA.
+      const envs = await storage.environments.list()
+      const envId = (label: string) => envs.find((e) => e.label === label)?.id ?? `missing-${label}`
+      const plan = await storage.migrationPlans.create({
+        mode: 'sample',
+        name: 'MCP sample plan',
+        sourceEnvId: envId('Dev'),
+        targetEnvId: envId('QA'),
+        objects: [
+          {
+            object: 'Account',
+            fields: ['Name', 'Legacy_Id__c'],
+            filter: { condition: null, limit: null },
+            operation: { kind: 'upsert', externalIdField: 'Legacy_Id__c' },
+            lookupRules: {},
+            maskingRules: {},
+          },
+        ],
+        options: { skipMigrated: true },
+      })
+      await call('list_migration_plans', {})
+      await call('get_migration_plan', { planId: plan.id })
+      await call('start_migration_dry_run', { planId: plan.id })
+      const run = await call('start_migration_run', { planId: plan.id, idempotencyKey: 'e2e-run-1' })
+      await call('get_migration_run', { runId: valueOf(run).run?.id ?? 'run_missing' })
+      const comparison = await call('start_data_comparison', { planId: plan.id })
+      await call('get_data_comparison', { comparisonId: valueOf(comparison).comparison?.id ?? 'comparison_missing' })
+
       expect([...answers.keys()].sort()).toEqual(TOOL_CATALOG.map((t) => t.name).sort())
       for (const [name, answer] of answers) {
         if (!answer.ok) expect(answer.errorCode, `${name}: ${answer.message}`).not.toBe('internal_error')

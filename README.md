@@ -650,6 +650,13 @@ The table below is generated from the tool catalog. Run `pnpm docs:mcp` after ch
 | `push_to_scratch_org` | org | Changes the scratch org and the Local_Database. | `openWorldHint` |
 | `start_apex_tests` | org | Changes the scratch org, where the tests run, and the Local_Database. | `openWorldHint` |
 | `get_org_operation` | org | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `list_migration_plans` | data | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `get_migration_plan` | data | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `start_migration_dry_run` | data | Changes nothing in either org; the Dry_Run and its report are stored in the Local_Database. | `readOnlyHint`, `openWorldHint` |
+| `start_migration_run` | data | Changes the target org and the Local_Database. | `openWorldHint` |
+| `get_migration_run` | data | Changes nothing. | `readOnlyHint`, `idempotentHint` |
+| `start_data_comparison` | data | Changes nothing in either org; the comparison is stored in the Local_Database. | `readOnlyHint`, `openWorldHint` |
+| `get_data_comparison` | data | Changes nothing. | `readOnlyHint`, `idempotentHint` |
 
 <!-- mcp-tools:end -->
 
@@ -674,6 +681,7 @@ Every failed tool call returns one of these codes with a message and a next acti
 | `environment_unavailable` | Environment "&lt;label&gt;" is not available: &lt;removed, not authorized, or disconnected&gt;. | ask the Local_User to run `<login command>` (omitted for a removed Environment) |
 | `devhub_not_saved` | The Dev Hub must be saved as an Environment before agents can use scratch org tools. | ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeployer |
 | `not_managed_scratch_org` | Scratch org "&lt;org&gt;" was not created by OpenDeployer; agents can delete, push to, or test only those. | call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org` |
+| `production_migration_ui_only` | Environment "&lt;label&gt;" is a production org; production data migrations must be started on the Data_Migration_Screen. | ask the Local_User to start the run on the Data_Migration_Screen at `<data address>`, or pick a non-production target |
 | `target_busy` | Deployment "&lt;name&gt;" is already running on &lt;target&gt;. | call `wait_for_job` on that deployment's job, or `cancel_deployment` |
 | `project_busy` | Project &lt;label&gt; is busy with &lt;operation&gt;. | call `wait_for_job`, then try again |
 | `working_tree_dirty` | Uncommitted changes would be overwritten: &lt;files&gt;. | commit or discard those files with your own tools, then call again |

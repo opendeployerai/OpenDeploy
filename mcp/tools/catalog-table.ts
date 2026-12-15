@@ -66,6 +66,14 @@ export const CATALOG_TABLE: Record<string, CatalogRow> = {
   push_to_scratch_org: { group: 'org', cat: 'scratch-org-write', rdio: 'FFFT' },
   start_apex_tests: { group: 'org', cat: 'scratch-org-write', rdio: 'FFFT' },
   get_org_operation: { group: 'org', cat: 'read', rdio: 'TFTF' },
+  // Data migration tools (bulk-data-migration design, "Agent tools"); never an Approval_Request.
+  list_migration_plans: { group: 'data', cat: 'read', rdio: 'TFTF' },
+  get_migration_plan: { group: 'data', cat: 'read', rdio: 'TFTF' },
+  start_migration_dry_run: { group: 'data', cat: 'read', rdio: 'TFFT' },
+  start_migration_run: { group: 'data', cat: 'data-nonprod-write', rdio: 'FFFT' },
+  get_migration_run: { group: 'data', cat: 'read', rdio: 'TFTF' },
+  start_data_comparison: { group: 'data', cat: 'read', rdio: 'TFFT' },
+  get_data_comparison: { group: 'data', cat: 'read', rdio: 'TFTF' },
 }
 
 /** The four Tool_Annotations a table row encodes. */

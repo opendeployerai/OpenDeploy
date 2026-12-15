@@ -7,6 +7,7 @@
 // This module must stay free of `lib/api/*` and `next/*` (cli/build.test.ts).
 import type { AnyToolDefinition } from '../tool'
 import { approvalTools } from './approvals'
+import { dataMigrationTools } from './data-migration'
 import { deploymentTools } from './deployments'
 import { environmentTools } from './environments'
 import { gitTools } from './git'
@@ -28,6 +29,7 @@ export const TOOL_CATALOG: readonly AnyToolDefinition[] = [
   ...approvalTools,
   ...jobTools,
   ...scratchOrgTools,
+  ...dataMigrationTools,
 ]
 
 // Two groups registering the same name would make tools/call ambiguous.

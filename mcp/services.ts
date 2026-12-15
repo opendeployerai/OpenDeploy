@@ -10,6 +10,7 @@
 //
 // Nothing here imports `lib/api/*` or `next/*` (cli/build.test.ts).
 import * as finder from '@/lib/changes/finder'
+import { getDataMigrationService, type DataMigrationService } from '@/lib/data-migration/service'
 import { getDeploymentService, type DeploymentService } from '@/lib/deployments/service'
 import { getOrgRegistry, type OrgRegistry } from '@/lib/environments/registry'
 import * as repo from '@/lib/git/repo'
@@ -85,6 +86,12 @@ export type McpServices = {
    * the process-wide service.
    */
   orgs?: OrgLifecycleService
+  /**
+   * The Data_Migrator the migration tools call, the same service the
+   * Data_Migration_Screen uses (bulk-data-migration R14.1). Absent in fakes;
+   * the tools then build one over `storage`.
+   */
+  dataMigration?: DataMigrationService
 }
 
 /** The members `null` stands in for while their area is missing. */
@@ -142,6 +149,7 @@ export function createWiredMcpServices(): WiredMcpServices {
     clock: { now: () => new Date() },
     orgTracker: defaultHistoryTracker,
     orgs: getOrgLifecycleService(),
+    dataMigration: getDataMigrationService(),
   }
 }
 
