@@ -93,9 +93,10 @@ On first start, OpenDeploy creates the Data_Directory, creates the database, and
 
 ### First steps
 
-1. Open the environment settings with the **Environments** link in the header (`/settings/environments`). It lists every org from `sf org list` with its alias, username, instance URL, type, and connection status.
-2. Save the orgs you deploy between, give each a label (1 to 40 characters, unique), and put them in pipeline order.
-3. Create a deployment on the dashboard, pick a source and target, and select changes.
+1. To authorize an org without the terminal, open **Orgs** (`/orgs`) and click **Connect org**. See [Orgs](#orgs).
+2. Open the environment settings with the **Environments** link in the header (`/settings/environments`). It lists every org from `sf org list` with its alias, username, instance URL, type, and connection status.
+3. Save the orgs you deploy between, give each a label (1 to 40 characters, unique), and put them in pipeline order.
+4. Create a deployment on the dashboard, pick a source and target, and select changes.
 
 ## Data_Directory
 
@@ -109,6 +110,7 @@ All local data lives in one folder, `~/.opendeploy` by default (for example `C:\
 | `worktrees/<projectId>/<promotionId>/` | Internal Git worktrees where promotions are merged and validated. See [Pipelines and promotions](#pipelines-and-promotions). Removed when the promotion finishes; leftovers with no live promotion are pruned |
 | `sample-git/` | The sample-mode Git repository and its bare remote. See [Sample mode and Git](#sample-mode-and-git) |
 | `org-history/` | The History_Repository: one Git branch per tracked environment. See [Org history tracking](#org-history-tracking). Sample mode uses `org-history-sample/` instead |
+| `scratch-defs/default.json` | The Default_Definition for new scratch orgs, written when missing or invalid. See [Scratch orgs](#scratch-orgs) |
 | `logs/` | Desktop app only: `desktop-server.log` (server output) and `desktop-updater.log` (update checks). See [Windows desktop app](#windows-desktop-app) |
 
 **Backups.** Stop the server, then copy `opendeploy.db` together with any `-wal` and `-shm` files next to it. Copying only `opendeploy.db` while the server runs can miss recent writes. The `staging/` folder does not need a backup.
@@ -142,6 +144,45 @@ Other settings, such as the number of days to look back for changes in orgs with
 Set `OPENDEPLOY_ORG_SOURCE=sample` to try OpenDeploy without the Salesforce CLI or an org. The app then uses five built-in orgs (`sample-dev`, `sample-qa`, `sample-uat`, `sample-hotfix`, `sample-prod`) and simulated validation and deployment jobs, and never starts an `sf` process. The dashboard shows the banner "Sample data is in use".
 
 Deployments are tied to the mode they were created in: `cli` mode lists only `cli` deployments, and `sample` mode lists only `sample` deployments. Both share the same database file.
+
+## Orgs
+
+Open **Orgs** in the header (`/orgs`). The screen has three sections: Connected orgs, Scratch orgs, and Sandboxes, followed by the list of org operations.
+
+### Connect an org
+
+**Connect org** runs `sf org login web` for you. The Salesforce login page opens in your system browser; when you finish logging in there, the org appears in the list. The CLI stores the authorization as it does in the terminal. OpenDeploy never sees your password or tokens.
+
+- **Login type.** Production (`https://login.salesforce.com`), Sandbox (`https://test.salesforce.com`), or Custom domain. A custom domain must be an `https://` URL on a Salesforce domain, such as `https://<name>.my.salesforce.com`.
+- **Alias.** 1 to 80 characters (letters, digits, `_`, `.`, `-`), starting with a letter or digit.
+- **One login at a time.** While a login waits, the other Connect and Reconnect buttons are disabled. A login that does not finish within 5 minutes stops; **Cancel** stops it sooner.
+- **Reconnect.** An unavailable environment on the environment settings (`/settings/environments`) has a **Reconnect** button next to the `sf org login web --alias <alias>` command, which starts the same login for its alias.
+
+### Dev Hub
+
+Pick one Dev Hub enabled org (one the CLI reports as `isDevHub`) as the Dev Hub for creating and listing scratch orgs. OpenDeploy stores this choice itself, once per mode (`cli` or `sample`), and never runs `sf config set`, so your CLI's default Dev Hub is unchanged. The section shows the active and daily scratch org quota from `sf org list limits`, cached for 60 seconds; **Refresh** reads it again.
+
+### Scratch orgs
+
+- **Create.** Choose a definition: OpenDeploy's Default_Definition (a Developer edition org with no extra features, written to `<Data_Directory>/scratch-defs/default.json`) or a JSON file inside a local project. Picking a project preselects its `config/project-scratch-def.json` when it exists. The duration is 1 to 30 days (default 7). You can save the new org as an environment and, with a project chosen, push the project's source to it once it is ready.
+- **List.** The section lists the Dev Hub's scratch orgs with their expiration dates. Badges mark orgs that are expiring soon or expired, and orgs that OpenDeploy created ("Created by OpenDeploy").
+- **Delete.** Delete a scratch org with the CLI, or delete its record in the Dev Hub when the CLI no longer has it. **Clean up expired** removes every expired one in a single action.
+- **Push and pull.** Push a local project's source to a scratch org (`sf project deploy start`), or pull the org's changes into the project (`sf project retrieve start`). Both run in the project folder, so source tracking sends only what changed. When the CLI reports conflicts, the operation lists the conflicting components, and you can rerun it to overwrite them.
+- **Apex tests.** Run all local tests (`RunLocalTests`) or the classes you name in a scratch org. The result shows the test counts, code coverage, and each failure.
+
+### Sandboxes
+
+Choose a connected production org to list its sandboxes, with license type and status.
+
+- **Create.** Enter a name (1 to 10 letters and digits, starting with a letter) and a license type (Developer, Developer Pro, Partial, or Full), then confirm. The CLI does not report how many sandbox licenses remain, so check Setup > Sandboxes in the production org first; a creation over the limit fails with the Salesforce error.
+- **Refresh and delete.** Both ask you to type the sandbox name.
+- **Ready.** When a creation or refresh finishes, OpenDeploy authorizes the sandbox. Its username is the production username with `.<name>` appended.
+
+### Org operations
+
+Each long-running action is an org operation, listed with its status, start time, and result: scratch org creation and deletion, push, pull, Apex test runs, and sandbox creation, refresh, and deletion. A background monitor polls them (scratch org operations every 10 seconds, test runs every 5 seconds, sandboxes every 60 seconds) and resumes polling after a restart.
+
+**Sample mode.** `sample-prod` is the Dev Hub and the production org, with a simulated quota, scratch orgs, sandboxes, and timed progress. No `sf` process starts.
 
 ## Local projects
 
@@ -209,6 +250,9 @@ With `OPENDEPLOY_ORG_SOURCE=sample`, OpenDeploy creates a real sample project an
 - **Auto-validate needs the stage branch checked out.** The check-only validation reads the project's working folder, so it works only while that stage's environment branch is the branch checked out in the project.
 - **Retrieve isolation with the real CLI.** Because the CLI writes into the default package directory, OpenDeploy guarantees that a retrieve leaves other files untouched only for new components in non-default package directories. Components that already exist are updated where they are, and the CLI decides the placement of the others.
 - **SetupAuditTrail is coarse.** An audit entry names a Setup section, not a component, so a sync lists every possibly affected type and compares last-modified dates. Entries whose section OpenDeploy does not recognize make it check every tracked type, and each sync records those sections. Salesforce keeps about 180 days of SetupAuditTrail; after a longer gap, run **Full resync**.
+- **Reconnect needs an alias.** An environment whose org has no alias uses its username as the alias for Reconnect, and usernames fail the alias rules (the `@` is not allowed), so Reconnect fails for it. Set an alias in the terminal (`sf alias set <alias>=<username>`) or use **Connect org** with a new alias.
+- **Sample sandboxes are not authorized.** In sample mode, the built-in sandboxes of `sample-prod` are not shown as authorized in the Sandboxes section.
+- **Sample org operations do not survive a restart.** Sample scratch org, sandbox, and test jobs run in memory, so an operation in progress when the server stops does not finish after a restart. Real CLI operations resume.
 - **Windows file symlink test skipped.** The test for file symlinks escaping a project root is skipped on Windows, where creating file symlinks needs elevated rights. Junction and directory handling are still tested.
 
 ## AI assistant (optional)
@@ -411,7 +455,8 @@ Kiro asks before every tool call while `autoApprove` is empty, and OpenDeploy le
   "list_user_stories", "get_user_story", "list_pipelines", "get_pipeline",
   "list_missing_stories", "get_promotion", "get_approval_request",
   "list_approval_requests", "get_settings", "get_agent_access",
-  "get_workflow_guide", "get_job", "wait_for_job"
+  "get_workflow_guide", "get_job", "wait_for_job",
+  "get_dev_hub", "list_scratch_orgs", "get_org_operation"
 ]
 ```
 
@@ -506,13 +551,27 @@ The in-app assistant (Ask AI) and an MCP agent follow separate rules:
 | Approvals | None. | Reads requests and cancels its own pending ones. No tool approves or rejects. |
 | Git | Reads branches, remotes, and status. Creating a story creates its feature branch. No commit, push, pull, or switch. | Commits, creates and switches branches, fetches, pulls, and pushes, at `non-production` or higher. The safety rules in [Version control](#version-control) apply to both. |
 | Pipelines and promotions | Reads stages and promotion status, and creates a story. Cannot promote, back-promote, or retry. | Promotes, back-promotes, and retries at `non-production` or higher. Promotion into a production stage waits for approval. |
+| Scratch orgs | The same seven scratch org actions as an MCP agent, behind the same gate, including the Agent access levels. See [Scratch org tools](#scratch-org-tools). | Reads the Dev Hub and its scratch orgs; creates, deletes, pushes to, and runs tests in scratch orgs OpenDeploy created. See [Scratch org tools](#scratch-org-tools). |
+| Org login, Dev Hub, sandboxes | None. | None. |
 | Settings (Agent access, tokens, `OPENDEPLOY_ORG_SOURCE`) | None. | Reads its own levels (`get_agent_access`) and the org source, change window, and MCP-client approval switch (`get_settings`). Cannot change Agent access, levels, tokens, the org source, or any safeguard. |
 
-Agent access, its levels, and approval requests apply only to calls through the MCP server. They never change what the screens or the in-app assistant may do. `mcp/safety.test.ts` checks this.
+Agent access, its levels, and approval requests apply only to calls through the MCP server. They never change what the screens or the in-app assistant may do, with one exception: the assistant's scratch org tools follow the Agent access levels too. `mcp/safety.test.ts` checks this.
+
+### Scratch org tools
+
+Seven tools in the `org` group of the tool table work with scratch orgs: `get_dev_hub`, `list_scratch_orgs`, and `get_org_operation` read; `create_scratch_org`, `delete_scratch_org`, `push_to_scratch_org`, and `start_apex_tests` change things (access category `scratch-org-write`). They run the same operations as the [Orgs](#orgs) screen.
+
+- **Dev Hub as an environment.** Every scratch org tool needs a designated Dev Hub that is saved as an environment; otherwise the call returns `devhub_not_saved`. The read tools need that environment at `read-only` or higher.
+- **Changes need `non-production`.** Creating, deleting, pushing, and running tests need `non-production` or higher on the Dev Hub environment, and on the scratch org's environment when it has one. A push also needs it on the local project. These calls never create an approval request.
+- **Only OpenDeploy's scratch orgs.** An agent can delete, push to, or run tests in only scratch orgs OpenDeploy created. Any other org returns `not_managed_scratch_org`.
+- **Idempotent creation.** `create_scratch_org` requires an `idempotencyKey`. Calling it again with the same key returns the earlier org operation instead of starting another creation. Follow progress with `get_org_operation`.
+- **Screens only.** No tool logs in to an org, designates the Dev Hub, or creates, refreshes, or deletes a sandbox.
+
+The in-app assistant has the same seven tools behind the same gate. Unlike its other tools, they respect the Agent access levels.
 
 ### Sample mode with MCP
 
-With `OPENDEPLOY_ORG_SOURCE=sample` in the client configuration, the MCP server uses the sample orgs, project, and pipeline described in [Sample mode](#sample-mode) and [Sample mode and Git](#sample-mode-and-git), and never starts `sf`. The environments are Dev, QA, UAT, Hotfix, and Production; Production (`sample-prod`) counts as production, so approvals work as above. The server's instructions to the agent start with "Sample data is in use: no Salesforce org is contacted." Only sample-mode records are visible, as in the screens.
+With `OPENDEPLOY_ORG_SOURCE=sample` in the client configuration, the MCP server uses the sample orgs, project, and pipeline described in [Sample mode](#sample-mode) and [Sample mode and Git](#sample-mode-and-git), and never starts `sf`. The environments are Dev, QA, UAT, Hotfix, and Production; Production (`sample-prod`) counts as production, so approvals work as above. The server's instructions to the agent start with "Sample data is in use: no Salesforce org is contacted." Only sample-mode records are visible, as in the screens. For the scratch org tools, designate `sample-prod` as the Dev Hub on the Orgs screen; it is already saved as the Production environment.
 
 ### Manual checklist for real clients
 
@@ -579,6 +638,13 @@ The table below is generated from the tool catalog. Run `pnpm docs:mcp` after ch
 | `get_job` | job | Changes nothing. | `readOnlyHint`, `idempotentHint` |
 | `wait_for_job` | job | Changes nothing and does not stop the job. | `readOnlyHint`, `idempotentHint` |
 | `cancel_job` | job | Changes the org job and the Local_Database. | `idempotentHint`, `openWorldHint` |
+| `get_dev_hub` | org | Changes nothing. | `readOnlyHint`, `idempotentHint`, `openWorldHint` |
+| `list_scratch_orgs` | org | Changes nothing. | `readOnlyHint`, `idempotentHint`, `openWorldHint` |
+| `create_scratch_org` | org | Changes the Dev Hub org and the Local_Database. | `openWorldHint` |
+| `delete_scratch_org` | org | Changes the scratch org, the Dev Hub org, and the Local_Database. | `destructiveHint`, `idempotentHint`, `openWorldHint` |
+| `push_to_scratch_org` | org | Changes the scratch org and the Local_Database. | `openWorldHint` |
+| `start_apex_tests` | org | Changes the scratch org, where the tests run, and the Local_Database. | `openWorldHint` |
+| `get_org_operation` | org | Changes nothing. | `readOnlyHint`, `idempotentHint` |
 
 <!-- mcp-tools:end -->
 
@@ -601,6 +667,8 @@ Every failed tool call returns one of these codes with a message and a next acti
 | `approval_expired` | Approval &lt;id&gt; expired after 24 hours. | call `validate_deployment`, then `deploy` again |
 | `approval_invalidated` | Approval &lt;id&gt; no longer matches the deployment (&lt;field&gt; changed). | call `validate_deployment`, then `deploy` again |
 | `environment_unavailable` | Environment "&lt;label&gt;" is not available: &lt;removed, not authorized, or disconnected&gt;. | ask the Local_User to run `<login command>` (omitted for a removed Environment) |
+| `devhub_not_saved` | The Dev Hub must be saved as an Environment before agents can use scratch org tools. | ask the Local_User to designate a Dev Hub and save it as an Environment in OpenDeploy |
+| `not_managed_scratch_org` | Scratch org "&lt;org&gt;" was not created by OpenDeploy; agents can delete, push to, or test only those. | call `list_scratch_orgs` and use a scratch org marked as managed, or `create_scratch_org` |
 | `target_busy` | Deployment "&lt;name&gt;" is already running on &lt;target&gt;. | call `wait_for_job` on that deployment's job, or `cancel_deployment` |
 | `project_busy` | Project &lt;label&gt; is busy with &lt;operation&gt;. | call `wait_for_job`, then try again |
 | `working_tree_dirty` | Uncommitted changes would be overwritten: &lt;files&gt;. | commit or discard those files with your own tools, then call again |
@@ -635,7 +703,7 @@ For every target, only one deployment can run at a time, and environments that a
 
 - **No destructive changes.** Deleted components are shown in the change list but cannot be selected.
 - **No version history.** The Salesforce CLI does not provide metadata history, so the review screen shows only the current source and target versions.
-- **Org login stays in the terminal.** OpenDeploy shows the `sf org login web --alias <alias>` command for an unavailable org but does not run it.
+- **Browser login only.** **Connect org** and **Reconnect** run `sf org login web`. JWT login, device login, SFDX auth URL import, and logging out stay in the terminal. Unavailable orgs still show the `sf org login web --alias <alias>` command.
 - **Changes are found two ways.** Orgs with source tracking list the components their `SourceMember` records show as changed. Other orgs list components of the supported types (ApexClass, ApexTrigger, ApexPage, LightningComponentBundle, Flow, CustomObject, CustomField, ValidationRule, PermissionSet) modified within the lookback window.
 - **Local database only.** Remote databases are not supported in this version.
 
@@ -654,6 +722,22 @@ Run this against your own orgs before relying on a build, for example a sandbox 
 9. **Production deploy.** With the production org as target, check that start is blocked before validation and that the test level is fixed to `RunLocalTests`. Validate, then start: typing a wrong label keeps the deployment queued, and the exact label starts it. When the validation is eligible, the deployment is a quick deploy.
 10. **Restart during a deployment.** Start a deployment, stop the server while it is running, and start it again. The deployment keeps tracking the same job and reaches its final status.
 11. **CLI not installed.** Start the server with `OPENDEPLOY_SF_PATH` pointing to a file that does not exist. The dashboard shows "Salesforce CLI is not installed" with the installation link.
+
+### Org lifecycle checklist
+
+The automated tests use hand-written CLI output, so run this against a real Dev Hub org and a production org where you may create a Developer sandbox. Scratch orgs and sandboxes count against your org's limits.
+
+1. **Connect.** On `/orgs`, click **Connect org** with the Production type and a new alias. The browser opens the login page; after login the org appears. Start another login and click **Cancel**; then let one run for 5 minutes without logging in and check that it times out. Try a custom domain that is not `https://` or not a Salesforce domain, and check it is rejected.
+2. **Reconnect.** Log out of a saved environment's org in the terminal (`sf org logout --target-org <alias>`). Its **Reconnect** button on `/settings/environments` opens the browser and makes it available again.
+3. **Open in the browser.** Open an org from the Connected orgs section. Check that `sf org open --json` still opens the browser with the current CLI version.
+4. **Dev Hub.** Designate the Dev Hub. The active and daily quota match `sf org list limits --target-org <devhub>`, and `sf config get target-dev-hub` is unchanged.
+5. **Create a scratch org.** Create one with the Default_Definition and 1 day, saved as an environment. The operation reaches succeeded within a few minutes, the org is listed as "Created by OpenDeploy", and the quota drops by one. Create another from a project's `config/project-scratch-def.json` with a follow-up push.
+6. **Push, pull, and tests.** Change a class in the project and push; only the change is deployed. Change a component in the scratch org and pull it. Change both sides of one component and check that the conflict is listed and the rerun overwrites it. Run Apex tests and check counts, coverage, and failures.
+7. **Restart.** Start a scratch org creation, stop the server, and start it again. The operation still reaches its final status.
+8. **Delete.** Delete a scratch org, and use **Clean up expired** after one expires. Both disappear from `sf org list --all`.
+9. **CLI output.** While doing steps 4 to 8, compare the screens with the JSON of `sf org list --json`, `sf org list limits --json`, `sf org create scratch --json`, `sf project deploy start --json`, `sf project retrieve start --json`, and `sf apex run test --json`. Fields the screens show should match the CLI.
+10. **Sandbox.** For the production org, create a Developer sandbox. When it is ready, OpenDeploy authorizes it, and its username is `<production username>.<sandbox name>`. Refresh it and delete it, typing the name each time.
+11. **Agents.** With Agent access on and the Dev Hub saved at `non-production`, ask an MCP agent to create a scratch org, push a project, run tests, and delete the org. Lower the Dev Hub to `read-only` and check that creation returns `permission_denied`.
 
 ## Development
 

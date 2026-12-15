@@ -13,7 +13,7 @@ The existing sample data stays available as a separate mode for tests and for ru
 
 Scope decisions:
 - Destructive changes (deleting metadata in the target org) are out of scope. Deletions are shown but cannot be selected.
-- Authorizing orgs (`sf org login`) stays in the terminal. OpenDeploy shows the command to run but does not run it.
+- Authorizing orgs (`sf org login`) stays in the terminal. OpenDeploy shows the command to run but does not run it. *Superseded by `org-lifecycle-management`:* org login (`sf org login web`) is now available from the Orgs_Screen ("Connect org") and from a Reconnect button on the environment settings. The command shown for unavailable Environments (Requirement 6.8) stays.
 - Metadata version history is not available from the CLI, so CLI environments show only the current source and target versions.
 - Connecting to a remote database is out of scope. Only the storage interface that will make it possible is in scope.
 - Existing data in the Supabase project is not migrated. Supabase code, configuration, and dependencies are removed.
