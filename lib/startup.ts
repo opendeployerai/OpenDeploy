@@ -7,7 +7,10 @@
  * 3. Open storage, which creates the Local_Database and applies pending
  *    migrations (Req 2.2–2.5).
  * 4. Remove staging folders older than 24 hours that belong to no running
- *    deployment (Req 15.5).
+ *    deployment (Req 15.5). Then apply the data migration retention periods:
+ *    Error_Files and Rollback data older than 30 days, Comparison_Workspaces
+ *    older than 7 days (bulk-data-migration R13.9, R15.18). A failure here is
+ *    logged and does not stop the server.
  * 5. Prune stale promotion worktrees, then resume every promotion left in the
  *    middle of a step (`pruneAtStartup` and `resumeAll`, R14, R15). A failure
  *    here is logged and does not stop the server.
@@ -42,6 +45,7 @@ import path from 'node:path'
 
 import { startAgentBackground, type AgentBackground } from '../mcp/background'
 import { ConfigError, getConfig, type AppConfig } from './config'
+import { sweepWorkspaces, type SweepResult } from './data-migration/workspace'
 import { startLeaseKeeper, type LeaseKeeper } from './deployments/monitor-lease'
 import { createAutoValidatePoller, startAutoValidateLoop, type AutoValidateLoop, type AutoValidatePoller } from './pipeline/auto-validate'
 import { createPromotionRunner } from './pipeline/promotion-runner'
@@ -74,6 +78,12 @@ export type StartupDeps = {
    * Defaults to `startAgentBackground`. A failure only warns.
    */
   startBackground?: (lease: LeaseKeeper, storage: Storage, config: AppConfig) => Promise<AgentBackground>
+  /**
+   * The data migration retention sweep: Error_Files and Rollback data older
+   * than 30 days, and Comparison_Workspaces older than 7 days (bulk-data-migration
+   * R13.9, R15.18). Defaults to `sweepMigrationRetention`. A failure only warns.
+   */
+  sweepMigrations?: (storage: Storage, config: AppConfig, now: number) => Promise<SweepResult>
   /** Seeds the sample-mode Git repository (R16). Defaults to `seedSampleGit`, which only acts in `sample` mode. */
   seedSample?: (storage: Storage, config: AppConfig) => Promise<SampleSeedResult | null>
   /** Milliseconds since the epoch. Defaults to `Date.now`. */
@@ -95,6 +105,32 @@ export type StartupResult = {
   sampleGit: SampleSeedResult | null
   /** Names of the staging folders deleted at startup. */
   removedStagingFolders: string[]
+  /** What the data migration retention sweep deleted, or null when it threw. */
+  migrationSweep: SweepResult | null
+}
+
+/**
+ * Runs the data migration retention sweep over the Data_Directory, deleting
+ * `run_records` of runs that finished before the 30-day cutoff (R13.9), and
+ * Comparison_Workspaces and the `data_comparisons` rows of comparisons that
+ * finished before the 7-day cutoff (R15.18). A comparison a copy_missing run
+ * references keeps its row, so the run history keeps its link.
+ */
+export function sweepMigrationRetention(
+  storage: Storage,
+  config: AppConfig,
+  now: number,
+  warn: (message: string, error?: unknown) => void = () => undefined,
+): Promise<SweepResult> {
+  return sweepWorkspaces({
+    dataDir: config.dataDir,
+    now,
+    warn,
+    store: {
+      deleteRunRecordsBefore: (cutoff) => storage.runRecords.deleteForRunsFinishedBefore(cutoff.toISOString()),
+      deleteComparisonsBefore: (cutoff) => storage.dataComparisons.deleteFinishedBefore(cutoff.toISOString()),
+    },
+  })
 }
 
 function isMissing(error: unknown): boolean {
@@ -173,6 +209,12 @@ export async function startServer(deps: StartupDeps = {}): Promise<StartupResult
     warn('Could not clean the staging folder.', error)
     return [] as string[]
   })
+  // Before the lease starts the MigrationExecutor, so no run is writing to the folders being swept.
+  const sweep = deps.sweepMigrations ?? ((s: Storage, c: AppConfig, at: number) => sweepMigrationRetention(s, c, at, warn))
+  const migrationSweep = await sweep(storage, config, now()).catch((error) => {
+    warn('Could not apply the data migration retention periods.', error)
+    return null
+  })
   // Prune first so only worktrees of live promotions remain, then resume those promotions.
   await prune(storage, config).catch((error) => warn('Could not prune promotion worktrees.', error))
   await resume(storage, config).catch((error) => warn('Could not resume promotions.', error))
@@ -203,7 +245,7 @@ export async function startServer(deps: StartupDeps = {}): Promise<StartupResult
   } catch (error) {
     warn('Could not start auto-validate.', error)
   }
-  return { config, storage, lease, background, autoValidate, sampleGit, removedStagingFolders }
+  return { config, storage, lease, background, autoValidate, sampleGit, removedStagingFolders, migrationSweep }
 }
 
 /** A one-line message naming why the server could not start. */

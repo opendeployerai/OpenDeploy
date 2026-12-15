@@ -12,7 +12,7 @@ import { stopJobMonitor } from './deployments/job-monitor'
 import { stopLeaseKeeper, type LeaseKeeper } from './deployments/monitor-lease'
 import { stopAutoValidateLoop } from './pipeline/auto-validate'
 import { STALE_AFTER_MS, stagingRoot } from './salesforce/staging'
-import { startServer, formatStartupError, registerNodeServer } from './startup'
+import { startServer, formatStartupError, registerNodeServer, sweepMigrationRetention } from './startup'
 import { DATABASE_FILE_NAME, resetStorageForTests } from './storage'
 import { MemoryStorage } from './storage/memory'
 import { DatabaseTooNewError, MigrationFailedError, openDatabase } from './storage/sqlite/migrate'
@@ -251,6 +251,29 @@ describe('startServer', () => {
 
     expect(error).toBeInstanceOf(DatabaseTooNewError)
     expect(formatStartupError(error)).toContain('created by a newer version')
+  })
+})
+
+describe('sweepMigrationRetention', () => {
+  it('deletes comparison rows that finished more than 7 days ago (R15.18)', async () => {
+    const DAY_MS = 24 * 60 * 60 * 1000
+    let clock = Date.parse('2025-01-01T00:00:00.000Z')
+    const storage = new MemoryStorage({ now: () => new Date(clock) })
+    const env = (label: string) =>
+      storage.environments.create({ label, username: `${label}@example.com`, mode: 'cli', alias: null, orgType: 'sandbox', instanceUrl: null })
+    const input = { mode: 'cli' as const, planId: null, sourceEnvId: (await env('Dev')).id, targetEnvId: (await env('QA')).id, spec: { objects: [] }, actor: 'user' as const }
+    const old = await storage.dataComparisons.create(input)
+    await storage.dataComparisons.update(old.id, { status: 'succeeded' })
+    const active = await storage.dataComparisons.create(input)
+    clock += 6 * DAY_MS
+    const recent = await storage.dataComparisons.create(input)
+    await storage.dataComparisons.update(recent.id, { status: 'failed' })
+
+    const result = await sweepMigrationRetention(storage, parseConfig({ OPENDEPLOY_DATA_DIR: dataDir }), clock + 2 * DAY_MS)
+
+    expect(result.comparisonsDeleted).toBe(1)
+    expect(await storage.dataComparisons.get(old.id)).toBeNull()
+    expect((await storage.dataComparisons.list('cli')).map((c) => c.id).sort()).toEqual([active.id, recent.id].sort())
   })
 })
 
