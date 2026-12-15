@@ -46,6 +46,13 @@ export type StorageConstraint =
   | 'org_operation_value_invalid'
   /** A Managed_Scratch_Org with the same username is already stored for the mode. */
   | 'managed_scratch_org_exists'
+  // Data migration tables (migration 7).
+  /** Another live Migration_Plan of the mode has the same name ignoring case (R1.3). */
+  | 'migration_plan_name_taken'
+  /** A Migration_Plan's source and target are the same Environment (R1.4). */
+  | 'migration_plan_same_environment'
+  /** A plan, run, step, ID_Map, or comparison value has the wrong shape (kind, status, stage, JSON). */
+  | 'migration_value_invalid'
 
 export class StorageConstraintError extends Error {
   constructor(
@@ -69,7 +76,11 @@ export class StorageNotFoundError extends Error {
       | 'pipeline_stage'
       | 'promotion'
       | 'pipeline_run'
-      | 'org_operation',
+      | 'org_operation'
+      | 'migration_plan'
+      | 'migration_run'
+      | 'run_step'
+      | 'data_comparison',
     readonly id: string,
   ) {
     super(`No ${entity} has the id ${id}.`)

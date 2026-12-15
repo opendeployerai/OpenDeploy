@@ -691,6 +691,138 @@ create table managed_scratch_orgs (
 ${changeFeedTriggers('org_operations', 'org_operation', 'new.id')}
 `
 
+// Migration 7, data migration (bulk-data-migration, R1.5, R1.7, R11.1, R13.5).
+// The design calls this "Schema_Migration 6"; version 6 was already taken by
+// org_lifecycle, so it ships as version 7.
+// - migration_plans: saved Migration_Plans. Soft delete keeps runs and the
+//   ID_Map (R1.7); names are unique per mode ignoring case among live plans.
+// - migration_runs: one row per Dry_Run, run, Retry_Run, copy, or Rollback.
+//   The partial unique index allows one pending or running non-dry run per
+//   target Environment (R13.5).
+// - run_steps: the export, load, deferred update, delete, and compare steps.
+// - id_map: source id to target id per org pair and object (R11.1). One row
+//   per key; a newer run replaces it.
+// - run_records: Rollback data, the target ids a run touched, kept 30 days.
+// - data_comparisons: Data_Comparisons and their category counts.
+// Writes to migration_runs and run_steps feed the change feed under
+// 'migration_run' (keyed by run id); data_comparisons feed 'data_comparison'.
+const MIGRATION_7_SQL = `
+create table migration_plans (
+  id text primary key,
+  mode text not null check (mode in ('cli', 'sample')),
+  name text not null check (length(trim(name)) between 1 and 80),
+  -- lower(trim(name)), for the case-insensitive name rule (R1.3).
+  name_key text not null,
+  source_env_id text not null references environments(id),
+  target_env_id text not null references environments(id),
+  -- Plan_Objects, filters, fields, operations, rules, and run options (R1.5).
+  plan_json text not null check (json_valid(plan_json)),
+  created_at text not null,
+  updated_at text not null,
+  deleted_at text,
+  check (source_env_id <> target_env_id)
+);
+create unique index migration_plans_name on migration_plans (mode, name_key) where deleted_at is null;
+
+create table migration_runs (
+  id text primary key,
+  mode text not null check (mode in ('cli', 'sample')),
+  plan_id text not null references migration_plans(id),
+  kind text not null check (kind in ('dry_run', 'run', 'retry', 'copy_missing', 'rollback')),
+  parent_run_id text references migration_runs(id),
+  comparison_id text references data_comparisons(id),
+  -- The plan as it was when the run started.
+  plan_snapshot_json text not null check (json_valid(plan_snapshot_json)),
+  -- Retry and copy runs: the only source ids to load, per object (R10.6, R16.2).
+  only_source_ids_json text check (only_source_ids_json is null or json_type(only_source_ids_json) = 'object'),
+  source_env_id text not null,
+  target_env_id text not null,
+  source_org_id text not null,
+  target_org_id text not null,
+  status text not null check (status in ('pending', 'running', 'succeeded', 'partially_succeeded', 'failed', 'canceled')),
+  stage text not null check (stage in ('prepare', 'export', 'transform-only', 'load', 'deferred', 'delete', 'finish')),
+  cancel_requested integer not null default 0 check (cancel_requested in (0, 1)),
+  actor text not null check (actor in ('user', 'agent')),
+  totals_json text check (totals_json is null or json_valid(totals_json)),
+  error_message text,
+  started_at text not null,
+  finished_at text
+);
+-- One pending or running non-dry run per target Environment (R13.5).
+create unique index migration_runs_one_active_per_target
+  on migration_runs (mode, target_env_id) where status in ('pending', 'running') and kind <> 'dry_run';
+create index migration_runs_plan on migration_runs (plan_id, started_at desc);
+create index migration_runs_parent on migration_runs (parent_run_id) where parent_run_id is not null;
+create index migration_runs_status on migration_runs (mode, status);
+
+create table run_steps (
+  id text primary key,
+  run_id text not null references migration_runs(id),
+  seq integer not null,
+  object text not null,
+  kind text not null check (kind in ('export', 'load', 'deferred_update', 'delete', 'compare')),
+  status text not null check (status in ('pending', 'running', 'succeeded', 'failed', 'skipped')),
+  -- [{ jobId, op, org, chunk, state }]
+  jobs_json text not null default '[]' check (json_type(jobs_json) = 'array'),
+  -- exported, skipped, processed, succeeded, failed, unprocessed, unmapped, alreadyDeleted
+  counts_json text not null default '{}' check (json_type(counts_json) = 'object'),
+  error_message text,
+  error_file text,
+  unique (run_id, seq)
+);
+
+create table id_map (
+  mode text not null check (mode in ('cli', 'sample')),
+  source_org_id text not null,
+  target_org_id text not null,
+  object text not null,
+  source_id text not null,
+  target_id text not null,
+  -- Null when origin = 'comparison'.
+  run_id text,
+  origin text not null check (origin in ('run', 'comparison')),
+  created_at text not null,
+  rolled_back_at text,
+  primary key (mode, source_org_id, target_org_id, object, source_id),
+  check ((origin = 'run') = (run_id is not null))
+);
+create index id_map_target on id_map (mode, target_org_id, object, target_id);
+
+-- Rollback data, kept 30 days (R12.7, R13.9).
+create table run_records (
+  run_id text not null references migration_runs(id),
+  object text not null,
+  target_id text not null,
+  -- sf__Created: 1 when inserted, 0 when an upsert updated the record.
+  created integer not null check (created in (0, 1)),
+  primary key (run_id, target_id)
+);
+create index run_records_object on run_records (run_id, object);
+
+create table data_comparisons (
+  id text primary key,
+  mode text not null check (mode in ('cli', 'sample')),
+  plan_id text references migration_plans(id),
+  source_env_id text not null,
+  target_env_id text not null,
+  -- Objects, compared fields, filters, and match keys.
+  spec_json text not null check (json_valid(spec_json)),
+  status text not null check (status in ('pending', 'running', 'succeeded', 'failed', 'canceled')),
+  stage text not null check (stage in ('prepare', 'export-both', 'index', 'categorize', 'finish')),
+  jobs_json text not null default '[]' check (json_type(jobs_json) = 'array'),
+  counts_json text check (counts_json is null or json_type(counts_json) = 'object'),
+  error_message text,
+  actor text not null check (actor in ('user', 'agent')),
+  started_at text not null,
+  finished_at text
+);
+create index data_comparisons_started on data_comparisons (mode, started_at desc);
+
+${changeFeedTriggers('migration_runs', 'migration_run', 'new.id')}
+${changeFeedTriggers('run_steps', 'migration_run', 'new.run_id')}
+${changeFeedTriggers('data_comparisons', 'data_comparison', 'new.id')}
+`
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial_schema', sql: MIGRATION_1_SQL },
   { version: 2, name: 'local_projects', sql: MIGRATION_2_SQL },
@@ -698,4 +830,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 4, name: 'mcp_server', sql: MIGRATION_4_SQL },
   { version: 5, name: 'pipeline_graph_and_org_tracking', sql: MIGRATION_5_SQL },
   { version: 6, name: 'org_lifecycle', sql: MIGRATION_6_SQL },
+  { version: 7, name: 'data_migration', sql: MIGRATION_7_SQL },
 ]

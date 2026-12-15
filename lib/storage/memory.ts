@@ -58,6 +58,9 @@
 //   pipelines, pipeline stages, and story stage statuses ('project').
 // - Org lifecycle tables (migration 6) live in MemoryOrgLifecycleStore
 //   (`memory-org-lifecycle.ts`); Org_Operation writes feed 'org_operation'.
+// - Data migration tables (migration 7) live in MemoryDataMigrationStore
+//   (`memory-data-migration.ts`); run and step writes feed 'migration_run',
+//   comparison writes 'data_comparison'.
 //
 // Every value going in or out is copied, so callers cannot change stored state.
 
@@ -66,6 +69,7 @@ import type { ChatConversation, ChatMessageRecord } from '../chat-types'
 import { MemoryAgentStore, promotionFeedId } from './memory-agent'
 import { MemoryTrackingStore } from './memory-tracking'
 import { MemoryOrgLifecycleStore } from './memory-org-lifecycle'
+import { MemoryDataMigrationStore } from './memory-data-migration'
 import { StorageConstraintError, StorageNotFoundError } from './errors'
 import { reorderedStageGraph, resolveStageGraph } from './stage-graph'
 import {
@@ -241,6 +245,21 @@ export class MemoryStorage implements Storage {
   readonly devHubs = this.orgLifecycle.devHubs
   readonly managedScratchOrgs = this.orgLifecycle.managedScratchOrgs
   readonly orgOperations = this.orgLifecycle.orgOperations
+
+  // Data migration namespaces (migration 7), read lazily like the agent store.
+  // Run, step, and comparison writes feed the change feed as the migration 7 triggers do.
+  private readonly dataMigration = new MemoryDataMigrationStore(
+    () => this.timestamp(),
+    () => this.newId(),
+    (entity, id) => this.agent.feed.touch(entity, id),
+    (envId) => this.environmentRows.has(envId),
+  )
+  readonly migrationPlans = this.dataMigration.migrationPlans
+  readonly migrationRuns = this.dataMigration.migrationRuns
+  readonly runSteps = this.dataMigration.runSteps
+  readonly idMap = this.dataMigration.idMap
+  readonly runRecords = this.dataMigration.runRecords
+  readonly dataComparisons = this.dataMigration.dataComparisons
 
   constructor(options: MemoryStorageOptions = {}) {
     this.now = options.now ?? (() => new Date())

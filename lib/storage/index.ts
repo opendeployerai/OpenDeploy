@@ -8,6 +8,9 @@ export * from './types'
 export { StorageConstraintError, StorageNotFoundError, type StorageConstraint } from './errors'
 // Startup reports these by name, so they are part of the storage entry point.
 export { DatabaseTooNewError, MigrationFailedError } from './sqlite/migrate'
+// lib/data-migration takes a ScratchIndex factory as a dependency; this is the one to wire in.
+export { openScratchIndex } from './sqlite/scratch-index'
+export type * from './scratch-index-types'
 
 /** File name of the Local_Database inside the Data_Directory. */
 export const DATABASE_FILE_NAME = 'opendeploy.db'

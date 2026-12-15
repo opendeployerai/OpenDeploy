@@ -6,6 +6,14 @@
 
 import type { AgentAccessLevel } from '../../mcp/access/levels'
 import type {
+  DataComparison,
+  IdMapEntry,
+  MigrationPlan,
+  MigrationRun,
+  RunRecord,
+  RunStep,
+} from '../data-migration/types'
+import type {
   ApprovalPatch,
   ApprovalRequest,
   ApprovalStatus,
@@ -44,6 +52,7 @@ import type {
 } from '../pipeline/types'
 
 export type { DeploymentSource, LocalProject, NewLocalProject, RetrieveSnapshot }
+export type { DataComparison, IdMapEntry, MigrationPlan, MigrationRun, RunRecord, RunStep }
 export type {
   NewPipelineRun,
   NewPromotion,
@@ -855,5 +864,184 @@ export interface OrgLifecycleStorage {
   }
 }
 
-/** The Storage_Interface: the core namespaces plus the agent, tracking, and org lifecycle namespaces. */
-export interface Storage extends CoreStorage, AgentStorage, TrackingStorage, OrgLifecycleStorage {}
+// --- Data migration (bulk-data-migration, migration 7) ----------------------
+// The design calls the schema "Schema_Migration 6"; it ships as version 7.
+
+/** Fields the caller supplies; storage assigns id and timestamps. `name` is stored trimmed. */
+export type NewMigrationPlan = Pick<MigrationPlan, 'mode' | 'name' | 'sourceEnvId' | 'targetEnvId' | 'objects' | 'options'>
+
+/** Fields `migrationPlans.update` may change. Storage sets `updatedAt`. */
+export type MigrationPlanPatch = Partial<
+  Pick<MigrationPlan, 'name' | 'sourceEnvId' | 'targetEnvId' | 'objects' | 'options'>
+>
+
+/** Fields the caller supplies; storage assigns id, `cancelRequested` false, and `startedAt`. */
+export type NewMigrationRun = Pick<
+  MigrationRun,
+  | 'mode'
+  | 'planId'
+  | 'kind'
+  | 'planSnapshot'
+  | 'sourceEnvId'
+  | 'targetEnvId'
+  | 'sourceOrgId'
+  | 'targetOrgId'
+  | 'actor'
+> &
+  Partial<Pick<MigrationRun, 'parentRunId' | 'comparisonId' | 'onlySourceIds' | 'status' | 'stage'>>
+
+/** Fields `migrationRuns.update` may change. Storage sets `finishedAt` when the status becomes final. */
+export type MigrationRunPatch = Partial<
+  Pick<MigrationRun, 'status' | 'stage' | 'cancelRequested' | 'totals' | 'errorMessage'>
+>
+
+/**
+ * Result of `migrationRuns.create`. A non-dry run is refused while another
+ * non-dry run of the same mode is pending or running for the target
+ * Environment; `runningId` names that run (R13.5).
+ */
+export type CreateMigrationRunResult =
+  | { ok: true; run: MigrationRun }
+  | { ok: false; reason: 'target_busy'; runningId: string }
+
+/** Fields the caller supplies for one step; storage assigns id and `runId`. */
+export type NewRunStep = Pick<RunStep, 'seq' | 'object' | 'kind'> &
+  Partial<Pick<RunStep, 'status' | 'jobs' | 'counts'>>
+
+/** Fields `runSteps.update` may change. */
+export type RunStepPatch = Partial<Pick<RunStep, 'status' | 'jobs' | 'counts' | 'errorMessage' | 'errorFile'>>
+
+/** The ID_Map entries of one object between two orgs. */
+export type IdMapScope = Pick<IdMapEntry, 'mode' | 'sourceOrgId' | 'targetOrgId' | 'object'>
+
+/** One ID_Map write; storage assigns `createdAt` and clears `rolledBackAt`. */
+export type IdMapPut = Omit<IdMapEntry, 'createdAt' | 'rolledBackAt'>
+
+/** Rollback data counts of one object: records the runs created and records they updated (R12.1, R12.3). */
+export type RunRecordCounts = { created: number; updated: number }
+
+/** Fields the caller supplies; storage assigns id and `startedAt`. */
+export type NewDataComparison = Pick<
+  DataComparison,
+  'mode' | 'planId' | 'sourceEnvId' | 'targetEnvId' | 'spec' | 'actor'
+> &
+  Partial<Pick<DataComparison, 'status' | 'stage'>>
+
+/** Fields `dataComparisons.update` may change. Storage sets `finishedAt` when the status becomes final. */
+export type DataComparisonPatch = Partial<
+  Pick<DataComparison, 'status' | 'stage' | 'jobs' | 'counts' | 'errorMessage'>
+>
+
+/** Default and maximum page sizes for the run and comparison lists. */
+export const MIGRATION_LIST_DEFAULT = 20
+export const MIGRATION_LIST_MAX = 100
+
+/** Rows per statement that `idMap.putMany` and `runRecords.putMany` write at a time. */
+export const MIGRATION_BATCH_SIZE = 500
+
+export interface DataMigrationStorage {
+  migrationPlans: {
+    /** Live (not deleted) plans of the mode, ordered by name ignoring case, ties by id. */
+    list(mode: OrgSourceMode): Promise<MigrationPlan[]>
+    /** A live plan; null when it does not exist or was deleted. */
+    get(id: string): Promise<MigrationPlan | null>
+    /**
+     * Throws StorageConstraintError `migration_plan_name_taken` (R1.3),
+     * `migration_plan_same_environment` (R1.4), or `environment_unknown`.
+     */
+    create(input: NewMigrationPlan): Promise<MigrationPlan>
+    /** Same constraints as `create`. Throws StorageNotFoundError `migration_plan` for a missing or deleted plan. */
+    update(id: string, patch: MigrationPlanPatch): Promise<MigrationPlan>
+    /**
+     * Soft delete: the row, its runs, and its ID_Map entries are kept (R1.7). Frees the name.
+     * No-op for a missing or already deleted plan.
+     */
+    delete(id: string): Promise<void>
+  }
+  migrationRuns: {
+    create(input: NewMigrationRun): Promise<CreateMigrationRunResult>
+    get(id: string): Promise<MigrationRun | null>
+    /** Runs of a plan, newest first (startedAt descending, ties by id descending). */
+    listForPlan(planId: string, limit?: number): Promise<MigrationRun[]>
+    /** Retry, copy, and Rollback runs whose parent is the run, oldest first. */
+    listChildren(parentRunId: string): Promise<MigrationRun[]>
+    /** Pending and running runs, of one mode or all modes, oldest first. */
+    listActive(mode?: OrgSourceMode): Promise<MigrationRun[]>
+    /**
+     * Throws StorageNotFoundError `migration_run`, or StorageConstraintError
+     * `migration_value_invalid` when a final run would become active again.
+     */
+    update(id: string, patch: MigrationRunPatch): Promise<MigrationRun>
+  }
+  runSteps: {
+    /** Inserts the steps of a run in one transaction. `seq` is unique per run. */
+    createMany(runId: string, steps: NewRunStep[]): Promise<RunStep[]>
+    get(id: string): Promise<RunStep | null>
+    /** Steps of a run ordered by seq. */
+    list(runId: string): Promise<RunStep[]>
+    /** Throws StorageNotFoundError `run_step`. */
+    update(id: string, patch: RunStepPatch): Promise<RunStep>
+  }
+  idMap: {
+    /**
+     * Upserts on (mode, sourceOrgId, targetOrgId, object, sourceId): a newer
+     * write replaces the target id, run id, and origin and clears
+     * `rolledBackAt` (R8.6, R11.1). Writes in batches of MIGRATION_BATCH_SIZE.
+     */
+    putMany(entries: readonly IdMapPut[]): Promise<void>
+    /** Active (not rolled back) entries for the given source ids; missing ids are absent from the map. */
+    getMany(scope: IdMapScope, sourceIds: readonly string[]): Promise<Map<string, IdMapEntry>>
+    /** Streams the active entries of the scope ordered by sourceId, without loading them all. */
+    forObject(scope: IdMapScope): AsyncIterable<IdMapEntry>
+    /** Number of active entries of the scope (R15.5). */
+    count(scope: IdMapScope): Promise<number>
+    /** Sets `rolledBackAt` on active entries whose target id is in `targetIds` (R12.5). Returns rows changed. */
+    markRolledBack(
+      scope: Omit<IdMapScope, 'sourceOrgId'>,
+      targetIds: readonly string[],
+      at: string,
+    ): Promise<number>
+  }
+  runRecords: {
+    /** Inserts or replaces on (runId, targetId). Writes in batches of MIGRATION_BATCH_SIZE (R8.9). */
+    putMany(records: readonly RunRecord[]): Promise<void>
+    /** Streams the records of the runs, ordered by object then targetId. */
+    forRuns(runIds: readonly string[]): AsyncIterable<RunRecord>
+    /** Created and updated counts per object for the runs (R12.1, R12.3). */
+    countForRuns(runIds: readonly string[]): Promise<Record<string, RunRecordCounts>>
+    /** Deletes the records of runs that finished before the cutoff (R13.9). Returns rows deleted. */
+    deleteForRunsFinishedBefore(cutoff: string): Promise<number>
+  }
+  dataComparisons: {
+    create(input: NewDataComparison): Promise<DataComparison>
+    get(id: string): Promise<DataComparison | null>
+    /** Newest first (startedAt descending, ties by id descending). */
+    list(mode: OrgSourceMode, limit?: number): Promise<DataComparison[]>
+    /** Pending and running comparisons, of one mode or all modes, oldest first. */
+    listActive(mode?: OrgSourceMode): Promise<DataComparison[]>
+    /**
+     * Throws StorageNotFoundError `data_comparison`, or StorageConstraintError
+     * `migration_value_invalid` when a final comparison would become active again.
+     */
+    update(id: string, patch: DataComparisonPatch): Promise<DataComparison>
+    /**
+     * Deletes comparisons with a final status that finished before the cutoff
+     * (R15.18). Active comparisons are never deleted. A comparison referenced by
+     * a Migration_Run (`comparisonId` of a copy_missing run) is kept, so the
+     * run's history keeps its link and the foreign key holds. Writes no change
+     * feed entry. Returns rows deleted.
+     */
+    deleteFinishedBefore(cutoff: string): Promise<number>
+  }
+}
+
+/**
+ * The Storage_Interface: the core namespaces plus the agent, tracking, org
+ * lifecycle, and data migration namespaces.
+ */
+export interface Storage
+  extends CoreStorage,
+    AgentStorage,
+    TrackingStorage,
+    OrgLifecycleStorage,
+    DataMigrationStorage {}

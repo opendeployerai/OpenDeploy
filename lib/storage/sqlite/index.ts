@@ -87,6 +87,7 @@ import {
   type TestLevel,
   type TrackingStorage,
   type OrgLifecycleStorage,
+  type DataMigrationStorage,
   type ValidationOutcome,
   type ValidationStatus,
 } from '../types'
@@ -94,6 +95,7 @@ import { redactGitText, redactRemoteUrl } from '../../git/redact'
 import { SqliteAgentStore } from './agent'
 import { SqliteTrackingStore } from './tracking'
 import { SqliteOrgLifecycleStore } from './org-lifecycle'
+import { SqliteDataMigrationStore } from './data-migration'
 import { migrate, openDatabase } from './migrate'
 import { MIGRATIONS } from './migrations'
 
@@ -685,6 +687,22 @@ export class SqliteStorage implements Storage {
   readonly devHubs: OrgLifecycleStorage['devHubs'] = this.orgLifecycle.devHubs
   readonly managedScratchOrgs: OrgLifecycleStorage['managedScratchOrgs'] = this.orgLifecycle.managedScratchOrgs
   readonly orgOperations: OrgLifecycleStorage['orgOperations'] = this.orgLifecycle.orgOperations
+
+  // Data migration namespaces (migration 7), implemented in ./data-migration.ts.
+  private readonly dataMigration = new SqliteDataMigrationStore({
+    one: (sql, ...params) => this.one(sql, ...params),
+    all: (sql, ...params) => this.all(sql, ...params),
+    run: (sql, ...params) => this.run(sql, ...params),
+    transaction: (fn) => this.transaction(fn),
+    timestamp: () => this.timestamp(),
+    newId: () => this.newId(),
+  })
+  readonly migrationPlans: DataMigrationStorage['migrationPlans'] = this.dataMigration.migrationPlans
+  readonly migrationRuns: DataMigrationStorage['migrationRuns'] = this.dataMigration.migrationRuns
+  readonly runSteps: DataMigrationStorage['runSteps'] = this.dataMigration.runSteps
+  readonly idMap: DataMigrationStorage['idMap'] = this.dataMigration.idMap
+  readonly runRecords: DataMigrationStorage['runRecords'] = this.dataMigration.runRecords
+  readonly dataComparisons: DataMigrationStorage['dataComparisons'] = this.dataMigration.dataComparisons
 
   constructor(options: SqliteStorageOptions) {
     this.now = options.now ?? (() => new Date())

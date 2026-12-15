@@ -70,8 +70,8 @@ describe('migrate', () => {
     const db = openTracked()
     const result = migrate(db, MIGRATIONS)
 
-    expect(result).toEqual({ applied: [1, 2, 3, 4, 5, 6], version: 6 })
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(result).toEqual({ applied: [1, 2, 3, 4, 5, 6, 7], version: 7 })
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7])
     expect(tableNames(db)).toEqual(
       expect.arrayContaining([
         'conversations',
@@ -85,7 +85,7 @@ describe('migrate', () => {
         'settings',
       ]),
     )
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 6 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [], version: 7 })
   })
 
   it('migration 3 adds project_git with defaults and cascades it on project removal', () => {
@@ -307,7 +307,7 @@ describe('migrate', () => {
       `INSERT INTO projects (id, mode, label, root, default_package_dir, version_control, created_at)
        VALUES ('p1', 'cli', 'Sales', '/work/sales', 'force-app', 1, '2026-01-01T00:00:00Z')`,
     ).run()
-    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3, 4, 5, 6], version: 6 })
+    expect(migrate(db, MIGRATIONS)).toEqual({ applied: [3, 4, 5, 6, 7], version: 7 })
     expect(db.prepare("SELECT version_control FROM projects WHERE id = 'p1'").get()).toEqual({
       version_control: 1,
     })
@@ -356,7 +356,7 @@ describe('migrate', () => {
     ).run()
 
     const storage = new SqliteStorage({ db })
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7])
     expect(
       db
         .prepare(
@@ -460,7 +460,7 @@ describe('migrate', () => {
 
     it('a new database applies every version and creates every agent table', () => {
       const db = openTracked()
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [1, 2, 3, 4, 5, 6], version: 6 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [1, 2, 3, 4, 5, 6, 7], version: 7 })
       expect(tableNames(db)).toEqual(expect.arrayContaining(AGENT_TABLES))
     })
 
@@ -474,7 +474,7 @@ describe('migrate', () => {
       ).run(T)
       db.prepare("INSERT INTO settings (key, value) VALUES ('recentChangesWindowDays', '30')").run()
 
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [4, 5, 6], version: 6 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [4, 5, 6, 7], version: 7 })
       expect(db.prepare("SELECT name, status FROM deployments WHERE id = 'd1'").get()).toEqual({
         name: 'First',
         status: 'draft',
@@ -601,7 +601,7 @@ describe('migrate', () => {
       stage.run('t-prod', 'pl-p3', 5, 'prod', 'main')
       stage.run('t-dev', 'pl-p3', 2, 'dev', 'dev1')
 
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [5, 6], version: 6 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [5, 6, 7], version: 7 })
 
       const read = db.prepare(
         `SELECT id, position, destination_stage_id, stage_type FROM pipeline_stages
@@ -684,7 +684,7 @@ describe('migrate', () => {
     it('upgrades a version-5 database and creates the org lifecycle tables and indexes', () => {
       const db = openTracked()
       migrate(db, MIGRATIONS.filter((m) => m.version <= 5))
-      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [6], version: 6 })
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [6, 7], version: 7 })
       expect(tableNames(db)).toEqual(
         expect.arrayContaining(['dev_hubs', 'managed_scratch_orgs', 'org_operations']),
       )
@@ -754,6 +754,148 @@ describe('migrate', () => {
     })
   })
 
+  // bulk-data-migration "Schema_Migration 6" ships as version 7.
+  describe('migration 7 (data_migration)', () => {
+    const T = '2026-01-01T00:00:00Z'
+
+    function seed(db: DatabaseSync): void {
+      const env = db.prepare(
+        `INSERT INTO environments (id, username, label, org_type, position, mode, created_at)
+         VALUES (?, ?, ?, 'sandbox', ?, 'cli', ?)`,
+      )
+      env.run('src', 'src@example.com', 'Source', 0, T)
+      env.run('tgt', 'tgt@example.com', 'Target', 1, T)
+      env.run('tgt2', 'tgt2@example.com', 'Target 2', 2, T)
+    }
+
+    function insertPlan(
+      db: DatabaseSync,
+      id: string,
+      opts: { mode?: string; name?: string; source?: string; target?: string; deletedAt?: string | null } = {},
+    ): void {
+      const name = opts.name ?? id
+      db.prepare(
+        `INSERT INTO migration_plans (id, mode, name, name_key, source_env_id, target_env_id, plan_json, created_at, updated_at, deleted_at)
+         VALUES (?, ?, ?, ?, ?, ?, '{"objects":[],"options":{"skipMigrated":true}}', ?, ?, ?)`,
+      ).run(
+        id,
+        opts.mode ?? 'cli',
+        name,
+        name.trim().toLowerCase(),
+        opts.source ?? 'src',
+        opts.target ?? 'tgt',
+        T,
+        T,
+        opts.deletedAt ?? null,
+      )
+    }
+
+    function insertRun(
+      db: DatabaseSync,
+      id: string,
+      opts: { kind?: string; status?: string; target?: string; mode?: string } = {},
+    ): void {
+      db.prepare(
+        `INSERT INTO migration_runs (id, mode, plan_id, kind, plan_snapshot_json, source_env_id, target_env_id,
+           source_org_id, target_org_id, status, stage, actor, started_at)
+         VALUES (?, ?, 'plan1', ?, '{}', 'src', ?, '00Dsrc', '00Dtgt', ?, 'prepare', 'user', ?)`,
+      ).run(id, opts.mode ?? 'cli', opts.kind ?? 'run', opts.target ?? 'tgt', opts.status ?? 'running', T)
+    }
+
+    it('upgrades a version-6 database and creates the data migration tables and indexes', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS.filter((m) => m.version <= 6))
+      expect(migrate(db, MIGRATIONS)).toEqual({ applied: [7], version: 7 })
+      expect(tableNames(db)).toEqual(
+        expect.arrayContaining([
+          'data_comparisons',
+          'id_map',
+          'migration_plans',
+          'migration_runs',
+          'run_records',
+          'run_steps',
+        ]),
+      )
+      const indexes = db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%'")
+        .all()
+        .map((r) => (r as { name: string }).name)
+      expect(indexes).toEqual(
+        expect.arrayContaining(['migration_plans_name', 'migration_runs_one_active_per_target', 'id_map_target']),
+      )
+    })
+
+    it('keeps live plan names unique per mode ignoring case and refuses the same environment', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seed(db)
+      insertPlan(db, 'p1', { name: 'Seed' })
+      expect(() => insertPlan(db, 'p2', { name: 'seed ' })).toThrow(/UNIQUE constraint failed/)
+      insertPlan(db, 'p3', { name: 'Seed', mode: 'sample' })
+      // A deleted plan frees its name (R1.7).
+      db.prepare("UPDATE migration_plans SET deleted_at = ? WHERE id = 'p1'").run(T)
+      insertPlan(db, 'p4', { name: 'SEED' })
+      expect(() => insertPlan(db, 'p5', { source: 'tgt', target: 'tgt' })).toThrow(/CHECK constraint failed/)
+      expect(() => insertPlan(db, 'p6', { target: 'missing' })).toThrow(/FOREIGN KEY constraint failed/)
+    })
+
+    it('allows one pending or running non-dry run per target environment', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seed(db)
+      insertPlan(db, 'plan1')
+      insertRun(db, 'r1', { status: 'pending' })
+      expect(() => insertRun(db, 'r2', { kind: 'rollback' })).toThrow(/UNIQUE constraint failed/)
+      // Dry runs, other targets, other modes, and final runs do not block (R13.5).
+      insertRun(db, 'd1', { kind: 'dry_run' })
+      insertRun(db, 'r3', { target: 'tgt2' })
+      insertRun(db, 'r4', { mode: 'sample' })
+      insertRun(db, 'r5', { status: 'succeeded' })
+      db.prepare("UPDATE migration_runs SET status = 'failed' WHERE id = 'r1'").run()
+      insertRun(db, 'r6', { kind: 'retry' })
+      expect(() => insertRun(db, 'r7', { status: 'bogus', target: 'tgt2' })).toThrow(/CHECK constraint failed/)
+    })
+
+    it('keys id_map on the org pair, object, and source id and ties run ids to the origin', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      const put = db.prepare(
+        `INSERT INTO id_map (mode, source_org_id, target_org_id, object, source_id, target_id, run_id, origin, created_at)
+         VALUES ('cli', '00Dsrc', '00Dtgt', 'Account', ?, ?, ?, ?, ?)`,
+      )
+      put.run('001A', '001X', 'r1', 'run', T)
+      expect(() => put.run('001A', '001Y', 'r2', 'run', T)).toThrow(/UNIQUE constraint failed/)
+      put.run('001B', '001Z', null, 'comparison', T)
+      expect(() => put.run('001C', '001W', null, 'run', T)).toThrow(/CHECK constraint failed/)
+      expect(() => put.run('001D', '001V', 'r1', 'comparison', T)).toThrow(/CHECK constraint failed/)
+    })
+
+    it('feeds migration_runs, run_steps, and data_comparisons writes into the change feed', () => {
+      const db = openTracked()
+      migrate(db, MIGRATIONS)
+      seed(db)
+      insertPlan(db, 'plan1')
+      insertRun(db, 'r1')
+      const read = db.prepare("SELECT seq FROM change_feed WHERE entity = 'migration_run' AND entity_id = 'r1'")
+      const afterInsert = Number((read.get() as { seq: number }).seq)
+      db.prepare("INSERT INTO run_steps (id, run_id, seq, object, kind, status) VALUES ('s1', 'r1', 0, 'Account', 'export', 'pending')").run()
+      const afterStep = Number((read.get() as { seq: number }).seq)
+      expect(afterStep).toBeGreaterThan(afterInsert)
+      expect(db.prepare("SELECT jobs_json, counts_json FROM run_steps WHERE id = 's1'").get()).toEqual({
+        jobs_json: '[]',
+        counts_json: '{}',
+      })
+
+      db.prepare(
+        `INSERT INTO data_comparisons (id, mode, source_env_id, target_env_id, spec_json, status, stage, actor, started_at)
+         VALUES ('c1', 'cli', 'src', 'tgt', '{"objects":[]}', 'pending', 'prepare', 'user', ?)`,
+      ).run(T)
+      expect(
+        db.prepare("SELECT count(*) AS n FROM change_feed WHERE entity = 'data_comparison' AND entity_id = 'c1'").get(),
+      ).toEqual({ n: 1 })
+    })
+  })
+
   it('rolls back a failing migration and keeps the last applied version', () => {
     const db = openTracked()
     const migrations: Migration[] = [
@@ -798,6 +940,6 @@ describe('migrate', () => {
 
     expect(() => migrate(db, MIGRATIONS)).toThrow(DatabaseTooNewError)
     expect(() => migrate(db, MIGRATIONS)).toThrow(/newer version of OpenDeployer/)
-    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 99])
+    expect(appliedVersions(db)).toEqual([1, 2, 3, 4, 5, 6, 7, 99])
   })
 })
