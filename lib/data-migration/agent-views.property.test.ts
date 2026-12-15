@@ -346,7 +346,8 @@ describe('Property 22: Agent outputs carry no field values', () => {
         // Each step message keeps the Salesforce status code of its first part.
         steps.forEach((s, i) => {
           if (s.errorMessage === null) return
-          const lead = /^([A-Z_]+):/.exec(s.errorMessage)?.[1]
+          // A status code has an underscore, like the implementation's STATUS_CODE; a bare word such as NOTE: is free text and is dropped.
+          const lead = /^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+):/.exec(s.errorMessage)?.[1]
           const kept = view.steps[i].errorMessage
           if (lead !== undefined) expect(kept?.startsWith(lead)).toBe(true)
         })
