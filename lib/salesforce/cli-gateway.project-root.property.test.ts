@@ -183,5 +183,6 @@ describe('Feature: compare-retrieve-errors, Property 5: The Project_Root is neve
       }),
       { numRuns: 100 },
     )
-  })
+    // 100 runs of real file I/O: ~5 s alone, but over 60 s under full-suite load on Windows.
+  }, 300_000)
 })
