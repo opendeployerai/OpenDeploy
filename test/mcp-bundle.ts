@@ -73,9 +73,12 @@ export function spawnMcp(bundle: string, options: SpawnMcpOptions): McpChild {
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk))
   const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)))
 
+  // Only lines that end in a newline are complete. A large response (tools/list) can arrive in
+  // several chunks, and parsing the unfinished last line would throw.
   const lines = () =>
     stdout
       .split('\n')
+      .slice(0, -1)
       .filter((line) => line.trim() !== '')
       .map((line) => JSON.parse(line) as JsonRpcLine)
 
