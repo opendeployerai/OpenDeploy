@@ -7,6 +7,8 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Skip per-commit fsync in SQLite test databases (see applyTestSynchronous in migrate.ts).
+    env: { OPENDEPLOY_SQLITE_SYNCHRONOUS: 'OFF' },
     include: ['**/*.test.ts'],
     // Multi-process tests run with `pnpm test:integration` (vitest.integration.config.ts).
     exclude: ['node_modules/**', '.next/**', 'dist/**', '**/*.integration.test.ts'],

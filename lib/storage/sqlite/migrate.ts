@@ -38,6 +38,14 @@ export class DatabaseTooNewError extends Error {
 }
 
 /**
+ * Test-only: vitest sets OPENDEPLOY_SQLITE_SYNCHRONOUS=OFF so thousands of tiny commits do not each
+ * wait for an fsync (a 60 s timeout on slow disks). Unset in production, where SQLite's default applies.
+ */
+function applyTestSynchronous(db: DatabaseSync): void {
+  const mode = process.env.OPENDEPLOY_SQLITE_SYNCHRONOUS?.toUpperCase()
+  if (mode === 'OFF' || mode === 'NORMAL' || mode === 'FULL' || mode === 'EXTRA') db.exec(`PRAGMA synchronous = ${mode}`)
+}
+/**
  * Opens a connection with WAL journaling, foreign keys, and a 5 second busy
  * timeout. Creates the parent directory of a file path when it is missing.
  */
@@ -46,6 +54,7 @@ export function openDatabase(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
   try {
     db.exec('PRAGMA journal_mode = WAL')
+    applyTestSynchronous(db)
     db.exec('PRAGMA foreign_keys = ON')
     db.exec('PRAGMA busy_timeout = 5000')
   } catch (error) {
