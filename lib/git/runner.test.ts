@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -68,9 +68,23 @@ describe('runGit', () => {
     expect(res.ok && res.stdout.trim()).toBe(`https://${REDACTED}@example.com/org/repo.git`)
   })
 
-  it('reports a timeout when the command outlives a tiny timeout', async () => {
-    const res = await runGit({ args: ['status'], cwd: repo, class: 'local', timeoutMs: 1 })
+  it('kills a command that outlives its timeout and reports a timeout', async () => {
+    // A pre-commit hook that sleeps makes `git commit` block for seconds on every OS
+    // (git runs hooks through sh, including Git for Windows), so the timer always fires first.
+    const slow = path.join(base, 'slow')
+    await mkdir(slow)
+    setGitRootsResolver(async () => [slow])
+    const init = await runGit({ args: ['init', '-b', 'main'], cwd: slow, class: 'local' })
+    expect(init.ok).toBe(true)
+    // Git checks the committer identity before it runs the hook, and CI sets no global identity.
+    await appendFile(path.join(slow, '.git', 'config'), '[user]\n\tname = Test\n\temail = test@example.com\n')
+    const hooks = path.join(slow, '.git', 'hooks')
+    await mkdir(hooks, { recursive: true })
+    await writeFile(path.join(hooks, 'pre-commit'), '#!/bin/sh\nsleep 10\n', { mode: 0o755 })
+    const started = Date.now()
+    const res = await runGit({ args: ['commit', '--allow-empty', '-m', 'x'], cwd: slow, class: 'local', timeoutMs: 200 })
     expect(res).toEqual({ ok: false, error: { kind: 'timeout', message: expect.stringMatching(/timed out/) } })
+    expect(Date.now() - started).toBeLessThan(8_000) // killed, not waited out
   })
 
   it('returns not_a_repo for a folder that is not a Git_Repository', async () => {

@@ -309,9 +309,20 @@ function spawnGit(location: GitLocation, command: GitCommand, cwd: string, timeo
       }
     })
 
+    const finishTimedOut = () =>
+      finish(failure('timeout', `The Git command timed out after ${Math.max(1, Math.round(timeoutMs / 1000))} s.`))
+    // After a timeout kill, git itself is gone at 'exit'. A grandchild that escaped the tree kill
+    // (on Windows, a hook's sleep started through the MSYS shell is not linked to its parent) can
+    // keep the pipes open, so 'close' would wait for it. Report the timeout without waiting.
+    child.on('exit', () => {
+      if (!timedOut) return
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      finishTimedOut()
+    })
     child.on('close', (code) => {
       if (timedOut) {
-        finish(failure('timeout', `The Git command timed out after ${Math.max(1, Math.round(timeoutMs / 1000))} s.`))
+        finishTimedOut()
         return
       }
       const out = redactGitText(stdout)
