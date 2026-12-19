@@ -61,6 +61,8 @@
 // - Data migration tables (migration 7) live in MemoryDataMigrationStore
 //   (`memory-data-migration.ts`); run and step writes feed 'migration_run',
 //   comparison writes 'data_comparison'.
+// - The org detail table (migration 8) lives in MemoryOrgDetailStore
+//   (`memory-org-details.ts`); it feeds no change feed.
 //
 // Every value going in or out is copied, so callers cannot change stored state.
 
@@ -70,6 +72,7 @@ import { MemoryAgentStore, promotionFeedId } from './memory-agent'
 import { MemoryTrackingStore } from './memory-tracking'
 import { MemoryOrgLifecycleStore } from './memory-org-lifecycle'
 import { MemoryDataMigrationStore } from './memory-data-migration'
+import { MemoryOrgDetailStore } from './memory-org-details'
 import { StorageConstraintError, StorageNotFoundError } from './errors'
 import { reorderedStageGraph, resolveStageGraph } from './stage-graph'
 import {
@@ -260,6 +263,10 @@ export class MemoryStorage implements Storage {
   readonly idMap = this.dataMigration.idMap
   readonly runRecords = this.dataMigration.runRecords
   readonly dataComparisons = this.dataMigration.dataComparisons
+
+  // Org detail namespace (migration 8). Times are passed in by the service.
+  private readonly orgDetailStore = new MemoryOrgDetailStore()
+  readonly orgDetails = this.orgDetailStore.orgDetails
 
   constructor(options: MemoryStorageOptions = {}) {
     this.now = options.now ?? (() => new Date())

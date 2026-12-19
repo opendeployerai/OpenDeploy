@@ -823,6 +823,30 @@ ${changeFeedTriggers('run_steps', 'migration_run', 'new.run_id')}
 ${changeFeedTriggers('data_comparisons', 'data_comparison', 'new.id')}
 `
 
+// Migration 8, org metadata cache (org-metadata-cache, R1.1, R1.2, R1.4, R1.5).
+// One row per Stored_Copy keyed by (mode, kind, scope, key). `kind` is not
+// checked in SQL so a new kind needs no migration; the service rejects unknown
+// kinds. `refreshing_until` is the cross-process refresh lease. The table is
+// created empty; no change-feed trigger.
+const MIGRATION_8_SQL = `
+create table org_details (
+  mode text not null check (mode in ('cli', 'sample')),
+  kind text not null,
+  scope text not null,
+  key text not null,
+  payload text not null check (json_valid(payload)),
+  read_at text not null,
+  stale_at text,
+  refreshing_until text,
+  last_error_at text,
+  last_error_kind text,
+  last_error_message text,
+  primary key (mode, kind, scope, key)
+) without rowid;
+
+create index org_details_scope on org_details (mode, scope);
+`
+
 export const MIGRATIONS: readonly Migration[] = [
   { version: 1, name: 'initial_schema', sql: MIGRATION_1_SQL },
   { version: 2, name: 'local_projects', sql: MIGRATION_2_SQL },
@@ -831,4 +855,5 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 5, name: 'pipeline_graph_and_org_tracking', sql: MIGRATION_5_SQL },
   { version: 6, name: 'org_lifecycle', sql: MIGRATION_6_SQL },
   { version: 7, name: 'data_migration', sql: MIGRATION_7_SQL },
+  { version: 8, name: 'org_details', sql: MIGRATION_8_SQL },
 ]

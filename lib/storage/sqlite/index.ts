@@ -88,6 +88,7 @@ import {
   type TrackingStorage,
   type OrgLifecycleStorage,
   type DataMigrationStorage,
+  type OrgDetailStorage,
   type ValidationOutcome,
   type ValidationStatus,
 } from '../types'
@@ -96,6 +97,7 @@ import { SqliteAgentStore } from './agent'
 import { SqliteTrackingStore } from './tracking'
 import { SqliteOrgLifecycleStore } from './org-lifecycle'
 import { SqliteDataMigrationStore } from './data-migration'
+import { SqliteOrgDetailStore } from './org-details'
 import { migrate, openDatabase } from './migrate'
 import { MIGRATIONS } from './migrations'
 
@@ -703,6 +705,13 @@ export class SqliteStorage implements Storage {
   readonly idMap: DataMigrationStorage['idMap'] = this.dataMigration.idMap
   readonly runRecords: DataMigrationStorage['runRecords'] = this.dataMigration.runRecords
   readonly dataComparisons: DataMigrationStorage['dataComparisons'] = this.dataMigration.dataComparisons
+
+  // Org detail namespace (migration 8), implemented in ./org-details.ts.
+  private readonly orgDetailStore = new SqliteOrgDetailStore({
+    one: (sql, ...params) => this.one(sql, ...params),
+    run: (sql, ...params) => this.run(sql, ...params),
+  })
+  readonly orgDetails: OrgDetailStorage['orgDetails'] = this.orgDetailStore.orgDetails
 
   constructor(options: SqliteStorageOptions) {
     this.now = options.now ?? (() => new Date())

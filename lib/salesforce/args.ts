@@ -42,6 +42,9 @@ export function parseChangeId(id: string): { type: string; fullName: string } | 
   return { type: id.slice(0, separator), fullName: id.slice(separator + 1) }
 }
 
+/** A Salesforce API version such as `62.0`. It goes into REST paths, so nothing else is accepted. */
+export const API_VERSION_PATTERN = /^[1-9][0-9]{0,2}\.[0-9]$/
+
 /** Thrown when an org argument is not the username or alias of an authorized org. */
 export class UnknownOrgError extends Error {
   readonly code = 'unknown_org' as const

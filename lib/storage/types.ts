@@ -25,6 +25,7 @@ import type { IdempotencyBegin, IdempotencyRecord, StoredToolResult } from '../.
 import type { AgentJobPatch, AgentJobRecord, NewAgentJob } from '../../mcp/jobs/service'
 import type { ClientIdentity } from '../../mcp/tool'
 import type { ChatConversation, ChatMessageRecord } from '../chat-types'
+import type { DetailKind } from '../org-details/kinds'
 import type { SyncPoint } from '../org-history/plan'
 import type { TrackingSelection } from '../org-history/selection'
 import type { MonitorLeaseRecord } from '../deployments/monitor-lease'
@@ -1036,12 +1037,103 @@ export interface DataMigrationStorage {
 }
 
 /**
+ * Kind of a Stored_Copy in the Detail_Store: `DetailKind` from the pure
+ * lib/org-details/kinds.ts (type-only import, so no runtime cycle). SQL does
+ * not check the kind; the service rejects unknown kinds.
+ */
+export type OrgDetailKind = DetailKind
+
+/** One Stored_Copy in the Detail_Store (org-metadata-cache R1.1, R1.2). */
+export interface OrgDetailRow {
+  mode: OrgSourceMode
+  kind: OrgDetailKind
+  /** Org username, or '' for kinds not scoped to an org (Org_List). */
+  scope: string
+  /** Object API name, change window in days, or ''. */
+  key: string
+  /** JSON produced by the kind's codec. */
+  payload: string
+  /** ISO 8601 Read_Time. */
+  readAt: string
+  /** Set by `markStale`; a row is stale when now >= min(readAt + limit, staleAt). */
+  staleAt: string | null
+  /** Cross-process refresh lease; free when null or in the past. */
+  refreshingUntil: string | null
+  lastErrorAt: string | null
+  lastErrorKind: string | null
+  /** Already redacted by the caller. */
+  lastErrorMessage: string | null
+}
+
+/** Fields `OrgDetailStore.put` writes; the lease and last error are cleared. */
+export type OrgDetailPut = Omit<
+  OrgDetailRow,
+  'refreshingUntil' | 'lastErrorAt' | 'lastErrorKind' | 'lastErrorMessage'
+>
+
+export type OrgDetailError = { kind: string; message: string; at: string }
+
+/** The Detail_Store (org-metadata-cache design, "Storage"). */
+export interface OrgDetailStore {
+  get(mode: OrgSourceMode, kind: OrgDetailKind, scope: string, key: string): Promise<OrgDetailRow | null>
+  /** Inserts or replaces the row and clears `refreshingUntil` and the `lastError*` fields. */
+  put(row: OrgDetailPut): Promise<void>
+  /**
+   * Sets `refreshingUntil = until` when the lease is free (null or before `now`).
+   * Works whether or not the row exists; a lease on a missing row is not
+   * visible to `get` and ends with `put` or `releaseLease`. Returns true when
+   * the lease was taken.
+   */
+  takeLease(
+    mode: OrgSourceMode,
+    kind: OrgDetailKind,
+    scope: string,
+    key: string,
+    until: string,
+    now: string,
+  ): Promise<boolean>
+  /**
+   * Clears `refreshingUntil`. With `error`, records it in the `lastError*`
+   * fields; the payload and Read_Time are never changed (R1.3).
+   */
+  releaseLease(
+    mode: OrgSourceMode,
+    kind: OrgDetailKind,
+    scope: string,
+    key: string,
+    error?: OrgDetailError,
+  ): Promise<void>
+  /**
+   * Sets `staleAt = at` on the row with the key, or on every row of the
+   * (mode, kind, scope) when `key` is null. Returns rows changed.
+   */
+  markStale(
+    mode: OrgSourceMode,
+    kind: OrgDetailKind,
+    scope: string,
+    key: string | null,
+    at: string,
+  ): Promise<number>
+  /**
+   * Deletes rows of the mode whose scope is neither '' nor one of `usernames`
+   * (R1.7). Rows of the other mode are untouched. Returns rows deleted.
+   */
+  deleteScopesNotIn(mode: OrgSourceMode, usernames: readonly string[]): Promise<number>
+}
+
+/** The org metadata cache namespace (migration 8). */
+export interface OrgDetailStorage {
+  orgDetails: OrgDetailStore
+}
+
+/**
  * The Storage_Interface: the core namespaces plus the agent, tracking, org
- * lifecycle, and data migration namespaces.
+ * lifecycle, data migration, and org detail namespaces.
  */
 export interface Storage
   extends CoreStorage,
     AgentStorage,
     TrackingStorage,
     OrgLifecycleStorage,
-    DataMigrationStorage {}
+    DataMigrationStorage,
+    OrgDetailStorage {}

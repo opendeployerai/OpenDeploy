@@ -38,6 +38,11 @@ export type AuthorizedOrg = {
   isExpired: boolean
   /** A scratch org's `expirationDate` (YYYY-MM-DD) as the CLI reports it, otherwise null. */
   expirationDate: string | null
+  /**
+   * The org's API version (such as `62.0`) when `sf org list` reports
+   * `instanceApiVersion`; absent otherwise (org-metadata-cache design, "Gateways").
+   */
+  instanceApiVersion?: string
 }
 
 /**
