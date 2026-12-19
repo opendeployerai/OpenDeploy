@@ -69,6 +69,18 @@ export function buildSummary(parts: { status: string; nextAction?: string; detai
   return clipSummary(segments.join(' '))
 }
 
+/**
+ * The Read_Time sentence of a summary (org-metadata-cache R10.1): when the
+ * Org_Detail was read, and a hint when the copy is past its Freshness_Limit.
+ * `refreshInput` names the tool input that reads the org again.
+ */
+export function readTimeNote(what: string, readAt: string | null, stale: boolean, refreshInput = 'refresh'): string | null {
+  if (readAt === null) return null
+  return stale
+    ? `${what} read at ${readAt}, older than its freshness limit; pass ${refreshInput} true to read it again.`
+    : `${what} read at ${readAt}.`
+}
+
 function ensurePeriod(s: string): string {
   const t = s.trim()
   return /[.!?]$/.test(t) ? t : `${t}.`

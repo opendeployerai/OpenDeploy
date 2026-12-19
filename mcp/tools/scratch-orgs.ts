@@ -25,7 +25,7 @@ import { isExpiringSoon, type ScratchOrgRow } from '@/lib/orgs/dev-hub'
 import { getOrgLifecycleService, type Actor, type OrgLifecycleError, type OrgLifecycleService } from '@/lib/orgs/service'
 import type { OrgOperation, OrgOperationKind } from '@/lib/storage/types'
 import type { ErrorSource, InputIssue } from '../errors'
-import { buildSummary } from '../results'
+import { buildSummary, readTimeNote } from '../results'
 import { type AnyToolDefinition, defineTool, IDEMPOTENCY_KEY_FIELD, type HandlerResult, type TargetRef, type ToolContext } from '../tool'
 import { findProject } from './project-lookup'
 
@@ -139,13 +139,16 @@ export const getDevHub = defineTool({
   description:
     'Returns the Designated_Dev_Hub (username, alias, and the label it is saved under), whether it is connected, ' +
     'and its Scratch_Org_Quota: used, remaining, and max for active and daily scratch orgs, and whether a creation ' +
-    'is allowed now. The quota is cached for 60 seconds; refreshQuota true reads it again. Needs read-only on the ' +
-    "Dev Hub's Environment. Changes nothing. Cannot start an Approval_Request.",
+    "is allowed now. Results can come from OpenDeployer's stored copy; pass refreshQuota true to read the org " +
+    "again. Needs read-only on the Dev Hub's Environment. Changes nothing. Cannot start an Approval_Request.",
   group: 'org',
   category: 'read',
   needs: [],
   input: z.object({
-    refreshQuota: z.boolean().optional().describe('Read the quota from the Dev Hub now instead of the 60 second cache'),
+    refreshQuota: z
+      .boolean()
+      .optional()
+      .describe("Read the quota and the Dev Hub's entry in the list of authorized orgs again instead of using OpenDeployer's stored copies"),
   }),
   output: z.object({
     devHub: z.object({
@@ -169,11 +172,16 @@ export const getDevHub = defineTool({
       .nullable(),
     /** Set when the quota could not be read; the other fields still apply. */
     quotaError: z.string().nullable(),
+    /** The quota's Read_Time (ISO 8601, R10.1); null when the quota was not read. */
+    readAt: z.string().nullable(),
+    /** True when the quota is older than its Freshness_Limit; a background refresh has started. */
+    stale: z.boolean(),
   }),
   annotations: READ_ORG,
   targets: () => [{ scope: 'dev_hub' }],
   summarize: (out) => {
     const hub = out.devHub.alias ?? out.devHub.username
+    const readNote = readTimeNote('Quota', out.readAt, out.stale, 'refreshQuota') ?? undefined
     if (!out.available) {
       return buildSummary({
         status: `Dev Hub ${hub} is not available: ${out.unavailableReason ?? 'unknown reason'}`,
@@ -185,11 +193,13 @@ export const getDevHub = defineTool({
     return buildSummary({
       status: `Dev Hub ${hub}: ${active.remaining} of ${active.max} active and ${daily.remaining} of ${daily.max} daily scratch orgs left`,
       nextAction: out.quota.canCreate ? 'call `create_scratch_org` or `list_scratch_orgs`' : 'delete a managed scratch org with `delete_scratch_org`, or wait for the daily limit to reset',
+      detail: readNote,
     })
   },
   handler: async (input, ctx) => {
     const orgs = orgsOf(ctx)
-    const view = await orgs.getDevHub()
+    // refreshQuota also reads the Org_List again, so `available` reflects the Dev Hub's current entry (R10.2).
+    const view = await orgs.getDevHub(input.refreshQuota ? { refresh: true } : undefined)
     if (!view.designation) {
       return serviceFailure({ code: 'devhub_missing', message: 'No Dev Hub is designated.' })
     }
@@ -198,11 +208,8 @@ export const getDevHub = defineTool({
     const available = view.availability?.available === true
     const unavailableReason = view.availability && !view.availability.available ? view.availability.message : null
 
-    let quotaSection = view.quota
-    if (available && input.refreshQuota) {
-      const fresh = await orgs.readQuota({ refresh: true })
-      quotaSection = fresh.ok ? { ok: true, value: fresh.value } : { ok: false, error: fresh.error }
-    }
+    const quotaSection = view.quota
+    const quotaDetail = quotaSection && quotaSection.ok ? quotaSection.value.detail : undefined
     const quota =
       quotaSection && quotaSection.ok
         ? {
@@ -227,6 +234,8 @@ export const getDevHub = defineTool({
         unavailableReason,
         quota,
         quotaError,
+        readAt: quotaDetail?.readAt ?? quota?.readAt ?? null,
+        stale: quotaDetail?.stale ?? false,
       },
     }
   },
@@ -281,17 +290,27 @@ export const listScratchOrgs = defineTool({
   description:
     'Lists the scratch orgs of the Designated_Dev_Hub with alias, username, edition, creation and expiration dates, ' +
     'expiringSoon (expires within 24 hours), and managed true for the Managed_Scratch_Orgs OpenDeployer created. ' +
-    'Agents can delete, push to, and run tests in managed scratch orgs only. Needs read-only on the Dev Hub\'s ' +
-    'Environment. Changes nothing. Cannot start an Approval_Request.',
+    "Agents can delete, push to, and run tests in managed scratch orgs only. Results can come from OpenDeployer's " +
+    "stored copy; pass refresh true to read the org again. Needs read-only on the Dev Hub's Environment. Changes " +
+    'nothing. Cannot start an Approval_Request.',
   group: 'org',
   category: 'read',
   needs: [],
-  input: z.object({}),
+  input: z.object({
+    refresh: z
+      .boolean()
+      .optional()
+      .describe("Read the scratch org list, the quota, and the list of authorized orgs again instead of using OpenDeployer's stored copies"),
+  }),
   output: z.object({
     devHub: z.string(),
     scratchOrgs: z.array(ScratchOrgSchema),
     total: z.number().int(),
     managed: z.number().int(),
+    /** The scratch org list's Read_Time (ISO 8601, R10.1); null when the service reported none. */
+    readAt: z.string().nullable(),
+    /** True when the list is older than its Freshness_Limit; a background refresh has started. */
+    stale: z.boolean(),
   }),
   annotations: READ_ORG,
   targets: () => [{ scope: 'dev_hub' }],
@@ -299,9 +318,10 @@ export const listScratchOrgs = defineTool({
     buildSummary({
       status: `${out.total} scratch org${out.total === 1 ? '' : 's'} in Dev Hub ${out.devHub}, ${out.managed} managed by OpenDeployer`,
       nextAction: out.managed > 0 ? 'use a managed scratch org with `push_to_scratch_org` or `start_apex_tests`' : 'call `create_scratch_org`',
+      detail: readTimeNote('Scratch org list', out.readAt, out.stale) ?? undefined,
     }),
-  handler: async (_input, ctx) => {
-    const view = await orgsOf(ctx).getDevHub()
+  handler: async (input, ctx) => {
+    const view = await orgsOf(ctx).getDevHub(input.refresh ? { refresh: true } : undefined)
     if (!view.designation) return serviceFailure({ code: 'devhub_missing', message: 'No Dev Hub is designated.' })
     if (view.availability && !view.availability.available) {
       return serviceFailure({ code: 'devhub_unavailable', message: view.availability.message, ...(view.reconnect ? { reconnect: view.reconnect } : {}) })
@@ -317,6 +337,8 @@ export const listScratchOrgs = defineTool({
         scratchOrgs,
         total: scratchOrgs.length,
         managed: scratchOrgs.filter((org) => org.managed).length,
+        readAt: view.scratchOrgsDetail?.readAt ?? null,
+        stale: view.scratchOrgsDetail?.stale ?? false,
       },
     }
   },

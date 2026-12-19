@@ -28,8 +28,19 @@ const addresses = createAddresses('http://127.0.0.1:3000')
 const noElicit: ElicitationPort = { supported: false, request: () => Promise.reject(new Error('no elicitation')) }
 const savedEnv = { source: process.env.OPENDEPLOY_ORG_SOURCE, dataDir: process.env.OPENDEPLOY_DATA_DIR }
 
+let quotaReads = 0
+let scratchListReads = 0
+
 class RecordingGateway extends SampleLifecycleGateway {
   creates: ScratchCreateInput[] = []
+  override async readQuota(devHub: string) {
+    quotaReads += 1
+    return super.readQuota(devHub)
+  }
+  override async listActiveScratchOrgs(devHub: string) {
+    scratchListReads += 1
+    return super.listActiveScratchOrgs(devHub)
+  }
   override async startScratchCreate(input: ScratchCreateInput): Promise<{ jobId: string }> {
     this.creates.push(input)
     return super.startScratchCreate(input)
@@ -80,6 +91,8 @@ beforeEach(async () => {
   resetConfigForTests()
   storage = new MemoryStorage()
   await storage.agentSettings.set({ enabled: true })
+  quotaReads = 0
+  scratchListReads = 0
   gateway = new RecordingGateway({ now: Date.now })
   const orgGateway = new SampleOrgGateway({ now: Date.now, cancellations: createMemoryCancellationStore() })
   const registry = createOrgRegistry({ storage: () => storage, gateway: async () => orgGateway, mode: () => 'sample', now: Date.now })
@@ -150,6 +163,41 @@ describe('get_dev_hub', () => {
       await dispatch(getDevHub, {}, extra(), deps),
     )
     expect(out).toMatchObject({ devHub: { username: SAMPLE_DEV_HUB_USERNAME, label: 'Hub' }, available: true, quota: { canCreate: true } })
+  })
+
+  it("returns the quota's Read_Time and reads it again with refreshQuota (org-metadata-cache R10.1, R10.2)", async () => {
+    await designateHub('read-only')
+    type Out = { readAt: string | null; stale: boolean; quota: { readAt: string } | null }
+    const first = await dispatch(getDevHub, {}, extra(), deps)
+    const out = value<Out>(first)
+    expect(out.readAt).not.toBeNull()
+    expect(out).toMatchObject({ stale: false, readAt: out.quota?.readAt })
+    expect(first.content[0].text).toContain(`Quota read at ${out.readAt}.`)
+    expect(quotaReads).toBe(1)
+
+    // The stored copy is reused, then refreshQuota reads the Dev Hub again.
+    expect(value<Out>(await dispatch(getDevHub, {}, extra(), deps)).readAt).toBe(out.readAt)
+    expect(quotaReads).toBe(1)
+    await dispatch(getDevHub, { refreshQuota: true }, extra(), deps)
+    expect(quotaReads).toBe(2)
+  })
+})
+
+describe('list_scratch_orgs', () => {
+  it('returns the scratch org list Read_Time and reads it again with refresh (org-metadata-cache R10.1, R10.2)', async () => {
+    await designateHub('read-only')
+    type Out = { readAt: string | null; stale: boolean }
+    const first = await dispatch(listScratchOrgs, {}, extra(), deps)
+    const out = value<Out>(first)
+    expect(out.readAt).not.toBeNull()
+    expect(out.stale).toBe(false)
+    expect(first.content[0].text).toContain(`Scratch org list read at ${out.readAt}.`)
+    expect(scratchListReads).toBe(1)
+
+    await dispatch(listScratchOrgs, {}, extra(), deps)
+    expect(scratchListReads).toBe(1)
+    await dispatch(listScratchOrgs, { refresh: true }, extra(), deps)
+    expect(scratchListReads).toBe(2)
   })
 })
 

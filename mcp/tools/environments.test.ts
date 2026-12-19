@@ -33,6 +33,16 @@ let extra: DispatchExtra
 let deps: DispatchDeps
 let listings: Map<string, OrgChange[]>
 let finderCalls: { envId: string; refresh: boolean }[]
+let services: McpServices
+let orgListReads: number
+
+/** The sample org gateway, counting `sf org list` reads. */
+class CountingOrgGateway extends SampleOrgGateway {
+  override async listOrgs() {
+    orgListReads += 1
+    return super.listOrgs()
+  }
+}
 
 function change(type: string, name: string, modifiedBy: string, kind: OrgChange['kind'] = 'changed'): OrgChange {
   return {
@@ -98,13 +108,15 @@ beforeEach(async () => {
   // Saved, but no longer authorized in the CLI.
   await addEnv('Gone', 'gone@example.com', 'sandbox', 'read-only')
 
+  orgListReads = 0
+  const orgGateway = new CountingOrgGateway({ now: () => clock, cancellations: createMemoryCancellationStore() })
   const registry = createOrgRegistry({
     storage: () => storage,
-    gateway: async () => new SampleOrgGateway({ now: () => clock, cancellations: createMemoryCancellationStore() }),
+    gateway: async () => orgGateway,
     mode: () => 'sample',
     now: () => clock,
   })
-  const services = { storage, registry, finder: fakeFinder() } as unknown as McpServices
+  services = { storage, registry, finder: fakeFinder() } as unknown as McpServices
 
   extra = {
     session: {
@@ -182,6 +194,30 @@ describe('list_environments', () => {
     expect(out.environments.map((env) => env.label)).not.toContain('NoLevel')
   })
 
+  it('returns the Org_List Read_Time, reuses the stored copy, and reads again on refresh (org-metadata-cache R10.1, R10.2)', async () => {
+    type Out = ListEnvironmentsOut & { readAt: string; stale: boolean }
+    const first = value<Out>(await dispatch(listEnvironments, {}, extra, deps))
+    expect(first).toMatchObject({ readAt: new Date(START).toISOString(), stale: false })
+    expect(orgListReads).toBe(1)
+
+    clock += 60_000
+    const stored = await dispatch(listEnvironments, {}, extra, deps)
+    expect(value<Out>(stored)).toMatchObject({ readAt: new Date(START).toISOString(), stale: false })
+    expect(stored.content[0].text).toContain(`Org list read at ${new Date(START).toISOString()}.`)
+    expect(orgListReads).toBe(1)
+
+    const refreshed = value<Out>(await dispatch(listEnvironments, { refresh: true }, extra, deps))
+    expect(refreshed).toMatchObject({ readAt: new Date(clock).toISOString(), stale: false })
+    expect(orgListReads).toBe(2)
+
+    // Past the 5 minute Freshness_Limit: the stored copy comes back marked stale.
+    const refreshedAt = clock
+    clock += 6 * 60_000
+    const old = await dispatch(listEnvironments, {}, extra, deps)
+    expect(value<Out>(old)).toMatchObject({ readAt: new Date(refreshedAt).toISOString(), stale: true })
+    expect(old.content[0].text).toContain('pass refresh true')
+  })
+
   it('names the unavailable Environment and its login command in the summary', async () => {
     const result = await dispatch(listEnvironments, {}, extra, deps)
     expect(result.content[0].text).toContain('1 unavailable')
@@ -242,6 +278,27 @@ describe('list_changes', () => {
     expect(refreshed.cached).toBe(false)
     expect(refreshed.fetchedAt).toBe(new Date(clock).toISOString())
     expect(finderCalls.map((call) => call.refresh)).toEqual([false, false, true])
+  })
+
+  it("returns the listing's Read_Time and stale flag from the Change_Finder (org-metadata-cache R10.1)", async () => {
+    type Out = ListChangesOut & { readAt: string; stale: boolean }
+    const fresh = value<Out>(await dispatch(listChanges, { environment: 'Dev' }, extra, deps))
+    expect(fresh).toMatchObject({ readAt: new Date(START).toISOString(), stale: false })
+
+    const readAt = '2026-03-01T11:50:00.000Z'
+    services.finder = {
+      ...services.finder,
+      listChanges: async () => ({
+        tracking: true,
+        changes: [],
+        fetchedAt: readAt,
+        windowDays: 7,
+        detail: { readAt, stale: true, refreshing: true },
+      }),
+    }
+    const result = await dispatch(listChanges, { environment: 'Dev' }, extra, deps)
+    expect(value<Out>(result)).toMatchObject({ readAt, stale: true, cached: true })
+    expect(result.content[0].text).toContain('pass refresh true to read it again')
   })
 
   it('pages through the listing with nextCursor without gaps or repeats', async () => {

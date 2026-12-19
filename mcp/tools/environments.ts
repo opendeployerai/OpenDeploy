@@ -9,7 +9,7 @@ import { z } from 'zod'
 import type { OrgChange } from '@/lib/salesforce/gateway'
 import type { AgentAccessLevel } from '../access/levels'
 import { PageInput } from '../schema'
-import { buildSummary, cursorFailure, hashFilters, paginate } from '../results'
+import { buildSummary, cursorFailure, hashFilters, paginate, readTimeNote } from '../results'
 import { type AnyToolDefinition, defineTool } from '../tool'
 
 const READ_LOCAL = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const
@@ -39,35 +39,53 @@ export const listEnvironments = defineTool({
   description:
     'Lists the saved Environments the agent can access, in pipeline order: label, org type, whether the org is ' +
     'available, the login command when it is not, pipeline position, and Agent_Access_Level. Use these labels ' +
-    'in every other tool. Changes nothing (reads the local list of authorized orgs and does not contact ' +
-    'Salesforce). Cannot start an Approval_Request.',
+    "in every other tool. Results can come from OpenDeployer's stored copy; pass refresh true to read the org again. " +
+    'Changes nothing (reads the local list of authorized orgs and does not contact Salesforce). Cannot start an ' +
+    'Approval_Request.',
   group: 'environment',
   category: 'read',
   needs: [],
-  input: z.object({}),
-  output: z.object({ environments: z.array(EnvironmentItem) }),
+  input: z.object({
+    refresh: z
+      .boolean()
+      .optional()
+      .describe("Run `sf org list` again instead of using OpenDeployer's stored list of authorized orgs"),
+  }),
+  output: z.object({
+    environments: z.array(EnvironmentItem),
+    /** When the list of authorized orgs behind `available` was read (ISO 8601, R10.1). */
+    readAt: z.string(),
+    /** True when that list is older than its Freshness_Limit; a background refresh has started. */
+    stale: z.boolean(),
+  }),
   annotations: READ_LOCAL,
   targets: () => [],
   summarize: (out) => {
+    const readNote = readTimeNote('Org list', out.readAt, out.stale)
     if (out.environments.length === 0) {
       return buildSummary({
         status: 'No Environments are available to the agent',
         nextAction: 'ask the user to save an Environment or raise its Agent_Access_Level in OpenDeployer',
+        detail: readNote ?? undefined,
       })
     }
     const unavailable = out.environments.filter((env) => !env.available)
-    const detail = out.environments
+    const list = out.environments
       .map((env) => `${env.position}. ${env.label} (${env.orgType}, ${env.level}${env.available ? '' : `, unavailable: ${env.loginCommand ?? env.unavailableReason}`})`)
       .join('; ')
     return buildSummary({
       status: `${out.environments.length} Environment${out.environments.length === 1 ? '' : 's'}${unavailable.length > 0 ? `, ${unavailable.length} unavailable` : ''}`,
       nextAction: unavailable.length > 0 ? 'ask the user to run the login command for each unavailable Environment' : undefined,
-      detail,
+      detail: [readNote, list].filter(Boolean).join(' '),
     })
   },
-  handler: async (_input, ctx) => {
+  handler: async (input, ctx) => {
     const { registry, storage } = ctx.services
-    const [environments, levelRows] = await Promise.all([registry.listEnvironments(), storage.accessLevels.list('environment')])
+    const [listed, levelRows] = await Promise.all([
+      registry.listOrgsWithStatus({ refresh: input.refresh === true }),
+      storage.accessLevels.list('environment'),
+    ])
+    const environments = listed.environments
     const levels = new Map(levelRows.map((row) => [row.scopeId, row.level] as const))
     const visible = environments
       .map((env) => ({ env, level: levels.get(env.id) ?? 'off' }))
@@ -86,6 +104,8 @@ export const listEnvironments = defineTool({
           position: index + 1,
           level,
         })),
+        readAt: listed.detail?.readAt ?? listed.fetchedAt,
+        stale: listed.detail?.stale ?? false,
       },
     }
   },
@@ -113,7 +133,7 @@ const ListChangesInput = PageInput.extend({
   refresh: z
     .boolean()
     .optional()
-    .describe('Query the org again instead of reusing the listing from the last minute. A refresh makes earlier cursors stale.'),
+    .describe("Query the org again instead of using OpenDeployer's stored listing. A refresh makes earlier cursors stale."),
 })
 
 const ListChangesOutput = z.object({
@@ -122,6 +142,10 @@ const ListChangesOutput = z.object({
   fetchedAt: z.string(),
   /** True when the Change_Finder reused a listing made before this call. */
   cached: z.boolean(),
+  /** The listing's Read_Time (ISO 8601, R10.1); the same instant as fetchedAt. */
+  readAt: z.string(),
+  /** True when the listing is older than its Freshness_Limit; a background refresh has started. */
+  stale: z.boolean(),
   /** True when the Changes came from Source_Tracking. */
   tracking: z.boolean(),
   items: z.array(ChangeItem),
@@ -137,7 +161,8 @@ export const listChanges = defineTool({
   title: 'List changes',
   description:
     "Lists the Changes in an Environment's org within the Recent_Changes_Window, sorted by id, with optional " +
-    'name, type, and modifier filters. Reuses the listing from the last minute unless refresh is true. Deleted ' +
+    "name, type, and modifier filters. Results can come from OpenDeployer's stored copy; pass refresh true to " +
+    'read the org again. Deleted ' +
     'Changes are listed with selectable false and cannot be added to a deployment. Paginated: pass nextCursor ' +
     'back as cursor with the same filters. Changes nothing (queries the org read-only). Cannot start an ' +
     'Approval_Request.',
@@ -161,7 +186,7 @@ export const listChanges = defineTool({
       : total > 0
         ? 'call select_changes with the ids to include'
         : 'widen the filters or call list_changes with refresh true'
-    const notes = [`Listing from ${out.fetchedAt}${out.cached ? ' (cached)' : ''}.`]
+    const notes = [readTimeNote(`Listing${out.cached ? ' (stored copy)' : ''}`, out.readAt, out.stale) ?? '']
     if (deleted > 0) notes.push(`${deleted} deleted Change${deleted === 1 ? ' is' : 's are'} listed but not selectable.`)
     return buildSummary({ status, nextAction, detail: notes.join(' ') })
   },
@@ -198,6 +223,8 @@ export const listChanges = defineTool({
         environment: env.label,
         fetchedAt: listing.fetchedAt,
         cached,
+        readAt: listing.detail?.readAt ?? listing.fetchedAt,
+        stale: listing.detail?.stale ?? false,
         tracking: listing.tracking,
         items: paged.page.items.map(toItem),
         nextCursor: paged.page.nextCursor,
