@@ -359,6 +359,8 @@ The assistant uses the same environments, change list, validation, and deploymen
 
 OpenDeployer includes an MCP server, so an AI coding agent (Claude Code, Claude Desktop, Cursor, Kiro, VS Code, or any MCP client) can list environments, build and validate deployments, work with local projects, stories, and pipelines, and deploy. The agent uses the same services, database, and safeguards as the screens. Nothing reaches production without your approval in OpenDeployer.
 
+For the day-to-day process of moving work across several orgs with an agent, see [Working with your coding agent over MCP](docs/agent-workflow.md).
+
 The server runs on stdio, started by your MCP client. An optional HTTP endpoint is served by the web app. Both read the same `OPENDEPLOY_*` variables as the web app and work whether or not the web app is running. Approvals and the Agent access settings are screens in the web app, so start it (`pnpm dev` or `pnpm start`) to use them.
 
 Agent access is **off** after installation. Turn it on first in **Settings → Agent access** (`/settings/agent`). While it is off, every tool except `get_workflow_guide` and `get_agent_access` returns `agent_access_off`.
