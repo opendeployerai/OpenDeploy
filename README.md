@@ -109,7 +109,7 @@ All local data lives in one folder, `~/.opendeploy` by default (for example `C:\
 
 | Path | Contents |
 |---|---|
-| `opendeploy.db` | The SQLite database: environments, deployments, assistant conversations, and settings |
+| `opendeploy.db` | The SQLite database: environments, deployments, assistant conversations, settings, and [stored org details](#stored-org-details) |
 | `opendeploy.db-wal`, `opendeploy.db-shm` | Write-ahead-log files. The database runs in WAL mode, so these exist while the server is running |
 | `staging/` | Temporary Salesforce DX projects used to compare and deploy components. Each is deleted when its comparison or deployment finishes; folders older than 24 hours that belong to no running deployment are deleted at startup |
 | `worktrees/<projectId>/<promotionId>/` | Internal Git worktrees where promotions are merged and validated. See [Pipelines and promotions](#pipelines-and-promotions). Removed when the promotion finishes; leftovers with no live promotion are pruned |
@@ -152,6 +152,29 @@ Set `OPENDEPLOY_ORG_SOURCE=sample` to try OpenDeployer without the Salesforce CL
 
 Deployments are tied to the mode they were created in: `cli` mode lists only `cli` deployments, and `sample` mode lists only `sample` deployments. Both share the same database file.
 
+## Stored org details
+
+OpenDeployer keeps the org details it reads through the CLI in the `org_details` table of the database (schema migration 8), so screens open without waiting for `sf`. The web app, the MCP server, and the desktop app share these copies, and they survive restarts. They hold no record values, access tokens, or passwords. Sample mode stores its own copies under the same rules and never starts `sf`.
+
+| Detail | Kept per | Freshness limit |
+| --- | --- | --- |
+| Authorized orgs (`sf org list`) | mode | 5 minutes |
+| Object list (one describe-global call) | org | 24 hours |
+| Object describe (fields) | org and object | 24 hours |
+| Namespaces (own and installed) | org | 24 hours |
+| Source tracking support | org | 7 days |
+| Change list | org and change window | 5 minutes |
+| Dev Hub quota | Dev Hub | 5 minutes |
+| Scratch org list | Dev Hub | 5 minutes |
+| Sandbox list | production org | 15 minutes |
+
+- **Stored copy first.** A copy younger than its limit is returned without running `sf`. An older copy is returned at once and read again in the background, so the next request gets the new result. Only a missing copy waits for the org. A failed read keeps the previous copy.
+- **Read time and Refresh.** The Dashboard, the environment settings, the new-deployment dialog, the change selection screen, the Orgs screen (Dev Hub quota, scratch orgs, sandboxes), and the Data plan editor (offered objects, and each object card) show when the copy was read, for example "Read 3 minutes ago" (the exact time on hover), next to a **Refresh** button that reads the org again. API routes take `?refresh=1` for the same. If a read fails while data is on screen, the data stays with a notice next to Refresh, and "Retrying…" while a retry runs; without data, the screen shows the error and **Retry**.
+- **Live reads before changes.** Validations and deployments read `sf org list` live to check both orgs. Migration_Runs, Dry_Runs, Retry_Runs, and Data_Comparisons describe their objects live when they start. Saving a plan reads any describe older than its limit. Stored copies are never the last check before an org changes.
+- **Updates after changes.** A login, a scratch org creation or deletion, or a sandbox authorization reads the org list again. A successful deployment marks the target's change list, object list, and the describes of deployed custom objects as old. Scratch org changes do the same for the Dev Hub quota and scratch org list, and sandbox changes for the sandbox list. A removed org's copies are deleted at the next org list read.
+
+**CLI slots.** At most 3 `sf` processes run at once, and long-running commands (deployments, retrieves, data exports and loads, metadata listings across many types, scratch org and sandbox jobs) hold at most 2, so one slot stays free for quick screen reads. Waiting quick reads start first, and their timeout starts when the process starts. A quick read that waits more than 30 seconds for a slot fails with "The Salesforce CLI is busy with N commands. Try again in a moment." (status 503 from the API).
+
 ## Orgs
 
 Open **Orgs** in the header (`/orgs`). The screen has three sections: Connected orgs, Scratch orgs, and Sandboxes, followed by the list of org operations.
@@ -167,7 +190,7 @@ Open **Orgs** in the header (`/orgs`). The screen has three sections: Connected 
 
 ### Dev Hub
 
-Pick one Dev Hub enabled org (one the CLI reports as `isDevHub`) as the Dev Hub for creating and listing scratch orgs. OpenDeployer stores this choice itself, once per mode (`cli` or `sample`), and never runs `sf config set`, so your CLI's default Dev Hub is unchanged. The section shows the active and daily scratch org quota from `sf org list limits`, cached for 60 seconds; **Refresh** reads it again.
+Pick one Dev Hub enabled org (one the CLI reports as `isDevHub`) as the Dev Hub for creating and listing scratch orgs. OpenDeployer stores this choice itself, once per mode (`cli` or `sample`), and never runs `sf config set`, so your CLI's default Dev Hub is unchanged. The section shows the active and daily scratch org quota from `sf org list limits`, stored for 5 minutes (see [Stored org details](#stored-org-details)); **Refresh** reads it again.
 
 ### Scratch orgs
 
@@ -232,7 +255,7 @@ The assistant can read projects, stories, and pipelines, and can create a story.
 
 ## Namespaces and managed packages
 
-Components that belong to a namespace show the name without the `<prefix>__` part, with the namespace as a separate badge, in change lists, the deployment review, Local changes, and the source viewer. Selection, retrieve, deployment, and storage still use the full `Type:FullName`, and search matches both names. OpenDeployer reads installed package namespaces with `sf package installed list` and reuses the result for 10 minutes.
+Components that belong to a namespace show the name without the `<prefix>__` part, with the namespace as a separate badge, in change lists, the deployment review, Local changes, and the source viewer. Selection, retrieve, deployment, and storage still use the full `Type:FullName`, and search matches both names. OpenDeployer reads installed package namespaces with `sf package installed list` and stores the result for 24 hours (see [Stored org details](#stored-org-details)).
 
 Components of installed managed packages are hidden from change lists by default. The list says how many are hidden; **Show managed package components** shows them, and the choice is saved. A namespace filter lists "No namespace" and each namespace with its count. Selecting an installed component for a deployment shows a warning, because such components usually cannot be retrieved or deployed. Components in the org's own namespace are not treated as installed.
 
@@ -273,7 +296,7 @@ Safety rules:
 
 | Step | Command |
 | --- | --- |
-| Objects and fields | `sf sobject list --sobject all`, `sf sobject describe`, cached for 10 minutes |
+| Objects and fields | `sf api request rest /services/data/v<api>/sobjects` (one call per org; with a CLI that lacks it, `sf sobject list --sobject all` and one `sf sobject describe` per object), then `sf sobject describe` only for the objects a plan uses. Both are [stored](#stored-org-details) for 24 hours |
 | Counts and lookups | `sf data query` |
 | Export | `sf data export bulk --result-format csv --wait 0`, then `sf data export resume --job-id <id>` |
 | Load | `sf data import bulk` (insert), `sf data upsert bulk --external-id <field>`, `sf data update bulk` (Deferred_Lookups), `sf data delete bulk` (Rollback), each with `--wait 0`, then `sf data <op> resume --job-id <id> --wait 30` |
@@ -613,6 +636,10 @@ Seven tools in the `org` group of the tool table work with scratch orgs: `get_de
 - **Screens only.** No tool logs in to an org, designates the Dev Hub, or creates, refreshes, or deletes a sandbox.
 
 The in-app assistant has the same seven tools behind the same gate. Unlike its other tools, they respect the Agent access levels.
+
+### Stored org details for agents
+
+`list_environments`, `list_changes`, `get_dev_hub`, and `list_scratch_orgs` read the same [stored org details](#stored-org-details) as the screens, and return `readAt` (the Read_Time) and `stale` (older than its freshness limit) with their results. Pass `refresh: true` to `list_environments`, `list_changes`, or `list_scratch_orgs`, or `refreshQuota: true` to `get_dev_hub`, to read the org again. `refreshQuota` also reads the org list again for the Dev Hub. Tools that validate or deploy always read the org live.
 
 ### Sample mode with MCP
 
