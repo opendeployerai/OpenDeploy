@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 
+import { routeDetailRead, withDetail } from '@/lib/api/detail'
 import { jsonError, parseJsonBody, withApiErrors } from '@/lib/api/errors'
 import { orgLifecycleErrorResponse } from '@/lib/api/org-lifecycle-errors'
 import { getOrgLifecycleService, type CreateSandboxInput } from '@/lib/orgs/service'
@@ -23,15 +24,19 @@ const CreateBody = z.object({
 
 /**
  * The Sandboxes of a connected Production_Org (`?productionOrg=`), each with
- * its latest SandboxProcess status and copy progress (R10.1, R10.2).
+ * its latest SandboxProcess status and copy progress (R10.1, R10.2), with the
+ * Sandbox_List's `detail` (org-metadata-cache R2.4). `?refresh=1` reads the
+ * list again (R3.6); a failed read with a Stored_Copy is 200 with the copy and
+ * `detail.refreshError` (R3.8).
  */
 export async function GET(request: Request) {
   const productionOrg = new URL(request.url).searchParams.get('productionOrg')?.trim()
   if (!productionOrg) return jsonError(400, 'invalid_query', 'Choose a production org to list its sandboxes.')
+  const read = routeDetailRead(request)
   return withApiErrors(async () => {
-    const result = await getOrgLifecycleService().listSandboxes(productionOrg)
+    const result = await getOrgLifecycleService().listSandboxes(productionOrg, read)
     if (!result.ok) return orgLifecycleErrorResponse(result.error)
-    return NextResponse.json({ productionOrg, sandboxes: result.value })
+    return NextResponse.json(withDetail({ productionOrg, sandboxes: result.value }, read.detail.meta('sandbox_list')))
   })
 }
 

@@ -330,6 +330,8 @@ describe('POST /api/orgs/scratch errors', () => {
     ] as const) {
       resetOrgLifecycleServiceForTests()
       setOrgLifecycleGatewayForTests(new SampleLifecycleGateway({ quota }))
+      // The quota is a stored Org_Detail; a stale copy is read again by the creation gate.
+      await storage.orgDetails.markStale('sample', 'dev_hub_quota', SAMPLE_DEV_HUB_USERNAME, null, new Date().toISOString())
       const { status, body } = await json(await scratchRoute.POST(req('/scratch', 'POST', { alias: 'feature' })))
       expect(status).toBe(409)
       expect(body.code).toBe('quota_exhausted')
@@ -351,7 +353,7 @@ describe('POST /api/orgs/scratch errors', () => {
 
   it('returns 409 devhub_unavailable for list, create, and delete when the Dev Hub is not authorized (R3.9)', async () => {
     await storage.devHubs.set('sample', 'gone-hub@opendeploy.sample')
-    const list = await json(await scratchRoute.GET())
+    const list = await json(await scratchRoute.GET(req('/scratch', 'GET')))
     const create = await json(await scratchRoute.POST(req('/scratch', 'POST', { alias: 'feature' })))
     const remove = await json(await scratchRoute.DELETE(req('/scratch', 'DELETE', { targets: [SCRATCH] })))
     for (const result of [list, create, remove]) {

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
+import { routeDetailRead, withDetail } from '@/lib/api/detail'
 import { jsonError, parseJsonBody, withApiErrors } from '@/lib/api/errors'
 import { orgLifecycleErrorJson, orgLifecycleErrorResponse } from '@/lib/api/org-lifecycle-errors'
 import { getOrgLifecycleService, type CreateScratchInput, type DeleteOutcome } from '@/lib/orgs/service'
@@ -28,12 +29,15 @@ const DeleteBody = z.object({
 
 /**
  * The Designated_Dev_Hub's `ActiveScratchOrg` records joined with `sf org list`
- * (R5.1). Without an available Dev Hub this is 409 `devhub_missing` or
- * `devhub_unavailable` with a reconnect plan.
+ * (R5.1), with the Scratch_Org_List's `detail` (org-metadata-cache R2.4).
+ * `?refresh=1` reads them again (R3.6); a failed read with a Stored_Copy is
+ * 200 with the copy and `detail.refreshError` (R3.8). Without an available Dev
+ * Hub this is 409 `devhub_missing` or `devhub_unavailable` with a reconnect plan.
  */
-export async function GET() {
+export async function GET(request: Request) {
+  const read = routeDetailRead(request)
   return withApiErrors(async () => {
-    const view = await getOrgLifecycleService().getDevHub()
+    const view = await getOrgLifecycleService().getDevHub(read)
     if (!view.designation) {
       return jsonError(409, 'devhub_missing', 'Choose a Dev Hub on the Orgs screen before working with scratch orgs.')
     }
@@ -46,7 +50,12 @@ export async function GET() {
       return jsonError(409, 'devhub_unavailable', 'The Dev Hub is not available.', { reconnect: view.reconnect })
     }
     if (!view.scratchOrgs.ok) return orgLifecycleErrorResponse(view.scratchOrgs.error)
-    return NextResponse.json({ devHub: view.designation.username, scratchOrgs: view.scratchOrgs.value })
+    return NextResponse.json(
+      withDetail(
+        { devHub: view.designation.username, scratchOrgs: view.scratchOrgs.value },
+        read.detail.meta('scratch_org_list'),
+      ),
+    )
   })
 }
 

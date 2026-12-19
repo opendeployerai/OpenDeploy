@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
-
-import { wantsRefresh, withApiErrors } from '@/lib/api/errors'
+import { routeDetailRead } from '@/lib/api/detail'
+import { withApiErrors } from '@/lib/api/errors'
 import { listChanges } from '@/lib/changes/finder'
 
 export const runtime = 'nodejs'
@@ -10,11 +10,13 @@ type RouteContext = {
 }
 
 /**
- * The Changes in a source Environment's org: `{ tracking, changes, fetchedAt, windowDays }`.
- * Reused for 60 seconds unless `?refresh=1` is passed (Req 7.9, 7.10). CLI failures
- * map to 502/503/504 with the redacted CLI message (Req 7.11).
+ * The Changes in a source Environment's org: `{ tracking, changes, fetchedAt, windowDays, detail }`.
+ * Read through the stored `change_listing` Org_Detail; `?refresh=1` reads the org
+ * again (Req 7.9; org-metadata-cache R2.1, R2.2, R3.6). A failed read with a
+ * Stored_Copy is 200 with the copy and `detail.refreshError` (R3.8). Without a
+ * copy, CLI failures map to 502/503/504 with the redacted CLI message (Req 7.11).
  */
 export async function GET(request: Request, { params }: RouteContext) {
   const { id } = await params
-  return withApiErrors(async () => NextResponse.json(await listChanges(id, { refresh: wantsRefresh(request) })))
+  return withApiErrors(async () => NextResponse.json(await listChanges(id, routeDetailRead(request))))
 }

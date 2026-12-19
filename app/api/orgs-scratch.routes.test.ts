@@ -96,7 +96,7 @@ async function project() {
 
 describe('/api/orgs/scratch', () => {
   it('refuses to list or create without a Dev Hub', async () => {
-    const list = await json(await scratchRoute.GET())
+    const list = await json(await scratchRoute.GET(req('/scratch', 'GET')))
     expect(list.status).toBe(409)
     expect(list.body.code).toBe('devhub_missing')
     const create = await json(await scratchRoute.POST(req('/scratch', 'POST', { alias: 'feature' })))
@@ -107,7 +107,7 @@ describe('/api/orgs/scratch', () => {
   it('lists, creates, deletes, and cleans with a designated Dev Hub', async () => {
     await storage.devHubs.set('sample', SAMPLE_DEV_HUB_USERNAME)
 
-    const list = await json(await scratchRoute.GET())
+    const list = await json(await scratchRoute.GET(req('/scratch', 'GET')))
     expect(list.status).toBe(200)
     expect(list.body.devHub).toBe(SAMPLE_DEV_HUB_USERNAME)
     expect(Array.isArray(list.body.scratchOrgs)).toBe(true)

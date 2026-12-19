@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 
+import { routeDetailRead } from '@/lib/api/detail'
 import { parseJsonBody, withApiErrors } from '@/lib/api/errors'
 import { devHubViewJson, orgLifecycleErrorResponse } from '@/lib/api/org-lifecycle-errors'
 import { getOrgLifecycleService } from '@/lib/orgs/service'
@@ -13,10 +14,14 @@ const DesignateBody = z.object({
 
 /**
  * The Dev Hub view: the designation, its availability with a reconnect plan,
- * and the quota (R4.1) and scratch org list as separate sections.
+ * and the quota (R4.1) and scratch org list as separate sections, each with
+ * its own Read_Time, plus `detail` for the whole view (org-metadata-cache
+ * R2.4). `?refresh=1` reads the Org_List, quota, and scratch org list again
+ * (R3.5, R3.6); a failed read with a Stored_Copy keeps the copy (R3.8).
  */
-export async function GET() {
-  return withApiErrors(async () => NextResponse.json(devHubViewJson(await getOrgLifecycleService().getDevHub())))
+export async function GET(request: Request) {
+  const read = routeDetailRead(request)
+  return withApiErrors(async () => NextResponse.json(devHubViewJson(await getOrgLifecycleService().getDevHub(read))))
 }
 
 /**

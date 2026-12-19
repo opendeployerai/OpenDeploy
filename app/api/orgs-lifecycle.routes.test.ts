@@ -156,7 +156,7 @@ describe('/api/orgs/[username]/open', () => {
 
 describe('/api/orgs/dev-hub and /quota', () => {
   it('designates, reads the quota, and clears the Dev Hub', async () => {
-    const empty = await json(await devHubRoute.GET())
+    const empty = await json(await devHubRoute.GET(req('/dev-hub')))
     expect(empty.body.designation).toBeNull()
     expect((await json(await quotaRoute.GET(req('/dev-hub/quota')))).body.code).toBe('devhub_missing')
 
