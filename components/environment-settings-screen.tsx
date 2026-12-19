@@ -3,11 +3,13 @@
 import Link from 'next/link'
 import { useId, useState, type FormEvent } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
-import { ArrowDown, ArrowUp, Check, Copy, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Copy } from 'lucide-react'
 import { ApprovalsLink } from '@/components/approvals-link'
 import { EnvironmentTrackingSheet } from '@/components/environment-tracking-sheet'
+import { OrgDetailStatus } from '@/components/org-detail-status'
 import { ReconnectButton } from '@/components/reconnect-button'
 import { Button } from '@/components/ui/button'
+import { useOrgDetail } from '@/components/use-org-detail'
 import {
   Dialog,
   DialogClose,
@@ -16,7 +18,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { formatTimestamp } from '@/lib/deployment-types'
 import type {
   EnvironmentWithStatus,
   OrgsWithStatus,
@@ -40,6 +41,7 @@ const ENVIRONMENTS_ENDPOINT = '/api/environments'
 const SETTINGS_ENDPOINT = '/api/settings'
 const DASHBOARD_PATH = '/dashboard'
 const CONNECTED = 'Connected'
+const ORGS_LOAD_ERROR = 'Could not load your authorized orgs.'
 
 const INPUT_CLASS =
   'h-8 w-full rounded-md border bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 aria-invalid:border-destructive'
@@ -56,34 +58,30 @@ function errorMessage(error: unknown, fallback: string): string {
 
 export function EnvironmentSettingsScreen() {
   const { mutate: mutateCache } = useSWRConfig()
-  const { data, error, isLoading, mutate } = useSWR<OrgsWithStatus>(ORGS_ENDPOINT, fetchApi<OrgsWithStatus>)
-  const [isRefreshing, setIsRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState<unknown>(null)
+  const {
+    data,
+    view,
+    failure,
+    isLoading,
+    mutate,
+    refresh: refreshOrgs,
+  } = useOrgDetail<OrgsWithStatus>(ORGS_ENDPOINT, { fetcher: fetchApi<OrgsWithStatus> }, ORGS_LOAD_ERROR)
   const [actionError, setActionError] = useState<string | null>(null)
   const [removing, setRemoving] = useState<EnvironmentWithStatus | null>(null)
   const [trackingEnv, setTrackingEnv] = useState<EnvironmentWithStatus | null>(null)
 
   const environments = data?.environments ?? []
   const orgs = data?.orgs ?? []
-  const loadError = refreshError ?? error
 
   /** Reloads the org list and tells other screens that the Environments changed. */
   async function reload() {
     await Promise.all([mutate(), mutateCache(ENVIRONMENTS_ENDPOINT)])
   }
 
+  /** Reads `sf org list` again (R3.6); the Environments' availability follows it. */
   async function refresh() {
-    setIsRefreshing(true)
-    setRefreshError(null)
-    try {
-      const fresh = await fetchApi<OrgsWithStatus>(`${ORGS_ENDPOINT}?refresh=1`)
-      await mutate(fresh, { revalidate: false })
-      await mutateCache(ENVIRONMENTS_ENDPOINT)
-    } catch (caught) {
-      setRefreshError(caught)
-    } finally {
-      setIsRefreshing(false)
-    }
+    await refreshOrgs()
+    await mutateCache(ENVIRONMENTS_ENDPOINT)
   }
 
   async function move(index: number, direction: -1 | 1) {
@@ -149,22 +147,21 @@ export function EnvironmentSettingsScreen() {
             </div>
             <div className="flex items-center gap-3">
               <ApprovalsLink />
-              {data ? (
-                <span className="text-xs text-muted-foreground">
-                  Org list read <time dateTime={data.fetchedAt}>{formatTimestamp(data.fetchedAt)}</time>
-                </span>
-              ) : null}
-              <Button variant="outline" size="sm" disabled={isRefreshing} onClick={refresh}>
-                <RefreshCw className={cn(isRefreshing && 'animate-spin')} aria-hidden />
-                {isRefreshing ? 'Refreshing…' : 'Refresh'}
-              </Button>
+              {view.kind !== 'error' ? <OrgDetailStatus view={view} onRefresh={refresh} label="org list" /> : null}
             </div>
           </div>
         </div>
       </header>
 
       <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-10 px-6 py-8 md:px-10">
-        {loadError ? <CliErrorNotice error={loadError} fallback="Could not load your authorized orgs." /> : null}
+        {view.kind === 'error' ? (
+          <CliErrorNotice
+            error={failure}
+            fallback={view.message}
+            retrying={view.retrying}
+            onRetry={refresh}
+          />
+        ) : null}
         {actionError ? (
           <p role="alert" className="text-sm text-destructive">
             {actionError}
@@ -262,14 +259,27 @@ export function EnvironmentSettingsScreen() {
   )
 }
 
-function CliErrorNotice({ error, fallback }: { error: unknown; fallback: string }) {
+/** The org list could not be loaded and there is nothing to show: the CLI error with a Retry control (R7.3). */
+function CliErrorNotice({
+  error,
+  fallback,
+  retrying,
+  onRetry,
+}: {
+  error: unknown
+  fallback: string
+  retrying: boolean
+  onRetry: () => void
+}) {
   const message = errorMessage(error, fallback)
   const apiError = error instanceof ApiRequestError ? error : null
   const title = cliErrorTitle(apiError?.code ?? null)
   return (
-    <div role="alert" className="flex flex-col gap-1 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">
-      {title ? <p className="font-medium text-destructive">{title}</p> : null}
-      <p className={cn(!title && 'text-destructive')}>{message}</p>
+    <div className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">
+      <div role="alert" className="flex flex-col gap-1">
+        {title ? <p className="font-medium text-destructive">{title}</p> : null}
+        <p className={cn(!title && 'text-destructive')}>{message}</p>
+      </div>
       {apiError?.installUrl ? (
         <a
           href={apiError.installUrl}
@@ -280,6 +290,16 @@ function CliErrorNotice({ error, fallback }: { error: unknown; fallback: string 
           Install the Salesforce CLI
         </a>
       ) : null}
+      <Button
+        variant="outline"
+        size="sm"
+        className="w-fit"
+        aria-label="Retry loading org list"
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? 'Retrying…' : 'Retry'}
+      </Button>
     </div>
   )
 }

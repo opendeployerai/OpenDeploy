@@ -1,12 +1,16 @@
 'use client'
 
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react'
-import { ExternalLink, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { ExternalLink, Plus, Trash2 } from 'lucide-react'
 import useSWR, { useSWRConfig } from 'swr'
+import { OrgDetailStatus } from '@/components/org-detail-status'
 import { Button } from '@/components/ui/button'
+import { useRefreshRun } from '@/components/use-org-detail'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { formatTimestamp } from '@/lib/deployment-types'
 import { requestJson } from '@/lib/environments/settings-view'
+import type { DetailMeta } from '@/lib/org-details/detail-meta'
+import { withRefreshParam, type DetailView } from '@/lib/org-details/view-state'
 import type { DevHubQuota } from '@/lib/orgs/service'
 import type { ScratchOrgRow } from '@/lib/orgs/dev-hub'
 import type { LocalProjectView } from '@/lib/projects/registry'
@@ -26,6 +30,7 @@ import {
   scratchDefinitionEndpoint,
   scratchRowName,
   scratchRowState,
+  sectionDetailView,
   validateScratchForm,
   type ControlState,
   type DeleteOutcomeJson,
@@ -43,6 +48,13 @@ type SourceAction = { kind: 'push' | 'pull' | 'test'; target: OrgTargetRef }
 
 type QuotaSection = DevHubViewJson['quota']
 type ProjectsResponse = { projects: LocalProjectView[] }
+/** `GET /api/orgs/scratch`: the Scratch_Org_List with its `detail` (org-metadata-cache R2.4). */
+type ScratchListJson = { devHub: string; scratchOrgs: ScratchOrgRow[]; detail?: DetailMeta }
+
+/** The message of a failed read, or null when nothing failed. */
+function failureMessage(failure: unknown, fallback: string): string | null {
+  return failure === null ? null : errorMessage(failure, fallback)
+}
 
 /** How often the "expiring soon" marks are recomputed. */
 const NOW_TICK_MS = 60_000
@@ -63,7 +75,8 @@ export function ScratchOrgsSection() {
   const [deleting, setDeleting] = useState<ScratchOrgRow[] | null>(null)
   const [opening, setOpening] = useState<string | null>(null)
   const [source, setSource] = useState<SourceAction | null>(null)
-  const [isRefreshingQuota, setIsRefreshingQuota] = useState(false)
+  const quotaRefresh = useRefreshRun(devHub, 'Could not read the scratch org quota.')
+  const listRefresh = useRefreshRun(devHub, 'Could not list the scratch orgs.')
   const [isCleaning, setIsCleaning] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
   const [actionError, setActionError] = useState<unknown>(null)
@@ -77,6 +90,23 @@ export function ScratchOrgsSection() {
   const controls = scratchControls(view)
   const rows = view?.scratchOrgs?.ok ? view.scratchOrgs.value : null
   const devHubReady = Boolean(view?.designation && view.availability?.available !== false)
+  // The Dev Hub view is read again after a failed request (R7.2).
+  const devHubRetrying = devHub.isValidating && devHub.error !== undefined
+  // Read_Time, Refresh, and failure or retry status of each section (org-metadata-cache R3.5, R7.1 to R7.3).
+  const quotaStatus = sectionDetailView({
+    section: view?.quota ?? null,
+    detail: view?.quota?.ok ? (view.quota.value.detail ?? { readAt: view.quota.value.readAt }) : null,
+    refreshFailure: failureMessage(quotaRefresh.failure, 'Could not read the scratch org quota.'),
+    refreshing: quotaRefresh.refreshing,
+    retrying: devHubRetrying,
+  })
+  const listStatus = sectionDetailView({
+    section: view?.scratchOrgs ?? null,
+    detail: view?.scratchOrgsDetail,
+    refreshFailure: failureMessage(listRefresh.failure, 'Could not list the scratch orgs.'),
+    refreshing: listRefresh.refreshing,
+    retrying: devHubRetrying,
+  })
 
   async function runAction(action: () => Promise<void>) {
     setActionError(null)
@@ -88,15 +118,28 @@ export function ScratchOrgsSection() {
     }
   }
 
+  /** Reads the Dev_Hub_Quota again (R4.4, org-metadata-cache R3.6); a failure keeps the shown quota (R3.8). */
   async function refreshQuota() {
-    setIsRefreshingQuota(true)
-    await runAction(async () => {
+    await quotaRefresh.run(async () => {
       const quota = await fetchApi<DevHubQuota>(QUOTA_REFRESH_ENDPOINT)
       await devHub.mutate((current) => (current ? { ...current, quota: { ok: true, value: quota } } : current), {
         revalidate: false,
       })
     })
-    setIsRefreshingQuota(false)
+  }
+
+  /** Reads the Scratch_Org_List again (org-metadata-cache R3.5, R3.6); a failure keeps the shown list (R3.8). */
+  async function refreshScratchOrgs() {
+    await listRefresh.run(async () => {
+      const fresh = await fetchApi<ScratchListJson>(withRefreshParam(SCRATCH_ENDPOINT))
+      await devHub.mutate(
+        (current) =>
+          current
+            ? { ...current, scratchOrgs: { ok: true, value: fresh.scratchOrgs }, scratchOrgsDetail: fresh.detail }
+            : current,
+        { revalidate: false },
+      )
+    })
   }
 
   async function openOrg(row: ScratchOrgRow) {
@@ -180,15 +223,28 @@ export function ScratchOrgsSection() {
         }
       />
 
-      {devHub.error ? <ErrorNotice error={devHub.error} fallback="Could not load the Dev Hub." /> : null}
+      {devHub.view.kind === 'error' ? (
+        <ErrorNotice
+          error={devHub.failure}
+          fallback={devHub.view.message}
+          onRetry={devHub.refresh}
+          retrying={devHub.view.retrying}
+          retryLabel="the Dev Hub"
+        />
+      ) : null}
+      {/* A failed read with the last view on screen keeps the view (R7.1, R7.2). */}
+      {view && devHub.failure !== null ? (
+        <p role="alert" className="text-sm font-medium text-amber-700 dark:text-amber-400">
+          Could not refresh the Dev Hub: {failureMessage(devHub.failure, 'Could not load the Dev Hub.')}
+          {devHubRetrying ? ' Retrying…' : ''}
+        </p>
+      ) : null}
       {devHub.isLoading && !view ? <p className="text-sm text-muted-foreground">Loading the Dev Hub…</p> : null}
 
       {view ? (
         <>
           <DevHubHeader view={view} />
-          {devHubReady ? (
-            <QuotaCards quota={view.quota} isRefreshing={isRefreshingQuota} onRefresh={refreshQuota} />
-          ) : null}
+          {devHubReady ? <QuotaCards quota={view.quota} status={quotaStatus} onRefresh={refreshQuota} /> : null}
           <DisabledReason state={controls.create} hidden={!view.designation} />
         </>
       ) : null}
@@ -200,10 +256,19 @@ export function ScratchOrgsSection() {
       ) : null}
       {actionError ? <ErrorNotice error={actionError} fallback="The action failed." /> : null}
 
-      {view?.scratchOrgs && !view.scratchOrgs.ok ? (
-        <ErrorNotice error={new Error(view.scratchOrgs.error.error)} fallback="Could not list the scratch orgs." />
+      {view?.scratchOrgs && listStatus.kind === 'error' ? (
+        <ErrorNotice
+          error={listRefresh.failure ?? new Error(listStatus.message)}
+          fallback="Could not list the scratch orgs."
+          onRetry={refreshScratchOrgs}
+          retrying={listStatus.retrying}
+          retryLabel="scratch orgs"
+        />
       ) : null}
 
+      {rows ? (
+        <OrgDetailStatus view={listStatus} onRefresh={refreshScratchOrgs} label="scratch orgs" className="justify-end" />
+      ) : null}
       {rows ? (
         <ScratchOrgsTable
           rows={rows}
@@ -317,32 +382,38 @@ function DisabledReason({ state, hidden }: { state: ControlState; hidden: boolea
   )
 }
 
-/** Used, remaining, and max for the active and daily limits, with a refresh button (R4.2, R4.4, R4.7). */
+/**
+ * Used, remaining, and max for the active and daily limits, with the
+ * Dev_Hub_Quota's Read_Time and Refresh control (R4.2, R4.4, R4.7;
+ * org-metadata-cache R3.5). A quota that could not be read shows the CLI's
+ * error with a Retry control (R7.3).
+ */
 export function QuotaCards({
   quota,
-  isRefreshing,
+  status,
   onRefresh,
+  now,
 }: {
   quota: QuotaSection
-  isRefreshing: boolean
+  status: DetailView
   onRefresh: () => void
+  /** Fixed current time in ms, for tests. */
+  now?: number
 }) {
-  const refresh = (
-    <Button variant="outline" size="sm" disabled={isRefreshing} onClick={onRefresh} aria-label="Refresh scratch org quota">
-      <RefreshCw className={cn(isRefreshing && 'animate-spin')} aria-hidden />
-      {isRefreshing ? 'Refreshing…' : 'Refresh quota'}
-    </Button>
-  )
   if (!quota) return null
-  if (!quota.ok) {
+  if (!quota.ok || status.kind === 'error') {
+    const message = status.kind === 'error' ? status.message : quota.ok ? null : quota.error.error
     return (
-      <div className="flex flex-col gap-2">
-        <ErrorNotice error={new Error(quota.error.error)} fallback="Could not read the scratch org quota." />
-        <div>{refresh}</div>
-      </div>
+      <ErrorNotice
+        error={message ? new Error(message) : null}
+        fallback="Could not read the scratch org quota."
+        onRetry={onRefresh}
+        retrying={status.retrying}
+        retryLabel="scratch org quota"
+      />
     )
   }
-  const { active, daily, gate, readAt } = quota.value
+  const { active, daily, gate } = quota.value
   const exhausted = gate.allowed ? [] : gate.exhausted
   return (
     <div className="flex flex-col gap-2">
@@ -350,12 +421,7 @@ export function QuotaCards({
         <QuotaCard title="Active scratch orgs" limit={active} exhausted={exhausted.includes('active')} />
         <QuotaCard title="Daily scratch orgs" limit={daily} exhausted={exhausted.includes('daily')} />
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">
-          Read <time dateTime={readAt}>{formatTimestamp(readAt)}</time>
-        </span>
-        {refresh}
-      </div>
+      <OrgDetailStatus view={status} onRefresh={onRefresh} label="scratch org quota" now={now} className="justify-end" />
     </div>
   )
 }

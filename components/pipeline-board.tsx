@@ -9,6 +9,7 @@ import {
   environmentLabel,
   unavailableReason,
 } from '@/lib/environments/pipeline'
+import { OrgDetailStatus } from './org-detail-status'
 import { StatusIndicator } from './status-indicator'
 import { ENVIRONMENT_SETTINGS_PATH, useEnvironments } from './use-environments'
 
@@ -51,19 +52,20 @@ export function AwaitingApprovalList({ deployments }: { deployments: readonly De
 }
 
 export function PipelineBoard({ deployments }: PipelineBoardProps) {
-  const { environments, error, isLoading } = useEnvironments()
+  const { environments, view, refresh } = useEnvironments()
 
   return (
     <section aria-labelledby="pipeline-heading" className="flex flex-col gap-4">
-      <h2 id="pipeline-heading" className="text-sm font-medium text-muted-foreground">
-        Pipeline
-      </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="pipeline-heading" className="text-sm font-medium text-muted-foreground">
+          Pipeline
+        </h2>
+        {view.kind !== 'error' ? <OrgDetailStatus view={view} onRefresh={refresh} label="environments" /> : null}
+      </div>
 
-      {error ? (
-        <p role="alert" className="text-sm text-destructive">
-          Could not load environments. {error}
-        </p>
-      ) : isLoading || environments === null ? (
+      {view.kind === 'error' ? (
+        <OrgDetailStatus view={view} onRefresh={refresh} label="environments" />
+      ) : environments === null ? (
         <p className="text-sm text-muted-foreground">Loading environments…</p>
       ) : environments.length === 0 ? (
         <div className="flex flex-col gap-2 rounded-lg border border-dashed p-6 text-sm">

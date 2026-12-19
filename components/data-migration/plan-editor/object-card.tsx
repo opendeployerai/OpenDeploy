@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { Badge, ErrorNotice, INPUT_CLASS } from '@/components/orgs/shared'
+import { OrgDetailStatus } from '@/components/org-detail-status'
 import { Button } from '@/components/ui/button'
 import {
   applySuggestions,
@@ -128,17 +129,27 @@ export function ObjectCard({
             <Badge>Insert</Badge>
           )}
         </div>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={disabled}
-          onClick={onRemove}
-          aria-label={`Remove ${planObject.object}`}
-        >
-          <Trash2 aria-hidden />
-          Remove
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Reads this object's describe again in both orgs (org-metadata-cache R3.2). */}
+          {describe.view.kind !== 'error' ? (
+            <OrgDetailStatus
+              view={describe.view}
+              onRefresh={() => void describe.refresh()}
+              label={`fields of ${planObject.object}`}
+            />
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={onRemove}
+            aria-label={`Remove ${planObject.object}`}
+          >
+            <Trash2 aria-hidden />
+            Remove
+          </Button>
+        </div>
       </div>
 
       {error ? <ErrorNotice error={error} fallback="Could not save this object." /> : null}
@@ -261,8 +272,17 @@ export function ObjectCard({
         ) : null}
       </div>
 
-      {describe.error ? <ErrorNotice error={describe.error} fallback={`Could not read the fields of ${planObject.object}.`} /> : null}
-      {!view && !describe.error ? <p className="text-sm text-muted-foreground">Reading fields from both orgs…</p> : null}
+      {/* A failed read without a copy shows the CLI error title and install link, with Retry (R7.3). */}
+      {describe.view.kind === 'error' ? (
+        <ErrorNotice
+          error={describe.failure}
+          fallback={describe.view.message}
+          onRetry={() => void describe.refresh()}
+          retrying={describe.view.retrying}
+          retryLabel={`fields of ${planObject.object}`}
+        />
+      ) : null}
+      {describe.view.kind === 'loading' ? <p className="text-sm text-muted-foreground">Reading fields from both orgs…</p> : null}
 
       {view ? (
         <>

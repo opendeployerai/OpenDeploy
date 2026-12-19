@@ -2,7 +2,6 @@
 
 import Link from 'next/link'
 import { useState } from 'react'
-import useSWR from 'swr'
 import { Button } from '@/components/ui/button'
 import type { DeploymentResource } from '@/lib/deployments/view'
 import { fetchJson, readErrorMessage } from '@/lib/fetch-json'
@@ -10,6 +9,7 @@ import { DeploymentList } from './deployment-list'
 import { NewDeploymentDialog } from './new-deployment-dialog'
 import { PipelineBoard } from './pipeline-board'
 import { useEnvironments } from './use-environments'
+import { usePolledSWR } from './use-polled-swr'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
 const ACTIVE_POLL_INTERVAL_MS = 1000
@@ -24,6 +24,13 @@ export function awaitingApprovalDeployments(
 
 type DeploymentsResponse = {
   deployments: DeploymentResource[]
+}
+
+/** Polls the list every second while any deployment is running. */
+function deploymentsRefreshInterval(latest: DeploymentsResponse | undefined): number {
+  return latest?.deployments.some((deployment) => deployment.status === 'running')
+    ? ACTIVE_POLL_INTERVAL_MS
+    : 0
 }
 
 type DeploymentFilter = 'all' | 'not-deployed'
@@ -42,15 +49,10 @@ const FILTER_OPTIONS: {
 ]
 
 export function DeploymentConsole() {
-  const { data, error, mutate } = useSWR<DeploymentsResponse>(
+  const { data, error, mutate } = usePolledSWR<DeploymentsResponse>(
     DEPLOYMENTS_ENDPOINT,
     fetchJson<DeploymentsResponse>,
-    {
-      refreshInterval: (latest) =>
-        latest?.deployments.some((deployment) => deployment.status === 'running')
-          ? ACTIVE_POLL_INTERVAL_MS
-          : 0,
-    },
+    deploymentsRefreshInterval,
   )
   const { environments } = useEnvironments()
   const [isStarting, setIsStarting] = useState(false)

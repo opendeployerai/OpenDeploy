@@ -5,7 +5,9 @@ import { AskAiButton } from '@/components/assistant-panel'
 import { useRouter } from 'next/navigation'
 import { useMemo, useState } from 'react'
 import useSWR, { useSWRConfig } from 'swr'
+import { OrgDetailStatus } from '@/components/org-detail-status'
 import { Button } from '@/components/ui/button'
+import { useOrgDetail } from '@/components/use-org-detail'
 import {
   applyChangeFilters,
   DEFAULT_CHANGE_FILTERS,
@@ -48,6 +50,7 @@ import { TrackSelectedButton } from './track-selected-button'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
 const DASHBOARD_PATH = '/dashboard'
+const LISTING_LOAD_ERROR = 'Could not load the changes.'
 const PAGE_SIZE = 50
 
 type DeploymentResponse = {
@@ -102,17 +105,20 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
   const changesKey = deployment
     ? `/api/environments/${encodeURIComponent(deployment.sourceEnvId)}/changes`
     : null
+  // Queries the org again instead of reusing the stored listing on Refresh (Req 7.9; org-metadata-cache R3.4).
   const {
     data: changesData,
-    error: changesError,
+    view: changesView,
+    failure: changesFailure,
     isLoading: isLoadingChanges,
-    mutate: mutateChanges,
-  } = useSWR<ChangeListingResponse>(isEditable ? changesKey : null, fetchListing, {
-    revalidateOnFocus: false,
-  })
-  const [isRefreshing, setIsRefreshing] = useState(false)
-  const [refreshError, setRefreshError] = useState<ListingErrorView | null>(null)
-  const listingError = refreshError ?? listingErrorView(changesError)
+    refresh: refreshChanges,
+  } = useOrgDetail<ChangeListingResponse>(
+    isEditable ? changesKey : null,
+    { fetcher: fetchListing, revalidateOnFocus: false },
+    LISTING_LOAD_ERROR,
+  )
+  // With a listing on screen, a failure is shown next to the Refresh control instead (R7.1).
+  const listingError = changesView.kind === 'error' ? listingErrorView(changesFailure) : null
 
   const [filters, setFilters] = useState<ChangeFilters>(DEFAULT_CHANGE_FILTERS)
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
@@ -170,21 +176,6 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
   const sourceLabel = deployment?.sourceLabel ?? ''
   const targetLabel = deployment?.targetLabel ?? ''
   const canReview = selectedIds.length > 0 && !isSubmitting
-
-  // Queries the org again instead of reusing the cached listing (Req 7.9).
-  async function refreshChanges() {
-    if (!changesKey) return
-    setIsRefreshing(true)
-    setRefreshError(null)
-    try {
-      const listing = await fetchListing(`${changesKey}?refresh=1`)
-      await mutateChanges(listing, { revalidate: false })
-    } catch (error) {
-      setRefreshError(listingErrorView(error))
-    } finally {
-      setIsRefreshing(false)
-    }
-  }
 
   function updateFilters(patch: Partial<ChangeFilters>) {
     setFilters((current) => ({ ...current, ...patch }))
@@ -277,27 +268,17 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <p className="text-muted-foreground">
                 {changesData ? (
-                  <>
-                    <span className="font-medium text-foreground">
-                      {describeListingSource(changesData)}
-                    </span>
-                    {' · Last fetched '}
-                    <time dateTime={changesData.fetchedAt}>
-                      {formatTimestamp(changesData.fetchedAt)}
-                    </time>
-                  </>
+                  <span className="font-medium text-foreground">
+                    {describeListingSource(changesData)}
+                  </span>
                 ) : (
                   'Changes have not been fetched yet.'
                 )}
               </p>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={isRefreshing || isLoadingChanges}
-                onClick={refreshChanges}
-              >
-                {isRefreshing ? 'Refreshing…' : 'Refresh'}
-              </Button>
+              {/* Read_Time, Refresh, and failure or retry status (R3.4, R7.1, R7.2); the error panel below has Retry (R7.3). */}
+              {changesView.kind !== 'error' ? (
+                <OrgDetailStatus view={changesView} onRefresh={refreshChanges} label="changes" />
+              ) : null}
             </div>
 
             <ChangeFilterBar
@@ -359,6 +340,16 @@ export function ChangeSelectionScreen({ deploymentId }: ChangeSelectionScreenPro
                 <p className="text-muted-foreground">
                   The saved selection ({formatChangeCount(savedIds.length)}) is unchanged.
                 </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="w-fit"
+                  aria-label="Retry loading changes"
+                  disabled={changesView.kind === 'error' && changesView.retrying}
+                  onClick={refreshChanges}
+                >
+                  {changesView.kind === 'error' && changesView.retrying ? 'Retrying…' : 'Retry'}
+                </Button>
               </div>
             ) : null}
             {!isLoadingChanges && !listingError && changesData && changes.length === 0 ? (

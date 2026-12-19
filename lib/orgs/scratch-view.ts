@@ -5,6 +5,8 @@
  * or Node imports).
  */
 
+import type { DetailMeta } from '../org-details/detail-meta'
+import { detailViewState, type DetailView } from '../org-details/view-state'
 import type { CreationGate, ScratchOrgRow } from './dev-hub'
 import { isExpiringSoon } from './dev-hub'
 import { DEFAULT_SCRATCH_DURATION_DAYS, validateDuration, validateOrgAlias } from './validate'
@@ -194,4 +196,34 @@ export function deleteOutcomeLines(
 export function cleanupMessage(removed: readonly string[]): string {
   if (removed.length === 0) return 'No expired scratch orgs to clean up.'
   return removed.length === 1 ? 'Cleaned up 1 expired scratch org.' : `Cleaned up ${removed.length} expired scratch orgs.`
+}
+
+/**
+ * What the screen shows for one Org_Detail section of the Dev Hub view, the
+ * Dev_Hub_Quota or the Scratch_Org_List (org-metadata-cache R3.5, R7.1 to
+ * R7.3). A failed section has no data, so it is an error with a Retry
+ * control; a failed Refresh or the route's `refreshError` with data on screen
+ * is a warning next to the Refresh control.
+ */
+export function sectionDetailView(input: {
+  section: { ok: true } | { ok: false; error: { error: string } } | null
+  /** The section's Read_Time and refresh state, when the route sent them. */
+  detail: Pick<DetailMeta, 'readAt' | 'refreshError'> | null | undefined
+  /** The message of the last failed Refresh of this section, or null. */
+  refreshFailure: string | null
+  refreshing: boolean
+  /** The Dev Hub view is being read again after a failed request (R7.2). */
+  retrying: boolean
+}): DetailView {
+  const { section, detail, refreshFailure, refreshing } = input
+  const hasData = section?.ok === true
+  const sectionError = section && !section.ok ? section.error.error : null
+  const error = refreshFailure ?? sectionError ?? detail?.refreshError?.message ?? null
+  return detailViewState({
+    hasData,
+    readAt: hasData ? (detail?.readAt ?? null) : null,
+    refreshing,
+    error,
+    retrying: error !== null && (refreshing || input.retrying),
+  })
 }

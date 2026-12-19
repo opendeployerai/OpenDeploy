@@ -54,6 +54,7 @@ import { ComponentName } from './component-name'
 import { NO_VERSION_HISTORY_NOTICE } from './metadata-source-dialog'
 import { InstalledSelectionWarning, ManagedPackageChip } from './namespace-controls'
 import { StatusIndicator } from './status-indicator'
+import { usePolledSWR } from './use-polled-swr'
 
 const DEPLOYMENTS_ENDPOINT = '/api/deployments'
 const DASHBOARD_PATH = '/dashboard'
@@ -179,15 +180,19 @@ function readChecks(body: unknown): ValidationCheck[] | null {
   return null
 }
 
+function deploymentRefreshInterval(latest: DeploymentResponse | undefined): number {
+  return shouldPoll(latest?.deployment) ? POLL_INTERVAL_MS : 0
+}
+
 export function DeploymentReviewScreen({ deploymentId, orgSource }: DeploymentReviewScreenProps) {
   const { mutate } = useSWRConfig()
   const deploymentKey = `${DEPLOYMENTS_ENDPOINT}/${deploymentId}`
 
   // Reload every few seconds while the deployment or its validation runs (Req 10.4, 10.5).
-  const { data, error, mutate: mutateDeployment } = useSWR<DeploymentResponse>(
+  const { data, error, mutate: mutateDeployment } = usePolledSWR<DeploymentResponse>(
     deploymentKey,
     fetchJson<DeploymentResponse>,
-    { refreshInterval: (latest) => (shouldPoll(latest?.deployment) ? POLL_INTERVAL_MS : 0) },
+    deploymentRefreshInterval,
   )
   const deployment = data?.deployment
 

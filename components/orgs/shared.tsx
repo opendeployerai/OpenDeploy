@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { Button } from '@/components/ui/button'
 import { ApiRequestError, cliErrorTitle, requestJson } from '@/lib/environments/settings-view'
 import { cn } from '@/lib/utils'
 
@@ -37,8 +38,25 @@ export function Badge({ tone = 'neutral', children }: { tone?: BadgeTone; childr
   )
 }
 
-/** An API or CLI error, with the CLI install link when the server sent one. */
-export function ErrorNotice({ error, fallback }: { error: unknown; fallback: string }) {
+/**
+ * An API or CLI error, with the CLI install link when the server sent one.
+ * With `onRetry`, a Retry control for an Org_Detail that has nothing to show
+ * (org-metadata-cache R7.2, R7.3).
+ */
+export function ErrorNotice({
+  error,
+  fallback,
+  onRetry,
+  retrying = false,
+  retryLabel,
+}: {
+  error: unknown
+  fallback: string
+  onRetry?: () => void
+  retrying?: boolean
+  /** Names what Retry loads in its accessible label, such as "sandboxes". */
+  retryLabel?: string
+}) {
   const message = errorMessage(error, fallback)
   const apiError = error instanceof ApiRequestError ? error : null
   const title = cliErrorTitle(apiError?.code ?? null)
@@ -55,6 +73,18 @@ export function ErrorNotice({ error, fallback }: { error: unknown; fallback: str
         >
           Install the Salesforce CLI
         </a>
+      ) : null}
+      {onRetry ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-1 w-fit"
+          aria-label={retryLabel ? `Retry loading ${retryLabel}` : undefined}
+          disabled={retrying}
+          onClick={onRetry}
+        >
+          {retrying ? 'Retrying…' : 'Retry'}
+        </Button>
       ) : null}
     </div>
   )

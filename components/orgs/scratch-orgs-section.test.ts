@@ -2,6 +2,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import { creationGate, quotaView, type ScratchOrgRow } from '@/lib/orgs/dev-hub'
+import type { DetailView } from '@/lib/org-details/view-state'
 import { INITIAL_SCRATCH_FORM } from '@/lib/orgs/scratch-view'
 import {
   DeleteConfirmation,
@@ -104,9 +105,13 @@ describe('DevHubHeader', () => {
 })
 
 describe('QuotaCards', () => {
+  const READ_AT = '2025-06-01T11:59:00.000Z'
+  const ready: DetailView = { kind: 'ready', readAt: READ_AT, refreshing: false, retrying: false }
+  const NOW = Date.parse('2025-06-01T12:02:00.000Z')
+
   it('shows used, remaining, and max for both limits with a refresh button (R4.2)', () => {
     const html = renderToStaticMarkup(
-      createElement(QuotaCards, { quota: quotaSection(1, 4), isRefreshing: false, onRefresh: noop }),
+      createElement(QuotaCards, { quota: quotaSection(1, 4), status: ready, onRefresh: noop, now: NOW }),
     )
     expect(html).toContain('Active scratch orgs')
     expect(html).toContain('Daily scratch orgs')
@@ -114,28 +119,30 @@ describe('QuotaCards', () => {
     expect(html).toContain('2 used of 6')
     expect(html).toMatch(/1 <span[^>]*>remaining/)
     expect(html).toMatch(/4 <span[^>]*>remaining/)
-    expect(html).toContain('Refresh quota')
+    expect(html).toContain('aria-label="Refresh scratch org quota"')
+    expect(html).toContain(`dateTime="${READ_AT}"`)
+    expect(html).toContain('Read 3 minutes ago')
     expect(html).not.toContain('Limit reached')
   })
 
   it('marks an exhausted limit (R4.6)', () => {
     const html = renderToStaticMarkup(
-      createElement(QuotaCards, { quota: quotaSection(0, 4), isRefreshing: false, onRefresh: noop }),
+      createElement(QuotaCards, { quota: quotaSection(0, 4), status: ready, onRefresh: noop, now: NOW }),
     )
     expect(html).toContain('Limit reached')
   })
 
-  it("shows the CLI's error when the quota cannot be read (R4.7)", () => {
+  it("shows the CLI's error with a Retry control when the quota cannot be read (R4.7)", () => {
     const html = renderToStaticMarkup(
       createElement(QuotaCards, {
         quota: { ok: false, error: { code: 'cli_error', error: 'Limits are not available' } },
-        isRefreshing: false,
+        status: { kind: 'error', message: 'Limits are not available', retrying: false },
         onRefresh: noop,
       }),
     )
     expect(html).toContain('role="alert"')
     expect(html).toContain('Limits are not available')
-    expect(html).toContain('Refresh quota')
+    expect(html).toContain('aria-label="Retry loading scratch org quota"')
   })
 })
 

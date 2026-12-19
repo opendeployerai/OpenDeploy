@@ -1,28 +1,37 @@
 'use client'
 
-import useSWR from 'swr'
 import type { EnvironmentWithStatus } from '@/lib/environments/registry'
-import { fetchJson } from '@/lib/fetch-json'
+import { useOrgDetail, type WithDetail } from './use-org-detail'
 
 export const ENVIRONMENTS_ENDPOINT = '/api/environments'
 export const ENVIRONMENT_SETTINGS_PATH = '/settings/environments'
 
-type EnvironmentsResponse = {
+const LOAD_ERROR = 'Could not load environments.'
+
+type EnvironmentsResponse = WithDetail & {
   environments: EnvironmentWithStatus[]
 }
 
 /**
- * Saved, active Environments in pipeline order, each with its availability.
- * `environments` is null until the first response arrives or when loading failed.
+ * Saved, active Environments in pipeline order, each with its availability,
+ * and the Org_List's screen state (org-metadata-cache R3.3, R7.4).
+ *
+ * `environments` is null until the first response arrives, and stays at the
+ * last response when a later request fails (R7.1). `error` is set only when
+ * there is nothing to show (R7.3); a failure with environments on screen is in
+ * `view` as `ready-with-warning`. `view` and `refresh` feed `OrgDetailStatus`.
  */
 export function useEnvironments() {
-  const { data, error, isLoading } = useSWR<EnvironmentsResponse>(
+  const { data, view, refresh, isLoading } = useOrgDetail<EnvironmentsResponse>(
     ENVIRONMENTS_ENDPOINT,
-    fetchJson<EnvironmentsResponse>,
+    undefined,
+    LOAD_ERROR,
   )
   return {
     environments: data?.environments ?? null,
-    error: error instanceof Error ? error.message : error ? 'Could not load environments.' : null,
+    error: view.kind === 'error' ? view.message : null,
+    view,
+    refresh,
     isLoading,
   }
 }

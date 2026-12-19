@@ -17,6 +17,7 @@ import type { DeploymentResource } from '@/lib/deployments/view'
 import { defaultPair, selectableOr, sortByPosition } from '@/lib/environments/pipeline'
 import { readErrorMessage } from '@/lib/fetch-json'
 import { EnvironmentStep } from './environment-step'
+import { OrgDetailStatus } from './org-detail-status'
 import { ENVIRONMENT_SETTINGS_PATH, useEnvironments } from './use-environments'
 
 const INPUT_CLASS =
@@ -28,7 +29,7 @@ export function NewDeploymentDialog() {
   const router = useRouter()
   const nameId = useId()
   const [isOpen, setIsOpen] = useState(false)
-  const { environments: loaded, error: loadError } = useEnvironments()
+  const { environments: loaded, view, refresh } = useEnvironments()
   const [chosenSource, setSource] = useState<string | null>(null)
   const [chosenTarget, setTarget] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -96,12 +97,11 @@ export function NewDeploymentDialog() {
           </DialogDescription>
         </DialogHeader>
 
-        {loadError ? (
-          <p role="alert" className="text-sm text-destructive">
-            Could not load environments. {loadError}
-          </p>
-        ) : loaded === null ? (
-          <p className="text-sm text-muted-foreground">Loading environments…</p>
+        <OrgDetailStatus view={view} onRefresh={refresh} label="environments" />
+
+        {loaded === null ? (
+          // A failure with nothing loaded is shown by OrgDetailStatus with a Retry control (R7.3).
+          view.kind === 'error' ? null : <p className="text-sm text-muted-foreground">Loading environments…</p>
         ) : environments.length === 0 ? (
           <div className="flex flex-col gap-2 text-sm">
             <p className="text-muted-foreground">

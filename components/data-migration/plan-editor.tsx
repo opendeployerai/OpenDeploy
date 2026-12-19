@@ -3,6 +3,7 @@
 import { useCallback, useId, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { ErrorNotice, INPUT_CLASS, SectionHeader } from '@/components/orgs/shared'
+import { OrgDetailStatus } from '@/components/org-detail-status'
 import { Button } from '@/components/ui/button'
 import {
   addableObjects,
@@ -212,7 +213,11 @@ export function PlanEditor({ plan, locked, onSaved }: PlanEditorProps) {
             className={INPUT_CLASS}
           >
             <option value="">
-              {offered.isLoading ? 'Reading objects from both orgs…' : choices.length === 0 ? 'No more objects to add' : 'Choose an object'}
+              {offered.view.kind === 'loading'
+                ? 'Reading objects from both orgs…'
+                : choices.length === 0
+                  ? 'No more objects to add'
+                  : 'Choose an object'}
             </option>
             {choices.map((o) => (
               <option key={o.name} value={o.name}>
@@ -225,11 +230,26 @@ export function PlanEditor({ plan, locked, onSaved }: PlanEditorProps) {
           <Plus aria-hidden />
           {adding ? 'Adding…' : 'Add'}
         </Button>
-        <p className="basis-full text-xs text-muted-foreground">
-          Only objects that exist in both orgs and can be created in the target org are offered.
-        </p>
+        <div className="flex basis-full flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted-foreground">
+            Only objects that exist in both orgs and can be created in the target org are offered.
+          </p>
+          {/* The older Read_Time of the two orgs' object lists, with Refresh and failure or retry status (R3.1, R7.4). */}
+          {offered.view.kind !== 'error' ? (
+            <OrgDetailStatus view={offered.view} onRefresh={() => void offered.refresh()} label="objects of both orgs" />
+          ) : null}
+        </div>
       </div>
-      {offered.error ? <ErrorNotice error={offered.error} fallback="Could not read the objects of both orgs." /> : null}
+      {/* A failed read with no objects on screen shows the CLI error title and install link, with Retry (R7.3). */}
+      {offered.view.kind === 'error' ? (
+        <ErrorNotice
+          error={offered.failure}
+          fallback={offered.view.message}
+          onRetry={() => void offered.refresh()}
+          retrying={offered.view.retrying}
+          retryLabel="objects of both orgs"
+        />
+      ) : null}
       {addError ? <ErrorNotice error={addError} fallback="Could not add the object." /> : null}
 
       {draft.length === 0 ? (

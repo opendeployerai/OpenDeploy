@@ -1,10 +1,13 @@
 'use client'
 
 import { useId, useState, type FormEvent } from 'react'
-import { Plus, RefreshCw } from 'lucide-react'
-import useSWR, { useSWRConfig } from 'swr'
+import { Plus } from 'lucide-react'
+import { useSWRConfig } from 'swr'
+import { OrgDetailStatus } from '@/components/org-detail-status'
 import { ReconnectButton } from '@/components/reconnect-button'
 import { Button } from '@/components/ui/button'
+import { useOrgDetailStatus } from '@/components/use-org-detail'
+import { usePolledSWR } from '@/components/use-polled-swr'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { ApiRequestError, requestJson } from '@/lib/environments/settings-view'
 import type { OrgOperation } from '@/lib/storage/types'
@@ -13,7 +16,6 @@ import {
   createSandboxRequestBody,
   deleteSandboxEndpoint,
   effectiveProductionOrg,
-  hasCopyInProgress,
   hasFormErrors,
   INITIAL_SANDBOX_FORM,
   isTypedNameConfirmed,
@@ -24,8 +26,9 @@ import {
   SANDBOX_LICENSE_LABELS,
   SANDBOX_LICENSE_NOTE,
   SANDBOX_LICENSE_OPTIONS,
-  SANDBOX_LIST_POLL_MS,
   SANDBOXES_ENDPOINT,
+  sandboxListReadUrl,
+  sandboxListRefreshInterval,
   sandboxActionBody,
   sandboxActionWarning,
   sandboxesEndpoint,
@@ -43,6 +46,8 @@ import { Badge, ErrorNotice, fetchApi, INPUT_CLASS, SectionHeader } from './shar
 import { TestRunDialog, type OrgTargetRef } from './source-dialogs'
 import { useOrgs, useReloadOrgs } from './use-orgs-data'
 
+const LIST_LOAD_ERROR = 'Could not load the sandboxes.'
+
 type ProductionOption = { username: string; label: string }
 
 type ActionTarget = { action: SandboxAction; row: SandboxRowJson }
@@ -56,12 +61,11 @@ type ActionTarget = { action: SandboxAction; row: SandboxRowJson }
 export function SandboxesSection() {
   const orgs = useOrgs()
   const reloadOrgs = useReloadOrgs()
-  const { mutate } = useSWRConfig()
+  const { mutate, cache } = useSWRConfig()
   const [picked, setPicked] = useState<string | null>(null)
   const [isCreating, setIsCreating] = useState(false)
   const [target, setTarget] = useState<ActionTarget | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [isReloading, setIsReloading] = useState(false)
   const [testing, setTesting] = useState<OrgTargetRef | null>(null)
 
   const orgList = orgs.data?.orgs ?? []
@@ -69,21 +73,15 @@ export function SandboxesSection() {
   const productionOrg = effectiveProductionOrg(picked, options)
   const productionLabel = options.find((option) => option.username === productionOrg)?.label ?? productionOrg ?? ''
 
-  const list = useSWR<SandboxListJson>(
-    productionOrg ? sandboxesEndpoint(productionOrg) : null,
-    fetchApi<SandboxListJson>,
-    { refreshInterval: (data) => (data && hasCopyInProgress(data.sandboxes) ? SANDBOX_LIST_POLL_MS : 0) },
-  )
+  // Read again every 60 s while a copy is in progress (R10.7, R11.3). Those reads add `?refresh=1`
+  // so the progress is live, not the Stored_Copy; the key stays the same so the Refresh writes the same entry.
+  const listKey = productionOrg ? sandboxesEndpoint(productionOrg) : null
+  const readList = (url: string) =>
+    fetchApi<SandboxListJson>(sandboxListReadUrl(url, cache.get(url)?.data as SandboxListJson | undefined))
+  const list = usePolledSWR<SandboxListJson>(listKey, readList, sandboxListRefreshInterval)
+  // Read_Time, Refresh (`?refresh=1`), and failure or retry status (org-metadata-cache R3.5, R7.1 to R7.3).
+  const listStatus = useOrgDetailStatus<SandboxListJson>(listKey, list, fetchApi<SandboxListJson>, LIST_LOAD_ERROR)
   const rows = list.data?.sandboxes ?? null
-
-  async function reload() {
-    setIsReloading(true)
-    try {
-      await list.mutate()
-    } finally {
-      setIsReloading(false)
-    }
-  }
 
   /** After an operation starts: say so, and read the sandbox list and Org_Operations again. */
   async function started(message: string) {
@@ -103,10 +101,9 @@ export function SandboxesSection() {
         actions={
           productionOrg ? (
             <>
-              <Button variant="outline" size="sm" disabled={isReloading} onClick={reload}>
-                <RefreshCw className={cn(isReloading && 'animate-spin')} aria-hidden />
-                {isReloading ? 'Reading…' : 'Reload'}
-              </Button>
+              {listStatus.view.kind !== 'error' ? (
+                <OrgDetailStatus view={listStatus.view} onRefresh={listStatus.refresh} label="sandboxes" />
+              ) : null}
               <Button size="sm" disabled={!list.data} onClick={() => setIsCreating(true)}>
                 <Plus aria-hidden />
                 Create sandbox
@@ -133,7 +130,15 @@ export function SandboxesSection() {
           {notice}
         </p>
       ) : null}
-      {list.error ? <ErrorNotice error={list.error} fallback="Could not load the sandboxes." /> : null}
+      {listStatus.view.kind === 'error' ? (
+        <ErrorNotice
+          error={listStatus.failure}
+          fallback={LIST_LOAD_ERROR}
+          onRetry={listStatus.refresh}
+          retrying={listStatus.view.retrying}
+          retryLabel="sandboxes"
+        />
+      ) : null}
 
       {productionOrg ? (
         <SandboxesTable

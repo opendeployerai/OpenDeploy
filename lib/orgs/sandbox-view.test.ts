@@ -8,9 +8,14 @@ import {
   isTypedNameConfirmed,
   productionOrgOptions,
   progressPercent,
+  SANDBOX_LIST_POLL_MS,
   sandboxesEndpoint,
+  sandboxListReadUrl,
+  sandboxListRefreshInterval,
   sandboxReconnect,
   validateSandboxForm,
+  type SandboxListJson,
+  type SandboxRowJson,
 } from './sandbox-view'
 
 describe('sandbox view helpers', () => {
@@ -36,6 +41,34 @@ describe('sandbox view helpers', () => {
     expect(progressPercent({ copyProgress: 140 })).toBe(100)
     expect(hasCopyInProgress([{ statusKind: 'completed' }, { statusKind: null }])).toBe(false)
     expect(hasCopyInProgress([{ statusKind: 'in_progress' }])).toBe(true)
+  })
+
+  it('polls live (?refresh=1) every 60 s only while a copy is in progress', () => {
+    const key = sandboxesEndpoint('prod@acme.com')
+    const row = (statusKind: SandboxRowJson['statusKind']): SandboxRowJson => ({
+      id: '0GQ000000000001',
+      name: 'QA',
+      licenseType: 'DEVELOPER',
+      description: null,
+      status: statusKind === null ? null : 'Processing',
+      copyProgress: statusKind === 'in_progress' ? 40 : null,
+      processCreatedDate: null,
+      statusKind,
+      username: null,
+      environmentId: null,
+    })
+    const list = (...rows: SandboxRowJson[]): SandboxListJson => ({ productionOrg: 'prod@acme.com', sandboxes: rows })
+
+    // Nothing loaded yet, or nothing copying: no polling, reads use the Stored_Copy.
+    for (const data of [undefined, list(), list(row('completed'), row(null))]) {
+      expect(sandboxListRefreshInterval(data)).toBe(0)
+      expect(sandboxListReadUrl(key, data)).toBe(key)
+    }
+    // A copy in progress: poll every 60 s and read the list live.
+    const copying = list(row('completed'), row('in_progress'))
+    expect(sandboxListRefreshInterval(copying)).toBe(SANDBOX_LIST_POLL_MS)
+    expect(SANDBOX_LIST_POLL_MS).toBe(60_000)
+    expect(sandboxListReadUrl(key, copying)).toBe(`${key}&refresh=1`)
   })
 
   it('rejects bad and duplicate names ignoring case (R10.4)', () => {

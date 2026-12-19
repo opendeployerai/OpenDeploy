@@ -4,6 +4,7 @@
  */
 
 import type { SourceChange } from '../deployment-types'
+import type { DetailMeta } from '../org-details/detail-meta'
 import type { NamespaceFields } from './namespace-view'
 
 /** The listing `/api/environments/[id]/changes` returns. */
@@ -13,6 +14,8 @@ export type ChangeListingResponse = {
   changes: (SourceChange & NamespaceFields)[]
   fetchedAt: string
   windowDays: number
+  /** The Change_Listing's Read_Time and refresh state (org-metadata-cache R2.4). */
+  detail?: DetailMeta
 }
 
 /** Deleted Changes are shown but cannot be selected (Req 7.8). */

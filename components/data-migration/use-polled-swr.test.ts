@@ -30,7 +30,7 @@ describe('polled reads of the Data_Migration_Screen', () => {
   }
 
   it('usePolledSWR hands useSWR a numeric refreshInterval derived from the latest data', () => {
-    const source = read('./use-polled-swr.ts')
+    const source = read('../use-polled-swr.ts')
     expect(source).toContain('refreshInterval: pollMs')
     expect(source).toContain('intervalOf(query.data)')
   })

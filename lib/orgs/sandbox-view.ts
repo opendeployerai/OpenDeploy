@@ -6,6 +6,8 @@
  */
 
 import type { OrgWithStatus } from '../environments/registry'
+import type { DetailMeta } from '../org-details/detail-meta'
+import { withRefreshParam } from '../org-details/view-state'
 import { SANDBOX_LICENSE_TYPES, validateSandboxDescription, type SandboxLicenseType } from './args'
 import { reconnectPlan, type ReconnectPlan } from './reconnect-plan'
 import { sandboxUsernameFor } from './sandboxes'
@@ -29,7 +31,29 @@ export const SANDBOX_LICENSE_NOTE =
 /** One listed Sandbox as `GET /api/orgs/sandboxes` sends it. */
 export type SandboxRowJson = SandboxView
 
-export type SandboxListJson = { productionOrg: string; sandboxes: SandboxRowJson[] }
+export type SandboxListJson = {
+  productionOrg: string
+  sandboxes: SandboxRowJson[]
+  /** The Sandbox_List's Read_Time and refresh state (org-metadata-cache R2.4). */
+  detail?: DetailMeta
+}
+
+/** Polling for the sandbox list: every 60 s while a copy is in progress, else off (R10.7, R11.3). */
+export function sandboxListRefreshInterval(data: SandboxListJson | undefined): number {
+  return data && hasCopyInProgress(data.sandboxes) ? SANDBOX_LIST_POLL_MS : 0
+}
+
+/**
+ * The URL a read of the sandbox list requests, given the list on screen.
+ * While a copy is in progress (the condition that turns polling on) it adds
+ * `?refresh=1`, so each 60 s poll reads the copy's progress live instead of
+ * the Sandbox_List's Stored_Copy, which can be up to 15 minutes old.
+ * Otherwise the read uses the Stored_Copy. The SWR key stays `key` either way,
+ * so the Refresh control and polls write the same cache entry.
+ */
+export function sandboxListReadUrl(key: string, data: SandboxListJson | undefined): string {
+  return sandboxListRefreshInterval(data) > 0 ? withRefreshParam(key) : key
+}
 
 export function sandboxesEndpoint(productionOrg: string): string {
   return `${SANDBOXES_ENDPOINT}?productionOrg=${encodeURIComponent(productionOrg)}`
