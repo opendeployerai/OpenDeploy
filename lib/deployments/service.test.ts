@@ -4,7 +4,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { clearChangeCacheForTests, listChanges } from '../changes/finder'
+import { listChanges } from '../changes/finder'
+import { setOrgDetailServiceForTests } from '../org-details/service'
+import { memoryOrgDetailService } from '../org-details/testing'
 import { VALIDATION_CANCELED_MESSAGE } from '../deployment-types'
 import { createOrgRegistry } from '../environments/registry'
 import { OrgGatewayError, setOrgGatewayForTests, type ChangeListing, type JobInput, type RetrieveResult } from '../salesforce'
@@ -23,6 +25,13 @@ class TestGateway extends SampleOrgGateway {
   deployStarts: JobInput[] = []
   validationStarts: JobInput[] = []
   cancels: string[] = []
+  hiddenOrgs = new Set<string>()
+  orgListReads = 0
+
+  override async listOrgs() {
+    this.orgListReads++
+    return (await super.listOrgs()).filter((org) => !this.hiddenOrgs.has(org.username))
+  }
 
   override async listChanges(org: string, options: { windowDays: number; now: Date }): Promise<ChangeListing> {
     if (this.failListing) {
@@ -90,7 +99,7 @@ async function queuedDeployment(target: Environment, name = 'Release') {
 
 beforeEach(async () => {
   clockMs = Date.parse('2026-05-04T12:00:00.000Z')
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   storage = new MemoryStorage({ now })
   setStorageForTests(storage)
   gateway = new TestGateway({ now: () => clockMs })
@@ -116,7 +125,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   setOrgGatewayForTests(null)
   resetStorageForTests()
   await rm(dataDir, { recursive: true, force: true })
@@ -197,7 +206,8 @@ describe('saveSelection and queue', () => {
       ids: ['ApexClass:Nope'],
     })
 
-    clearChangeCacheForTests()
+    // A fresh store: no Stored_Copy of the listing, so the next read goes to the org.
+    setOrgDetailServiceForTests(memoryOrgDetailService())
     gateway.failListing = true
     expect(await service.saveSelection(created.deployment.id, [changes[1].id])).toMatchObject({
       ok: false,
@@ -279,6 +289,24 @@ describe('validate', () => {
     expect(gateway.validationStarts).toHaveLength(0)
   })
 
+  it('reads the Org_List from the CLI instead of the fresh Stored_Copy (org-metadata-cache R5.2, R5.3)', async () => {
+    const deployment = await queuedDeployment(qa)
+    const registry = createOrgRegistry({ storage: () => storage, gateway: async () => gateway, mode: () => 'sample', now: () => clockMs })
+    await registry.listOrgs()
+    // The org was logged out after the copy was stored; the copy still lists it.
+    gateway.hiddenOrgs.add(qa.username)
+    const reads = gateway.orgListReads
+    expect(await service.validate(deployment.id)).toMatchObject({
+      ok: false,
+      reason: 'environment_unavailable',
+      reasons: ['target_unavailable'],
+    })
+    expect(gateway.orgListReads).toBe(reads + 1)
+    expect(gateway.validationStarts).toHaveLength(0)
+    // The live read replaced the Stored_Copy.
+    expect((await registry.listOrgs()).orgs.map((o) => o.username)).not.toContain(qa.username)
+  })
+
   it('refuses a deployment whose environment was removed (Req 6.11)', async () => {
     const deployment = await queuedDeployment(qa)
     await storage.environments.remove(qa.id)
@@ -327,6 +355,18 @@ describe('start', () => {
     expect(saved).toMatchObject({ status: 'failed', failureMessage: 'Retrieve failed: org is locked', deployJobId: null })
     expect(gateway.deployStarts).toHaveLength(0)
     expect(existsSync(path.join(stagingRoot(dataDir), deployment.id))).toBe(false)
+  })
+
+  it('reads the Org_List from the CLI before starting a deploy (org-metadata-cache R5.2)', async () => {
+    const deployment = await queuedDeployment(qa)
+    const registry = createOrgRegistry({ storage: () => storage, gateway: async () => gateway, mode: () => 'sample', now: () => clockMs })
+    await registry.listOrgs()
+    gateway.hiddenOrgs.add(dev.username)
+    const reads = gateway.orgListReads
+    expect(await service.start(deployment.id)).toMatchObject({ ok: false, reason: 'gate_failed', reasons: ['source_unavailable'] })
+    expect(gateway.orgListReads).toBe(reads + 1)
+    expect(gateway.deployStarts).toHaveLength(0)
+    expect((await storage.deployments.get(deployment.id))?.status).toBe('queued')
   })
 
   it('refuses when an environment was removed (Req 6.11)', async () => {

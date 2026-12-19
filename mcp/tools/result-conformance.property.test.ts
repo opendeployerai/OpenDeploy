@@ -35,7 +35,8 @@ import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv
 import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { clearChangeCacheForTests, listChanges as finderListChanges, resolveSelection } from '@/lib/changes/finder'
+import { listChanges as finderListChanges, resolveSelection } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import type { DeploymentStatus } from '@/lib/deployment-types'
 import { createDeploymentService } from '@/lib/deployments/service'
@@ -476,7 +477,7 @@ const iso = (ms: number) => new Date(ms).toISOString()
 async function buildWorld(spec: typeof worldSpec extends fc.Arbitrary<infer T> ? T : never) {
   let clock = START
   const now = () => clock
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   const storage = new MemoryStorage({ now: () => new Date(clock) })
   setStorageForTests(storage)
   await storage.agentSettings.set({ enabled: spec.enabled, elicitationApproval: spec.elicitation })

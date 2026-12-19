@@ -111,7 +111,7 @@ describe('Property 14: Poll spacing', () => {
             createOrgOperationMonitor({
               storage: () => storage,
               gateway: async () => gateway,
-              service: () => ({ push: async () => { throw new Error('unused') }, invalidateQuota: () => undefined }),
+              service: () => ({ push: async () => { throw new Error('unused') }, invalidateQuota: () => undefined, invalidateSandboxList: () => undefined }),
               registry: () => ({ listOrgs: async () => { throw new Error('unused') }, save: async () => { throw new Error('unused') } }) as never,
               mode: () => 'sample',
               now: () => clock,

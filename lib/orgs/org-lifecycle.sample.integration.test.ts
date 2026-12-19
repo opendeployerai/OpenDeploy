@@ -322,7 +322,9 @@ describe.each<StorageKind>(['sqlite', 'memory'])('org lifecycle in sample mode (
     const environmentId = createResult.environmentId!
     expect(await storage.environments.get(environmentId)).toMatchObject({ username: sandboxUsername, label: 'Feature Sandbox', orgType: 'sandbox' })
 
-    const listed = value(await orgs.listSandboxes(prod))
+    // The creation only marks the stored Sandbox_List stale, and a stale copy is returned while a
+    // background refresh runs (org-metadata-cache R2.2, R9.4), so these reads ask for a Refresh.
+    const listed = value(await orgs.listSandboxes(prod, { refresh: true }))
     expect(listed.find((row) => row.name === 'Feature')).toMatchObject({ username: sandboxUsername, environmentId })
 
     // R11.2 to R11.4: refresh. A refresh replaces the sandbox org, so its local authorization goes away
@@ -344,7 +346,7 @@ describe.each<StorageKind>(['sqlite', 'memory'])('org lifecycle in sample mode (
     expect(after.filter((env) => env.username === sandboxUsername)).toEqual([
       expect.objectContaining({ id: environmentId, availability: expect.objectContaining({ available: true }) }),
     ])
-    const sandboxes = value(await orgs.listSandboxes(prod))
+    const sandboxes = value(await orgs.listSandboxes(prod, { refresh: true }))
     expect(sandboxes.find((row) => row.name === 'Feature')).toMatchObject({ username: sandboxUsername, environmentId })
 
     // R11.6, R11.8: deletion removes the Environment and keeps its row.
@@ -354,7 +356,7 @@ describe.each<StorageKind>(['sqlite', 'memory'])('org lifecycle in sample mode (
     expect(await operation(deleteOp.id)).toMatchObject({ kind: 'sandbox_delete', status: 'succeeded', result: { environmentId } })
     expect(findSimulatedOrg(sandboxUsername)).toBeNull()
     expect((await storage.environments.get(environmentId))?.removedAt).toEqual(expect.any(String))
-    expect(value(await orgs.listSandboxes(prod)).map((row) => row.name)).not.toContain('Feature')
+    expect(value(await orgs.listSandboxes(prod, { refresh: true })).map((row) => row.name)).not.toContain('Feature')
   })
 })
 

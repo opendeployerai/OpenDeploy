@@ -20,7 +20,12 @@
  *   `not_dev_hub` (R3.4). It never runs `sf config set` (R3.5).
  * - `clearDevHub` deletes only the designation; Managed_Scratch_Org records
  *   stay (R3.6).
- * - `readQuota` goes through the 60 second quota cache.
+ * - `readQuota`, the scratch org list, and the sandbox list are Org_Details
+ *   (`dev_hub_quota`, `scratch_org_list`, `sandbox_list`) read through the
+ *   OrgDetailService, keyed by the Dev Hub or Production_Org username
+ *   (org-metadata-cache R1.1, R2.1, R2.2). Reads that precede a change (the
+ *   creation gate, deletion records, sandbox name checks) do not return a
+ *   stale copy.
  * - `openOrg` runs `sf org open` for a known org and returns no URL (R5.6, R5.7).
  *
  * Scratch org group (R6, R7):
@@ -32,7 +37,7 @@
  * - `deleteScratchOrgs` deletes each target separately and reports one outcome
  *   per target (R7.4). Each passes the BusyGuard (R7.5); on success its
  *   Environment is removed (R7.6), its Managed_Scratch_Org is marked deleted
- *   (R7.7), and the quota cache is discarded (R4.5). On failure nothing changes
+ *   (R7.7), and the stored quota is marked stale (R4.5). On failure nothing changes
  *   (R7.10).
  * - `cleanExpired` diffs `sf org list` before and after `sf org list --clean`
  *   and removes the Environments of the orgs that went away (R7.8, R7.9).
@@ -94,15 +99,22 @@ import {
 import { SANDBOX_LICENSE_TYPES, validateSandboxDescription, type SandboxLicenseType } from './args'
 import { findSandboxUsername, joinSandboxes, sandboxUsernameFor, type SandboxRow } from './sandboxes'
 import {
-  createQuotaCache,
   creationGate,
   quotaView,
   joinScratchOrgs,
   type CreationGate,
-  type QuotaCache,
   type QuotaView,
   type ScratchOrgRow,
 } from './dev-hub'
+import { detailKeys, type DetailKey, type DetailKind, type DetailValue } from '../org-details/kinds'
+import {
+  createOrgDetailService,
+  getOrgDetailService,
+  type DetailEnvelope,
+  type GetOptions,
+  type OrgDetailService,
+} from '../org-details/service'
+import { detailMeta, readDetail, type DetailCollector, type DetailMeta } from '../org-details/detail-meta'
 import type { OrgLifecycleGateway, PullResult, PushResult, SourceConflict, TestRunInput } from './gateway'
 import { getOrgLifecycleGateway } from './index'
 import { reconnectPlan, type ReconnectPlan } from './login'
@@ -162,6 +174,19 @@ export type OrgLifecycleError = {
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: OrgLifecycleError }
 
+/** How a route reads Org_Details: `refresh` reads the org again (R3.6). */
+export type ReadOptions = {
+  refresh?: boolean
+  /**
+   * Records each envelope for the route's `detail`, and returns the
+   * Stored_Copy when a read fails while one exists (R3.8, R7.1).
+   */
+  detail?: DetailCollector
+}
+
+/** Options of one Org_Detail read through `ServiceContext.detail`. */
+export type DetailOptions = GetOptions & { detail?: DetailCollector }
+
 export function ok<T>(value: T): Result<T> {
   return { ok: true, value }
 }
@@ -203,6 +228,8 @@ export type DevHubQuota = QuotaView & {
   gate: CreationGate
   /** When the limits were read (ISO 8601); older than now when served from the cache. */
   readAt: string
+  /** The Dev_Hub_Quota's Read_Time and refresh state (org-metadata-cache R2.4). */
+  detail?: DetailMeta
 }
 
 /** One section of the Dev Hub view: a value, or the error that stopped it (R4.7). */
@@ -226,6 +253,10 @@ export type DevHubView = {
   quota: Section<DevHubQuota> | null
   /** Null when no Dev Hub is designated or it is unavailable. */
   scratchOrgs: Section<ScratchOrgRow[]> | null
+  /** The Scratch_Org_List's Read_Time and refresh state, when it was read (R2.4). */
+  scratchOrgsDetail?: DetailMeta
+  /** The oldest Read_Time and combined refresh state of every Org_Detail in the view. */
+  detail?: DetailMeta
 }
 
 // ---------------------------------------------------------------------------
@@ -239,8 +270,12 @@ export type OrgLifecycleServiceDeps = {
   mode?: () => OrgSourceMode
   /** Clock in milliseconds. */
   now?: () => number
-  /** Defaults to a 60 s cache over `gateway.readQuota` with the same clock. */
-  quotaCache?: QuotaCache
+  /**
+   * Where the Dev_Hub_Quota, Scratch_Org_List, and Sandbox_List are stored.
+   * With injected storage, mode, or clock, a service over that storage, mode,
+   * and clock; otherwise the process-wide `getOrgDetailService()`.
+   */
+  orgDetails?: () => OrgDetailService
   /** Data_Directory that holds the Default_Definition. Defaults to `config.dataDir`. */
   dataDir?: () => string
   /** Recorded on Org_Operations this process runs itself. Defaults to `processSyncOwnerId()`. */
@@ -261,7 +296,20 @@ export type ServiceContext = {
   registry: () => OrgRegistry
   mode: () => OrgSourceMode
   now: () => number
-  quotaCache: QuotaCache
+  orgDetails: () => OrgDetailService
+  /**
+   * Reads one Org_Detail through the OrgDetailService. When a read fails while
+   * a Stored_Copy exists, returns the copy if `options.detail` is given (for
+   * routes, R3.8) and otherwise rethrows the gateway error, so internal
+   * callers see the same failures as before the store existed.
+   */
+  detail<K extends DetailKind>(
+    key: DetailKey<K>,
+    load: () => Promise<DetailValue[K]>,
+    options?: DetailOptions,
+  ): Promise<DetailEnvelope<DetailValue[K]>>
+  /** Marks one Org_Detail stale; a store failure is ignored. */
+  invalidateDetail(key: DetailKey): Promise<void>
   dataDir: () => string
   ownerId: () => string
   lock: () => ProjectLock
@@ -269,7 +317,7 @@ export type ServiceContext = {
   /** Active Environments of the current mode. */
   activeEnvironments(): Promise<Environment[]>
   /** The Designated_Dev_Hub with its availability, read against `sf org list`. */
-  resolveDevHub(options?: { refresh?: boolean }): Promise<ResolvedDevHub>
+  resolveDevHub(options?: ReadOptions): Promise<ResolvedDevHub>
   /** Like `resolveDevHub`, but fails with `devhub_missing` or `devhub_unavailable`. */
   requireAvailableDevHub(): Promise<Result<{ username: string; orgs: AuthorizedOrg[]; environments: Environment[] }>>
 }
@@ -347,9 +395,38 @@ function createContext(deps: OrgLifecycleServiceDeps): ServiceContext {
   const registry = deps.registry ?? getOrgRegistry
   const mode = deps.mode ?? (() => getConfig().orgSource)
   const now = deps.now ?? Date.now
-  const quotaCache = deps.quotaCache ?? createQuotaCache({ read: async (hub) => (await gateway()).readQuota(hub), now })
+  // Same rule as the org registry: injected storage, mode, or clock keep the
+  // Org_Details in that storage under that mode and clock.
+  const injected = deps.storage !== undefined || deps.mode !== undefined || deps.now !== undefined
+  const orgDetails =
+    deps.orgDetails ??
+    (injected
+      ? (() => {
+          const service = createOrgDetailService({
+            store: () => storage().orgDetails,
+            mode,
+            now: deps.now ? () => new Date(now()) : undefined,
+          })
+          return () => service
+        })()
+      : getOrgDetailService)
 
-  async function resolveDevHub(options: { refresh?: boolean } = {}): Promise<ResolvedDevHub> {
+  async function detail<K extends DetailKind>(
+    key: DetailKey<K>,
+    load: () => Promise<DetailValue[K]>,
+    options: DetailOptions = {},
+  ): Promise<DetailEnvelope<DetailValue[K]>> {
+    const { detail: collector, ...get } = options
+    return readDetail(key.kind, () => orgDetails().get(key.kind, key.scope, key.key, load, get), collector)
+  }
+
+  async function invalidateDetail(key: DetailKey): Promise<void> {
+    await orgDetails()
+      .invalidate(key.kind, key.scope, key.key)
+      .catch(() => undefined)
+  }
+
+  async function resolveDevHub(options: ReadOptions = {}): Promise<ResolvedDevHub> {
     const [designation, environments] = await Promise.all([
       storage().devHubs.get(mode()),
       activeEnvironments(),
@@ -410,7 +487,9 @@ function createContext(deps: OrgLifecycleServiceDeps): ServiceContext {
     registry,
     mode,
     now,
-    quotaCache,
+    orgDetails,
+    detail,
+    invalidateDetail,
     dataDir,
     ownerId,
     lock,
@@ -425,38 +504,89 @@ function createContext(deps: OrgLifecycleServiceDeps): ServiceContext {
 // Dev Hub operations (R3, R4, R5)
 
 export type DevHubOperations = {
-  getDevHub(): Promise<DevHubView>
+  getDevHub(options?: ReadOptions): Promise<DevHubView>
   designateDevHub(username: string): Promise<Result<DevHubView>>
   clearDevHub(): Promise<void>
-  readQuota(options?: { refresh?: boolean }): Promise<Result<DevHubQuota>>
+  readQuota(options?: ReadOptions): Promise<Result<DevHubQuota>>
   openOrg(org: string): Promise<Result<null>>
-  /** Discards the cached quota of one Dev Hub, or of all (R4.5). */
+  /**
+   * Marks the stored quota and scratch org list of one Dev Hub stale, or of
+   * the designated one when omitted (R4.5, org-metadata-cache R9.3). The next
+   * creation gate reads it again. Runs in the background; a store failure is
+   * ignored.
+   */
   invalidateQuota(devHub?: string): void
 }
 
+/** The Dev_Hub_Quota of a Dev Hub username through the OrgDetailService. */
+function readQuotaDetail(ctx: ServiceContext, devHub: string, options: DetailOptions = {}) {
+  return ctx.detail(detailKeys.devHubQuota(devHub), async () => (await ctx.gateway()).readQuota(devHub), options)
+}
+
+/** The Dev Hub's `ActiveScratchOrg` records through the OrgDetailService. */
+function readScratchOrgListDetail(ctx: ServiceContext, devHub: string, options: DetailOptions = {}) {
+  return ctx.detail(
+    detailKeys.scratchOrgList(devHub),
+    async () => (await ctx.gateway()).listActiveScratchOrgs(devHub),
+    options,
+  )
+}
+
+/**
+ * A scratch org creation or deletion changed the Dev Hub's counts and its
+ * `ActiveScratchOrg` records: marks its Dev_Hub_Quota and Scratch_Org_List
+ * stale (R4.5, org-metadata-cache R9.3). Store failures are ignored.
+ */
+async function invalidateScratchDetails(ctx: ServiceContext, devHub: string): Promise<void> {
+  await Promise.all([
+    ctx.invalidateDetail(detailKeys.devHubQuota(devHub)),
+    ctx.invalidateDetail(detailKeys.scratchOrgList(devHub)),
+  ])
+}
+
 function devHubOperations(ctx: ServiceContext): DevHubOperations {
-  async function quotaFor(devHub: string, refresh: boolean): Promise<Result<DevHubQuota>> {
+  async function quotaFor(devHub: string, options: ReadOptions): Promise<Result<DevHubQuota>> {
     try {
-      const cached = await ctx.quotaCache.get(devHub, { refresh })
-      return ok({ ...quotaView(cached.quota), gate: creationGate(cached.quota), readAt: new Date(cached.readAt).toISOString() })
+      const stored = await readQuotaDetail(ctx, devHub, { refresh: options.refresh === true, detail: options.detail })
+      return ok({
+        ...quotaView(stored.value),
+        gate: creationGate(stored.value),
+        readAt: stored.readAt,
+        detail: detailMeta(stored),
+      })
     } catch (error) {
       return gatewayFailure(error)
     }
   }
 
-  async function scratchOrgsFor(devHub: string, orgs: AuthorizedOrg[], environments: Environment[]): Promise<Result<ScratchOrgRow[]>> {
+  async function scratchOrgsFor(
+    devHub: string,
+    orgs: AuthorizedOrg[],
+    environments: Environment[],
+    options: ReadOptions,
+  ): Promise<{ section: Result<ScratchOrgRow[]>; detail?: DetailMeta }> {
     try {
-      const [records, managed] = await Promise.all([
-        (await ctx.gateway()).listActiveScratchOrgs(devHub),
+      const [stored, managed] = await Promise.all([
+        readScratchOrgListDetail(ctx, devHub, { refresh: options.refresh === true, detail: options.detail }),
         ctx.storage().managedScratchOrgs.list(ctx.mode()),
       ])
-      return ok(joinScratchOrgs({ records, orgList: orgs, managed, environments }))
+      return {
+        section: ok(joinScratchOrgs({ records: stored.value, orgList: orgs, managed, environments })),
+        detail: detailMeta(stored),
+      }
     } catch (error) {
-      return gatewayFailure(error)
+      return { section: gatewayFailure(error) }
     }
   }
 
-  async function getDevHub(options: { refresh?: boolean } = {}): Promise<DevHubView> {
+  /** The view; `refresh` reads the Org_List, quota, and scratch org list again (R3.5, R3.6). */
+  async function getDevHub(options: ReadOptions = {}): Promise<DevHubView> {
+    const view = await buildDevHubView(options)
+    const detail = options.detail?.meta()
+    return detail ? { ...view, detail } : view
+  }
+
+  async function buildDevHubView(options: ReadOptions): Promise<DevHubView> {
     const hub = await ctx.resolveDevHub(options)
     const mode = ctx.mode()
     if (!hub.designated) {
@@ -472,15 +602,17 @@ function devHubOperations(ctx: ServiceContext): DevHubOperations {
       return { mode, designation, availability: hub.availability, reconnect: hub.reconnect, quota: null, scratchOrgs: null }
     }
     // Separate sections: a quota failure still shows the list, and the reverse (R4.7).
-    const [quota, scratchOrgs] = await Promise.all([
-      quotaFor(hub.username, false),
-      scratchOrgsFor(hub.username, hub.orgs, hub.environments),
+    const [quota, scratch] = await Promise.all([
+      quotaFor(hub.username, options),
+      scratchOrgsFor(hub.username, hub.orgs, hub.environments, options),
     ])
-    return { mode, designation, availability: hub.availability, reconnect: null, quota, scratchOrgs }
+    const view: DevHubView = { mode, designation, availability: hub.availability, reconnect: null, quota, scratchOrgs: scratch.section }
+    if (scratch.detail) view.scratchOrgsDetail = scratch.detail
+    return view
   }
 
   return {
-    getDevHub: () => getDevHub(),
+    getDevHub: (options) => getDevHub(options),
 
     async designateDevHub(username) {
       if (typeof username !== 'string' || username.trim() === '') {
@@ -504,7 +636,7 @@ function devHubOperations(ctx: ServiceContext): DevHubOperations {
       const previous = await ctx.storage().devHubs.get(ctx.mode())
       // Only the OpenDeployer designation changes; `target-dev-hub` stays as it is (R3.5).
       await ctx.storage().devHubs.set(ctx.mode(), org.username)
-      if (previous && previous.username !== org.username) ctx.quotaCache.invalidate(previous.username)
+      if (previous && previous.username !== org.username) await ctx.invalidateDetail(detailKeys.devHubQuota(previous.username))
       return ok(await getDevHub())
     },
 
@@ -512,13 +644,13 @@ function devHubOperations(ctx: ServiceContext): DevHubOperations {
       const previous = await ctx.storage().devHubs.get(ctx.mode())
       // Managed_Scratch_Org records are kept (R3.6).
       await ctx.storage().devHubs.clear(ctx.mode())
-      if (previous) ctx.quotaCache.invalidate(previous.username)
+      if (previous) await ctx.invalidateDetail(detailKeys.devHubQuota(previous.username))
     },
 
     async readQuota(options = {}) {
       const hub = await ctx.requireAvailableDevHub()
       if (!hub.ok) return { ok: false, error: hub.error }
-      return quotaFor(hub.value.username, options.refresh === true)
+      return quotaFor(hub.value.username, options)
     },
 
     async openOrg(org) {
@@ -534,7 +666,14 @@ function devHubOperations(ctx: ServiceContext): DevHubOperations {
     },
 
     invalidateQuota(devHub) {
-      ctx.quotaCache.invalidate(devHub)
+      // Without a Dev Hub, the designated one of the current mode.
+      const task = devHub !== undefined
+        ? invalidateScratchDetails(ctx, devHub)
+        : ctx
+            .storage()
+            .devHubs.get(ctx.mode())
+            .then((designation) => (designation ? invalidateScratchDetails(ctx, designation.username) : undefined))
+      void task.catch(() => undefined)
     },
   }
 }
@@ -727,7 +866,9 @@ function scratchOrgOperations(ctx: ServiceContext): ScratchOrgOperations {
     // 6. Quota gate (R4.6, R6.9).
     let gate: CreationGate
     try {
-      gate = creationGate((await ctx.quotaCache.get(devHub)).quota)
+      // A stale copy (older than its limit, or marked stale after a creation or
+      // deletion) is read again and awaited, so it cannot let a creation through.
+      gate = creationGate((await readQuotaDetail(ctx, devHub, { awaitStale: true })).value)
     } catch (error) {
       return gatewayFailure(error)
     }
@@ -784,14 +925,14 @@ function scratchOrgOperations(ctx: ServiceContext): ScratchOrgOperations {
     } catch (error) {
       // R6.16: the operation fails with the CLI's message; a final status discards the quota (R4.5).
       await ctx.storage().orgOperations.update(operation.id, { status: 'failed', errorMessage: errorMessage(error) })
-      ctx.quotaCache.invalidate(devHub)
+      await invalidateScratchDetails(ctx, devHub)
       const failure = gatewayFailure<OrgOperation>(error)
       if (!failure.ok) failure.error.operationId = operation.id
       return failure
     }
     const running = await ctx.storage().orgOperations.update(operation.id, { status: 'running', jobRef: jobId })
-    // The Dev Hub's counts changed; a stale cached quota must not let another creation through.
-    ctx.quotaCache.invalidate(devHub)
+    // The Dev Hub's counts changed; a stale stored quota must not let another creation through.
+    await invalidateScratchDetails(ctx, devHub)
     return ok(running)
   }
 
@@ -808,7 +949,8 @@ function scratchOrgOperations(ctx: ServiceContext): ScratchOrgOperations {
     const loadRecords = () =>
       (records ??= (async () => {
         try {
-          return ok(await (await ctx.gateway()).listActiveScratchOrgs(devHub))
+          // A deletion follows, so the records are read from the Dev Hub, not a stored copy (R5).
+          return ok((await readScratchOrgListDetail(ctx, devHub, { refresh: true })).value)
         } catch (error) {
           return gatewayFailure<{ id: string; username: string }[]>(error)
         }
@@ -901,7 +1043,7 @@ function scratchOrgOperations(ctx: ServiceContext): ScratchOrgOperations {
       } catch (error) {
         // R7.10: report the CLI's message; the Environment and Managed_Scratch_Org stay as they are.
         await ctx.storage().orgOperations.update(operation.id, { status: 'failed', errorMessage: errorMessage(error) })
-        ctx.quotaCache.invalidate(devHub)
+        await invalidateScratchDetails(ctx, devHub)
         const failure = gatewayFailure(error)
         if (!failure.ok) failed(target, username, { ...failure.error, operationId: operation.id }, operation.id)
         continue
@@ -916,8 +1058,8 @@ function scratchOrgOperations(ctx: ServiceContext): ScratchOrgOperations {
         managedRow?.username ?? username,
         new Date(ctx.now()).toISOString(),
       )
-      // R4.5: a deletion reached a Final_Status.
-      ctx.quotaCache.invalidate(devHub)
+      // R4.5, org-metadata-cache R9.3: a deletion reached a Final_Status.
+      await invalidateScratchDetails(ctx, devHub)
       await ctx.storage().orgOperations.update(operation.id, {
         status: 'succeeded',
         result: { method: plan.kind, environmentId: environment?.id ?? null },
@@ -934,8 +1076,15 @@ function scratchOrgOperations(ctx: ServiceContext): ScratchOrgOperations {
     }
 
     if (anySucceeded) {
-      // Read `sf org list` again so the screen stops showing deleted orgs. A failure here changes no outcome.
-      await ctx.registry().listOrgs({ refresh: true }).catch(() => undefined)
+      // Read `sf org list` (R8.3) and the Dev Hub's ActiveScratchOrg records again so the next list
+      // stops showing deleted orgs. The records need a Refresh, not only the stale mark above: a
+      // stale copy is still returned once, and a deleted org's record row would stay in the list
+      // until the Background_Refresh finished (R9.3). A failure here changes no outcome; the
+      // copy then stays marked stale.
+      await Promise.all([
+        ctx.registry().listOrgs({ refresh: true }).catch(() => undefined),
+        readScratchOrgListDetail(ctx, devHub, { refresh: true }).catch(() => undefined),
+      ])
     }
     return ok(outcomes)
   }
@@ -1271,10 +1420,17 @@ export type SandboxActionParams = {
 }
 
 export type SandboxOperations = {
-  listSandboxes(productionOrg: string): Promise<Result<SandboxView[]>>
+  /** With `options.detail`, records the Sandbox_List envelope and returns a Stored_Copy on failure (R3.8). */
+  listSandboxes(productionOrg: string, options?: ReadOptions): Promise<Result<SandboxView[]>>
   createSandbox(input: CreateSandboxInput): Promise<Result<OrgOperation>>
   refreshSandbox(input: SandboxActionInput): Promise<Result<OrgOperation>>
   deleteSandbox(input: SandboxActionInput): Promise<Result<OrgOperation>>
+  /**
+   * Marks the stored Sandbox_List of a Production_Org username stale, after a
+   * sandbox creation, refresh, or deletion (org-metadata-cache R9.4). Runs in
+   * the background; a store failure is ignored.
+   */
+  invalidateSandboxList(productionOrg: string): void
 }
 
 function sandboxOperations(ctx: ServiceContext): SandboxOperations {
@@ -1307,9 +1463,25 @@ function sandboxOperations(ctx: ServiceContext): SandboxOperations {
 
   const productionKey = (prod: AuthorizedOrg) => prod.orgId ?? prod.username
 
-  async function readSandboxes(prod: AuthorizedOrg): Promise<Result<SandboxRow[]>> {
+  /** Marks the Production_Org's Sandbox_List stale (R9.4). Never throws. */
+  async function forgetSandboxes(productionUsername: string): Promise<void> {
     try {
-      const { infos, processes } = await (await ctx.gateway()).listSandboxes(prod.username)
+      await ctx.invalidateDetail(detailKeys.sandboxList(productionUsername))
+    } catch {
+      // An empty username cannot be keyed; nothing was stored for it.
+    }
+  }
+
+  /** The Sandbox_List of a Production_Org through the OrgDetailService. */
+  async function readSandboxes(prod: AuthorizedOrg, options: DetailOptions = {}): Promise<Result<SandboxRow[]>> {
+    try {
+      const { infos, processes } = (
+        await ctx.detail(
+          detailKeys.sandboxList(prod.username),
+          async () => (await ctx.gateway()).listSandboxes(prod.username),
+          options,
+        )
+      ).value
       return ok(joinSandboxes(infos, processes))
     } catch (error) {
       return gatewayFailure(error)
@@ -1346,10 +1518,10 @@ function sandboxOperations(ctx: ServiceContext): SandboxOperations {
     return ok(name)
   }
 
-  async function listSandboxes(productionOrg: string): Promise<Result<SandboxView[]>> {
+  async function listSandboxes(productionOrg: string, options: ReadOptions = {}): Promise<Result<SandboxView[]>> {
     const prod = await requireProductionOrg(productionOrg)
     if (!prod.ok) return prod
-    const rows = await readSandboxes(prod.value)
+    const rows = await readSandboxes(prod.value, { refresh: options.refresh === true, detail: options.detail })
     if (!rows.ok) return rows
     let orgs: AuthorizedOrg[]
     try {
@@ -1405,7 +1577,8 @@ function sandboxOperations(ctx: ServiceContext): SandboxOperations {
     }
 
     // R10.4: the name rules, and unique within the Production_Org ignoring case.
-    const existing = await readSandboxes(prod)
+    // A creation follows, so the names are read from the org, not a stored copy (R5).
+    const existing = await readSandboxes(prod, { refresh: true })
     if (!existing.ok) return existing
     const existingNames = existing.value.map((row) => row.name)
     const name = validateSandboxName(typeof input.name === 'string' ? input.name : '', existingNames)
@@ -1483,6 +1656,8 @@ function sandboxOperations(ctx: ServiceContext): SandboxOperations {
       if (!failure.ok) failure.error.operationId = id
       return failure
     }
+    // The new copy shows in `SandboxProcess` now; the monitor marks the list stale again when it finishes.
+    await forgetSandboxes(prod.username)
     return ok(await ctx.storage().orgOperations.update(id, { status: 'running' }))
   }
 
@@ -1537,6 +1712,7 @@ function sandboxOperations(ctx: ServiceContext): SandboxOperations {
       if (!failure.ok) failure.error.operationId = id
       return failure
     }
+    await forgetSandboxes(prod.username)
     return ok(await ctx.storage().orgOperations.update(id, { status: 'running' }))
   }
 
@@ -1625,13 +1801,23 @@ function sandboxOperations(ctx: ServiceContext): SandboxOperations {
       await ctx.storage()
         .orgOperations.update(id, { status: 'succeeded', result: { environmentId } })
         .catch(() => undefined)
+      // R9.4: the sandbox is gone from the Production_Org's list.
+      await forgetSandboxes(prod.username)
       await ctx.registry().listOrgs({ refresh: true }).catch(() => undefined)
     })()
     ctx.background(task)
     return inserted
   }
 
-  return { listSandboxes, createSandbox, refreshSandbox, deleteSandbox }
+  return {
+    listSandboxes,
+    createSandbox,
+    refreshSandbox,
+    deleteSandbox,
+    invalidateSandboxList(productionOrg) {
+      void forgetSandboxes(productionOrg)
+    },
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1650,7 +1836,7 @@ export function createOrgLifecycleService(deps: OrgLifecycleServiceDeps = {}): O
   }
 }
 
-/** Stored on globalThis so Next.js dev reloads and separate route bundles share one service and quota cache. */
+/** Stored on globalThis so Next.js dev reloads and separate route bundles share one service. */
 const SERVICE_KEY = Symbol.for('opendeploy.orgLifecycleService')
 type ServiceHolder = { [SERVICE_KEY]?: OrgLifecycleService }
 const holder = globalThis as ServiceHolder
@@ -1661,7 +1847,7 @@ export function getOrgLifecycleService(): OrgLifecycleService {
   return holder[SERVICE_KEY]
 }
 
-/** Test hook: forget the process-wide service and its quota cache. */
+/** Test hook: forget the process-wide service. */
 export function resetOrgLifecycleServiceForTests(): void {
   delete holder[SERVICE_KEY]
 }

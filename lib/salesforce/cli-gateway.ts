@@ -16,9 +16,12 @@ import { createNamespaceContext, EMPTY_NAMESPACE_CONTEXT, enrichChange } from '.
 import { filterRecent } from '../changes/filter'
 import type { NamespaceContext } from '../changes/namespace'
 import type { ComponentError, OrgSourceMode, TestFailure, TestLevel } from '../storage/types'
-import { assertKnownOrg, formatChangeId, isValidMetadataId, parseChangeId, UnknownOrgError } from './args'
+import { API_VERSION_PATTERN, formatChangeId, isValidMetadataId, parseChangeId } from './args'
 import { getSfLocation, type SfLocation } from './cli-locate'
-import { runSf, type CliError, type CliResult } from './cli-runner'
+import { runSf, type CliCommand, type CliError, type CliResult } from './cli-runner'
+import { detailKeys } from '../org-details/kinds'
+import { resolveKnownOrg, type KnownOrgMatch } from '../org-details/org-list'
+import { DetailReadError, getOrgDetailService, type OrgDetailService } from '../org-details/service'
 import { fitsCommandLine } from './command-line'
 import type { AuditEntry } from '../org-history/audit-map'
 import {
@@ -60,9 +63,6 @@ export const SOURCE_MEMBER_QUERY =
 /** The org's own namespace (R6.2). */
 export const ORG_NAMESPACE_QUERY = 'SELECT NamespacePrefix FROM Organization'
 
-/** How long an org's installed and own namespaces are reused (R6.7). */
-export const NAMESPACE_CACHE_TTL_MS = 10 * 60_000
-
 const TEST_LEVELS: ReadonlySet<TestLevel> = new Set(['NoTestRun', 'RunLocalTests', 'RunAllTestsInOrg'])
 
 /** A 15- or 18-character Salesforce record id (deploy job ids start with 0Af). */
@@ -97,8 +97,11 @@ export type CliOrgGatewayOptions = {
   platform?: NodeJS.Platform
   /** How the CLI is started, used to measure the command line. Defaults to `getSfLocation()`. */
   sfLocation?: SfLocation | null
-  /** Clock for the namespace cache, in milliseconds. Defaults to `Date.now`. */
-  now?: () => number
+  /**
+   * Where the shared Org_List, namespace contexts, and tracking support are
+   * stored. Defaults to `getOrgDetailService()`.
+   */
+  orgDetails?: OrgDetailService
 }
 
 /* ----------------------------------------------------------------- helpers */
@@ -196,6 +199,12 @@ function connectedStatusOf(raw: JsonRecord): string {
   return status ?? 'Unknown'
 }
 
+/** The org's `instanceApiVersion` when it is a plain API version; anything else is dropped. */
+function apiVersionOf(raw: JsonRecord): string | null {
+  const version = str(raw.instanceApiVersion)
+  return version !== null && API_VERSION_PATTERN.test(version) ? version : null
+}
+
 /** Flattens the `org list` groups into one list, deduplicated by username (first entry wins). */
 export function parseOrgList(result: unknown): AuthorizedOrg[] {
   if (!isRecord(result)) throw badOutput('`sf org list` returned an unexpected result.')
@@ -217,8 +226,13 @@ export function parseOrgList(result: unknown): AuthorizedOrg[] {
         existing.orgId ??= str(raw.orgId)
         existing.instanceUrl ??= str(raw.instanceUrl)
         existing.expirationDate ??= str(raw.expirationDate)
+        if (existing.instanceApiVersion === undefined) {
+          const version = apiVersionOf(raw)
+          if (version !== null) existing.instanceApiVersion = version
+        }
         continue
       }
+      const version = apiVersionOf(raw)
       byUsername.set(username, {
         username,
         alias: str(raw.alias),
@@ -230,10 +244,19 @@ export function parseOrgList(result: unknown): AuthorizedOrg[] {
         isDevHub,
         isExpired: isExpiredOf(raw),
         expirationDate: str(raw.expirationDate),
+        ...(version !== null ? { instanceApiVersion: version } : {}),
       })
     }
   }
   return [...byUsername.values()]
+}
+
+/** Runs `sf org list` (an Interactive_Command) through `run` and parses it. Throws `OrgGatewayError`. */
+export async function readCliOrgList(
+  run: <T>(command: CliCommand) => Promise<CliResult<T>>,
+  timeoutMs: number = TIMEOUTS.orgList,
+): Promise<AuthorizedOrg[]> {
+  return parseOrgList(unwrap(await run<unknown>({ args: ['org', 'list'], timeoutMs, class: 'interactive' })))
 }
 
 /* ------------------------------------------------------------- changes */
@@ -537,46 +560,89 @@ function parseJobId(result: unknown, command: string): { jobId: string } {
 
 export class CliOrgGateway implements OrgGateway {
   readonly mode: OrgSourceMode = 'cli'
-  private latestOrgs: AuthorizedOrg[] | null = null
-  /** Orgs whose SourceMember query was rejected; kept for the server's lifetime. */
-  private readonly untracked = new Set<string>()
+  /** Where Org_Details are read; undefined uses `getOrgDetailService()` at call time. */
+  private readonly orgDetails: OrgDetailService | undefined
   private readonly stagingRootOverride: string | undefined
   private readonly platform: NodeJS.Platform
   private readonly sfLocationOverride: SfLocation | null | undefined
-  private readonly now: () => number
-  /** Installed and own namespaces per org username, reused for 10 minutes (R6.7). */
-  private readonly namespaceCache = new Map<string, { context: NamespaceContext; at: number }>()
 
   constructor(options: CliOrgGatewayOptions = {}) {
     this.stagingRootOverride = options.stagingRoot
     this.platform = options.platform ?? process.platform
     this.sfLocationOverride = options.sfLocation
-    this.now = options.now ?? Date.now
+    this.orgDetails = options.orgDetails
+  }
+
+  private details(): OrgDetailService {
+    return this.orgDetails ?? getOrgDetailService()
   }
 
   /**
    * The org's installed package namespaces (`sf package installed list`) and own
-   * namespace (the Organization query). Never throws: a failed lookup gives an
-   * empty part, so the change list still loads without namespace detection.
-   * Only a complete result is cached.
+   * namespace (the Organization query), read through the `namespace_context`
+   * Org_Detail (R6.7). Never throws: a failed lookup gives an empty part (or the
+   * Stored_Copy, when there is one), so the change list still loads without
+   * namespace detection. Only a complete result is stored.
    */
-  private async namespaceContext(target: string, cacheKey: string): Promise<NamespaceContext> {
-    const startedAt = this.now()
-    const cached = this.namespaceCache.get(cacheKey)
-    if (cached && startedAt - cached.at < NAMESPACE_CACHE_TTL_MS) return cached.context
-    try {
+  private async namespaceContext(target: string, username: string): Promise<NamespaceContext> {
+    let partial: NamespaceContext = EMPTY_NAMESPACE_CONTEXT
+    const load = async () => {
       const [installed, own] = await Promise.all([
-        runSf<unknown>({ args: ['package', 'installed', 'list', '--target-org', target], timeoutMs: TIMEOUTS.query }),
-        runSf<unknown>({ args: ['data', 'query', '--target-org', target, '--query', ORG_NAMESPACE_QUERY], timeoutMs: TIMEOUTS.query }),
+        runSf<unknown>({ args: ['package', 'installed', 'list', '--target-org', target], timeoutMs: TIMEOUTS.query, class: 'interactive' }),
+        runSf<unknown>({ args: ['data', 'query', '--target-org', target, '--query', ORG_NAMESPACE_QUERY], timeoutMs: TIMEOUTS.query, class: 'interactive' }),
       ])
-      const context = createNamespaceContext(
-        installed.ok ? parseInstalledNamespaces(installed.result) : [],
-        own.ok ? parseOrgNamespace(own.result) : null,
-      )
-      if (installed.ok && own.ok) this.namespaceCache.set(cacheKey, { context, at: startedAt })
-      return context
+      const stored = {
+        installed: installed.ok ? parseInstalledNamespaces(installed.result) : [],
+        own: own.ok ? parseOrgNamespace(own.result) : null,
+      }
+      if (!installed.ok) {
+        partial = createNamespaceContext(stored.installed, stored.own)
+        throw new OrgGatewayError(installed.error)
+      }
+      if (!own.ok) {
+        partial = createNamespaceContext(stored.installed, stored.own)
+        throw new OrgGatewayError(own.error)
+      }
+      return stored
+    }
+    const { kind, scope, key } = detailKeys.namespaceContext(username)
+    try {
+      const { value } = await this.details().get(kind, scope, key, load, { timeoutMs: TIMEOUTS.query })
+      return createNamespaceContext(value.installed, value.own)
+    } catch (error) {
+      if (error instanceof DetailReadError) {
+        const copy = (error as DetailReadError<{ installed: string[]; own: string | null }>).copy.value
+        return createNamespaceContext(copy.installed, copy.own)
+      }
+      return partial
+    }
+  }
+
+  /**
+   * True when the `tracking_support` Org_Detail says, within its
+   * Freshness_Limit, that the org rejects the SourceMember query (Req 7.12).
+   * A stale or missing copy is not trusted: the query runs and the answer is stored.
+   */
+  private async knownUntracked(username: string): Promise<boolean> {
+    const { kind, scope, key } = detailKeys.trackingSupport(username)
+    try {
+      const copy = await this.details().peek(kind, scope, key)
+      return copy !== null && !copy.stale && !copy.value.supported
     } catch {
-      return EMPTY_NAMESPACE_CONTEXT
+      return false
+    }
+  }
+
+  /** Stores whether the org answers the SourceMember query, unless a fresh copy already says so. */
+  private async recordTracking(username: string, supported: boolean): Promise<void> {
+    const service = this.details()
+    const { kind, scope, key } = detailKeys.trackingSupport(username)
+    try {
+      const copy = await service.peek(kind, scope, key)
+      if (copy !== null && !copy.stale && copy.value.supported === supported) return
+      await service.get(kind, scope, key, async () => ({ supported }), { refresh: true })
+    } catch {
+      // Not storing the answer only means the query runs again next time.
     }
   }
 
@@ -612,49 +678,48 @@ export class CliOrgGateway implements OrgGateway {
     return path.resolve(this.stagingRootOverride ?? stagingRoot(getConfig().dataDir))
   }
 
+  /**
+   * Reads `sf org list`. This is the `org_list` loader: consumers read the
+   * shared Org_List through `getOrgList` (org-metadata-cache R8.1), which calls it.
+   */
   async listOrgs(): Promise<AuthorizedOrg[]> {
-    const result = unwrap(await runSf<unknown>({ args: ['org', 'list'], timeoutMs: TIMEOUTS.orgList }))
-    const orgs = parseOrgList(result)
-    this.latestOrgs = orgs
-    return orgs.map((org) => ({ ...org }))
+    return readCliOrgList(runSf)
   }
 
-  /** Checks `org` against the latest org list, refreshing it once if the org is not in it (Req 4.2). */
+  /** Checks `org` against the shared Org_List, refreshing it once if the org is not in it (Req 4.2, R8.4). */
+  private async resolveOrg(org: string): Promise<KnownOrgMatch> {
+    return resolveKnownOrg(org, () => this.listOrgs(), { service: this.orgDetails, timeoutMs: TIMEOUTS.orgList })
+  }
+
   private async knownOrg(org: string): Promise<string> {
-    if (this.latestOrgs) {
-      try {
-        return assertKnownOrg(org, this.latestOrgs)
-      } catch (error) {
-        if (!(error instanceof UnknownOrgError)) throw error
-      }
-    }
-    await this.listOrgs()
-    return assertKnownOrg(org, this.latestOrgs ?? [])
+    return (await this.resolveOrg(org)).target
   }
 
   async listChanges(org: string, options: { windowDays: number; now: Date }): Promise<ChangeListing> {
-    const target = await this.knownOrg(org)
-    // Key the tracking cache by username so an alias and its username share it.
-    const cacheKey = this.latestOrgs?.find((o) => o.username === target || o.alias === target)?.username ?? target
+    // Org_Details are keyed by username so an alias and its username share them.
+    const { target, username } = await this.resolveOrg(org)
 
     // Looked up alongside the listing; it never rejects.
-    const contextPromise = this.namespaceContext(target, cacheKey)
+    const contextPromise = this.namespaceContext(target, username)
 
-    if (!this.untracked.has(cacheKey)) {
+    if (!(await this.knownUntracked(username))) {
       const res = await runSf<unknown>({
         args: ['data', 'query', '--use-tooling-api', '--target-org', target, '--query', SOURCE_MEMBER_QUERY],
-        timeoutMs: TIMEOUTS.query,
+        timeoutMs: TIMEOUTS.query, class: 'interactive',
       })
-      if (res.ok) return { tracking: true, changes: parseSourceMembers(res.result, await contextPromise) }
+      if (res.ok) {
+        await this.recordTracking(username, true)
+        return { tracking: true, changes: parseSourceMembers(res.result, await contextPromise) }
+      }
       if (!isTrackingUnsupported(res.error)) throw new OrgGatewayError(res.error)
-      this.untracked.add(cacheKey)
+      await this.recordTracking(username, false)
     }
 
     const results = await mapLimit(SUPPORTED_METADATA_TYPES, LIST_METADATA_PARALLELISM, async (type) =>
       unwrap(
         await runSf<unknown>({
           args: ['org', 'list', 'metadata', '--metadata-type', type, '--target-org', target],
-          timeoutMs: TIMEOUTS.listMetadata,
+          timeoutMs: TIMEOUTS.listMetadata, class: 'batch',
         }),
       ),
     )
@@ -663,18 +728,13 @@ export class CliOrgGateway implements OrgGateway {
     return { tracking: false, changes: filterRecent(lists.flat(), options.windowDays, options.now) }
   }
 
-  /** The username for `target`, so an alias and its username share per-org caches. */
-  private cacheKeyOf(target: string): string {
-    return this.latestOrgs?.find((o) => o.username === target || o.alias === target)?.username ?? target
-  }
-
   async queryAuditTrail(org: string, query: AuditTrailQuery): Promise<AuditEntry[]> {
     const soql = buildAuditTrailQuery(query)
     const target = await this.knownOrg(org)
     const result = unwrap(
       await runSf<unknown>({
         args: ['data', 'query', '--target-org', target, '--query', soql],
-        timeoutMs: TIMEOUTS.query,
+        timeoutMs: TIMEOUTS.query, class: 'interactive',
       }),
     )
     return parseAuditTrail(result)
@@ -682,9 +742,9 @@ export class CliOrgGateway implements OrgGateway {
 
   async listSourceMemberChanges(org: string, since: string): Promise<Map<string, string> | null> {
     const literal = soqlDateTime(since)
-    const target = await this.knownOrg(org)
-    const cacheKey = this.cacheKeyOf(target)
-    if (this.untracked.has(cacheKey)) return null
+    // Org_Details are keyed by username so an alias and its username share them.
+    const { target, username } = await this.resolveOrg(org)
+    if (await this.knownUntracked(username)) return null
     const res = await runSf<unknown>({
       args: [
         'data',
@@ -695,13 +755,14 @@ export class CliOrgGateway implements OrgGateway {
         '--query',
         `${SOURCE_MEMBER_QUERY} WHERE LastModifiedDate >= ${literal}`,
       ],
-      timeoutMs: TIMEOUTS.query,
+      timeoutMs: TIMEOUTS.query, class: 'interactive',
     })
     if (!res.ok) {
       if (!isTrackingUnsupported(res.error)) throw new OrgGatewayError(res.error)
-      this.untracked.add(cacheKey)
+      await this.recordTracking(username, false)
       return null
     }
+    await this.recordTracking(username, true)
     return new Map(parseSourceMembers(res.result).map((change) => [change.id, change.lastModified]))
   }
 
@@ -713,7 +774,7 @@ export class CliOrgGateway implements OrgGateway {
     const result = unwrap(
       await runSf<unknown>({
         args: ['org', 'list', 'metadata', '--metadata-type', type, '--target-org', target],
-        timeoutMs: TIMEOUTS.listMetadata,
+        timeoutMs: TIMEOUTS.listMetadata, class: 'batch',
       }),
     )
     return new Map(parseMetadataList(result, type).map((change) => [change.name, change.lastModified]))
@@ -737,7 +798,7 @@ export class CliOrgGateway implements OrgGateway {
     const result = unwrap(
       await runSf<unknown>({
         args,
-        timeoutMs: TIMEOUTS.retrieve,
+        timeoutMs: TIMEOUTS.retrieve, class: 'batch',
         cwd: project,
       }),
     )
@@ -795,7 +856,7 @@ export class CliOrgGateway implements OrgGateway {
       const result = unwrap(
         await runSf<unknown>({
           args,
-          timeoutMs: TIMEOUTS.retrieve,
+          timeoutMs: TIMEOUTS.retrieve, class: 'batch',
           cwd: root,
         }),
       )
@@ -848,7 +909,7 @@ export class CliOrgGateway implements OrgGateway {
     const result = unwrap(
       await runSf<unknown>({
         args: [...args, '--source-dir', dir, '--target-org', target, '--test-level', testLevel, '--async'],
-        timeoutMs: TIMEOUTS.job,
+        timeoutMs: TIMEOUTS.job, class: 'batch',
         cwd: project,
       }),
     )
@@ -860,7 +921,7 @@ export class CliOrgGateway implements OrgGateway {
     const result = unwrap(
       await runSf<unknown>({
         args: ['project', 'deploy', 'start', '--source-dir', dir, '--target-org', target, '--test-level', testLevel, '--async'],
-        timeoutMs: TIMEOUTS.job,
+        timeoutMs: TIMEOUTS.job, class: 'batch',
         cwd: project,
       }),
     )
@@ -873,7 +934,7 @@ export class CliOrgGateway implements OrgGateway {
     const result = unwrap(
       await runSf<unknown>({
         args: ['project', 'deploy', 'quick', '--job-id', jobId, '--target-org', target, '--async'],
-        timeoutMs: TIMEOUTS.job,
+        timeoutMs: TIMEOUTS.job, class: 'batch',
       }),
     )
     return parseJobId(result, 'project deploy quick')
@@ -885,7 +946,7 @@ export class CliOrgGateway implements OrgGateway {
     const result = unwrap(
       await runSf<unknown>({
         args: ['project', 'deploy', 'report', '--job-id', jobId, '--target-org', target],
-        timeoutMs: TIMEOUTS.job,
+        timeoutMs: TIMEOUTS.job, class: 'interactive',
       }),
     )
     return parseDeployReport(result)
@@ -897,7 +958,7 @@ export class CliOrgGateway implements OrgGateway {
     unwrap(
       await runSf<unknown>({
         args: ['project', 'deploy', 'cancel', '--job-id', jobId, '--target-org', target, '--async'],
-        timeoutMs: TIMEOUTS.job,
+        timeoutMs: TIMEOUTS.job, class: 'interactive',
       }),
     )
   }

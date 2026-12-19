@@ -130,6 +130,18 @@ describe('runComparison', () => {
     expect(() => readFileSync(path.join(ws, 'export', '0-src.csv'))).toThrow()
   })
 
+  it('reads the describes of the prepare stage from the orgs, not stored copies (org-metadata-cache R5.1)', async () => {
+    const describe = vi.spyOn(gateway, 'describe')
+    const c = await createComparison([objectSpec('Contact', { kind: 'external_id', field: 'Legacy_Id__c' }, CONTACT_FIELDS)])
+    const done = await runComparison(c.id, CONTEXT, deps())
+
+    expect(done.status).toBe('succeeded')
+    expect(describe.mock.calls.map(([org, object]) => `${org}:${object}`)).toEqual(
+      expect.arrayContaining([`${PROD}:Contact`, `${DEV}:Contact`]),
+    )
+    for (const call of describe.mock.calls) expect(call[2]).toEqual({ refresh: true })
+  })
+
   it('puts keys that occur more than once in the duplicate key category without comparing them', async () => {
     const c = await createComparison([objectSpec('Contact', { kind: 'composite', fields: ['FirstName'] }, CONTACT_FIELDS)])
     const done = await runComparison(c.id, CONTEXT, deps())

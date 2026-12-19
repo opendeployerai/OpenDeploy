@@ -2,18 +2,19 @@
  * Change_Finder: lists the Changes in a source Environment's org and resolves
  * a requested selection against that listing (Requirement 7).
  *
- * Listings are cached per Environment id for 60 seconds (Req 7.10); a refresh
- * bypasses and replaces the entry (Req 7.9). The cache lives on globalThis so
- * Next.js dev hot reloads and separate route bundles share it.
+ * Listings are the `change_listing` Org_Detail, keyed by the org's username
+ * and the Recent_Changes_Window in days (org-metadata-cache R1.1, R2.1, R2.2):
+ * a fresh Stored_Copy is reused, a stale one is returned while a
+ * Background_Refresh runs, and a refresh reads the org (Req 7.9).
  */
 
+import { detailKeys } from '../org-details/kinds'
+import { detailMeta, readDetail, type DetailCollector, type DetailMeta } from '../org-details/detail-meta'
+import { getOrgDetailService } from '../org-details/service'
 import { getOrgGateway, OrgGatewayError, type ChangeListing, type CliError } from '../salesforce'
 import { getStorage, type SelectedChange } from '../storage'
 
 export { filterRecent } from './filter'
-
-/** How long a listing is reused without a refresh (Req 7.10). */
-export const CHANGE_CACHE_TTL_MS = 60_000
 
 export const MIN_WINDOW_DAYS = 1
 export const MAX_WINDOW_DAYS = 365
@@ -30,6 +31,8 @@ export type FinderListing = ChangeListing & {
   fetchedAt: string
   /** The Recent_Changes_Window the listing was made with. */
   windowDays: number
+  /** The Change_Listing's Read_Time and refresh state (org-metadata-cache R2.4). */
+  detail?: DetailMeta
 }
 
 /** Thrown by `listChanges` when the source Environment cannot be used. */
@@ -50,35 +53,24 @@ export class ChangeFinderError extends Error {
 }
 
 export type FinderOptions = {
-  /** Clock for the cache and the listing window. Defaults to the system clock. */
+  /** Clock for the listing window. Defaults to the system clock. */
   now?: () => Date
 }
 
-type CacheEntry = { listing: FinderListing; fetchedAtMs: number }
-
-const CACHE_KEY = Symbol.for('opendeploy.changeFinderCache')
-type CacheHolder = { [CACHE_KEY]?: Map<string, CacheEntry> }
-
-function cache(): Map<string, CacheEntry> {
-  const holder = globalThis as CacheHolder
-  holder[CACHE_KEY] ??= new Map()
-  return holder[CACHE_KEY]
-}
-
-/** Test hook: forget every cached listing. */
-export function clearChangeCacheForTests(): void {
-  cache().clear()
-}
-
 /**
- * The Changes in the source Environment's org. Reuses a listing made less than
- * 60 seconds ago with the same window unless `refresh` is set. Throws
- * `ChangeFinderError` for an unknown or removed Environment and
- * `OrgGatewayError` when the org cannot be queried. Failures are not cached.
+ * The Changes in the source Environment's org, read through the
+ * `change_listing` Org_Detail for the saved window. `fetchedAt` is the
+ * Stored_Copy's Read_Time. Throws `ChangeFinderError` for an unknown or
+ * removed Environment and the gateway's error (such as `OrgGatewayError`)
+ * when the org cannot be queried. Failures are not stored.
  */
 export async function listChanges(
   envId: string,
-  options: { refresh?: boolean } & FinderOptions = {},
+  options: {
+    refresh?: boolean
+    /** Records the envelope and returns the Stored_Copy when a read fails (R3.8, R7.1). */
+    detail?: DetailCollector
+  } & FinderOptions = {},
 ): Promise<FinderListing> {
   const now = options.now ?? (() => new Date())
   const storage = getStorage()
@@ -88,29 +80,25 @@ export async function listChanges(
   if (environment.removedAt) throw new ChangeFinderError('environment_removed', envId)
 
   const windowDays = await storage.settings.get('recentChangesWindowDays')
-  const entries = cache()
-  const cached = entries.get(envId)
-  const nowMs = now().getTime()
-  if (
-    !options.refresh &&
-    cached &&
-    cached.listing.windowDays === windowDays &&
-    nowMs - cached.fetchedAtMs < CHANGE_CACHE_TTL_MS
-  ) {
-    return cached.listing
+  const { kind, scope, key } = detailKeys.changeListing(environment.username, windowDays)
+  const load = async (): Promise<ChangeListing> => {
+    const gateway = await getOrgGateway()
+    return gateway.listChanges(environment.username, { windowDays, now: now() })
   }
 
-  const gateway = await getOrgGateway()
-  const fetchedAt = now()
-  const result = await gateway.listChanges(environment.username, { windowDays, now: fetchedAt })
-  const listing: FinderListing = {
-    tracking: result.tracking,
-    changes: result.changes,
-    fetchedAt: fetchedAt.toISOString(),
+  // Without a collector, a failed read rethrows the gateway's own error, not the copy.
+  const envelope = await readDetail(
+    kind,
+    () => getOrgDetailService().get(kind, scope, key, load, { refresh: options.refresh }),
+    options.detail,
+  )
+  return {
+    tracking: envelope.value.tracking,
+    changes: envelope.value.changes,
+    fetchedAt: envelope.readAt,
     windowDays,
+    detail: detailMeta(envelope),
   }
-  entries.set(envId, { listing, fetchedAtMs: fetchedAt.getTime() })
-  return listing
 }
 
 export type ResolveSelectionResult =

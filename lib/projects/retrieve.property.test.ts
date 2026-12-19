@@ -14,7 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { createOrgRegistry } from '@/lib/environments/registry'
 import { resetOrgGatewayForTests, setOrgGatewayForTests } from '@/lib/salesforce'
 import { SampleOrgGateway } from '@/lib/salesforce/sample-gateway'
@@ -64,7 +64,7 @@ beforeAll(async () => {
   setStorageForTests(storage)
   gateway = new SampleOrgGateway({ now: () => now().getTime() })
   setOrgGatewayForTests(gateway)
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   dev = await storage.environments.create({
     username: DEV_USER,
     alias: 'sample-dev',

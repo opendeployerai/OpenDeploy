@@ -26,6 +26,8 @@ import { getOrgGateway, OrgGatewayError, type OrgGateway } from '../salesforce'
 import { mapReport, type MappedReport } from '../salesforce/report'
 import { removeStagingProject, stagingRoot } from '../salesforce/staging'
 import { getStorage, type ComponentError, type Deployment, type Storage } from '../storage'
+import { deployedObjectNames } from '../org-details/deployed-objects'
+import { createOrgDetailService, getOrgDetailService, type OrgDetailService } from '../org-details/service'
 
 /** How often the monitor looks for jobs to poll. */
 export const TICK_INTERVAL_MS = 1000
@@ -61,6 +63,12 @@ export type JobMonitorDeps = {
    * says the Monitor_Lease lapsed (R4.5). Defaults to always true.
    */
   shouldTick?: () => boolean
+  /**
+   * Where Org_Details are stored; a successful deployment marks the target's
+   * copies stale (org-metadata-cache R9.1, R9.2). With injected storage, a
+   * service over that storage; otherwise `getOrgDetailService()`.
+   */
+  orgDetails?: () => OrgDetailService
 }
 
 type JobKind = 'deploy' | 'validation'
@@ -145,6 +153,14 @@ export function createJobMonitor(deps: JobMonitorDeps = {}): JobMonitor {
   const backoffMs = deps.backoffMs ?? defaultBackoffMs
   const log = deps.log ?? ((message, error) => console.warn(`[job-monitor] ${message}`, error))
   const shouldTick = deps.shouldTick ?? (() => true)
+  const orgDetails =
+    deps.orgDetails ??
+    (deps.storage !== undefined
+      ? (() => {
+          const service = createOrgDetailService({ store: () => storage().orgDetails })
+          return () => service
+        })()
+      : getOrgDetailService)
 
   const states = new Map<string, JobState>()
   let timer: TimerHandle | null = null
@@ -179,6 +195,29 @@ export function createJobMonitor(deps: JobMonitorDeps = {}): JobMonitor {
       failureMessage: mapped.outcome === 'failed' ? failureSummary(mapped) : null,
     })
     await removeStaging(id)
+    if (mapped.outcome === 'succeeded') await forgetTargetDetails(job.deployment)
+  }
+
+  /**
+   * Marks the target's Change_Listing (every window), Object_List, and the
+   * Object_Describes of the deployed objects stale (R9.1, R9.2). A failure
+   * is logged and never changes the deployment's result.
+   */
+  async function forgetTargetDetails(deployment: Deployment): Promise<void> {
+    const target = deployment.targetUsername
+    try {
+      const service = orgDetails()
+      const objects = deployedObjectNames(deployment.changes.map((change) => change.id))
+      const results = await Promise.allSettled([
+        service.invalidate('change_listing', target),
+        service.invalidate('object_list', target),
+        ...objects.map((name) => service.invalidate('object_describe', target, name)),
+      ])
+      const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+      if (failed) log('Could not mark stored org details stale after a deployment.', failed.reason)
+    } catch (error) {
+      log('Could not mark stored org details stale after a deployment.', error)
+    }
   }
 
   async function writeValidation(job: Job, latest: Deployment, mapped: MappedReport, checkOnly: boolean, at: string): Promise<void> {

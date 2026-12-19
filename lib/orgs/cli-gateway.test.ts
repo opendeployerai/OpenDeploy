@@ -1,3 +1,4 @@
+import { memoryOrgDetailService } from '../org-details/testing'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
@@ -290,7 +291,7 @@ function recordingGateway(responses: Record<string, Response>) {
     // The same parsing and redaction the CLI_Runner applies to real stdout.
     return interpretOutput<T>(status === 0 ? 0 : 1, redactText(text), '', command.keepFailurePayload === true)
   }
-  return { gateway: new CliLifecycleGateway({ run }), calls, commands: () => calls.filter((c) => c.args.join(' ') !== 'org list') }
+  return { gateway: new CliLifecycleGateway({ run, orgDetails: memoryOrgDetailService() }), calls, commands: () => calls.filter((c) => c.args.join(' ') !== 'org list') }
 }
 
 describe('CliLifecycleGateway', () => {
@@ -594,7 +595,7 @@ describe('CliLifecycleGateway with runSf', () => {
       }),
     )
     process.env.FAKE_SF_SCENARIO = scenario
-    const gateway = new CliLifecycleGateway()
+    const gateway = new CliLifecycleGateway({ orgDetails: memoryOrgDetailService() })
     const result = await gateway.push({ org: 'feature-scratch', projectRoot, ignoreConflicts: false })
     expect(result).toEqual({
       ok: false,

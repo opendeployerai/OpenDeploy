@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { resetOrgRegistryForTests } from '@/lib/environments/registry'
 import { clearRetrieveJobsForTests, getProjectRetrieveService } from '@/lib/projects/retrieve'
@@ -64,7 +64,7 @@ beforeEach(async () => {
   process.env.OPENDEPLOY_DATA_DIR = dataDir
   resetConfigForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   clearRetrieveJobsForTests()
   setStorageForTests(new MemoryStorage())
   setOrgGatewayForTests(new SampleOrgGateway())
@@ -74,7 +74,7 @@ afterEach(async () => {
   resetOrgGatewayForTests()
   resetStorageForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   clearRetrieveJobsForTests()
   for (const [key, value] of [
     ['OPENDEPLOY_ORG_SOURCE', previous.src],

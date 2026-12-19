@@ -16,6 +16,7 @@ import {
   soqlDateTime,
 } from './cli-gateway'
 import { resetSfLocationForTests } from './cli-locate'
+import { memoryOrgDetailService } from '../org-details/testing'
 
 const FAKE_SF = path.resolve(__dirname, '../../test/fixtures/fake-sf-gateway.mjs')
 const saved = {
@@ -65,7 +66,7 @@ afterAll(() => {
   resetSfLocationForTests()
 })
 
-const gateway = () => new CliOrgGateway({ stagingRoot: path.join(workDir, 'staging') })
+const gateway = () => new CliOrgGateway({ stagingRoot: path.join(workDir, 'staging'), orgDetails: memoryOrgDetailService() })
 
 describe('audit query building', () => {
   it('generates the SOQL date literal from a parsed date, truncated to seconds', () => {

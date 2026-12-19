@@ -1,16 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { FRESHNESS_MS } from '../org-details/kinds'
+import { setOrgDetailServiceForTests } from '../org-details/service'
+import { memoryOrgDetailService } from '../org-details/testing'
 import { OrgGatewayError, setOrgGatewayForTests, type ChangeListing } from '../salesforce'
 import { SampleOrgGateway } from '../salesforce/sample-gateway'
 import { setStorageForTests, resetStorageForTests, type Environment } from '../storage'
 import { MemoryStorage } from '../storage/memory'
-import {
-  CHANGE_CACHE_TTL_MS,
-  clearChangeCacheForTests,
-  listChanges,
-  resolveSelection,
-  validateWindow,
-} from './finder'
+import { listChanges, resolveSelection, validateWindow } from './finder'
+
+const LIMIT_MS = FRESHNESS_MS.change_listing
 
 /** The sample gateway, counting `listChanges` calls and optionally adding a deleted change or failing. */
 class CountingGateway extends SampleOrgGateway {
@@ -39,7 +38,7 @@ let clockMs: number
 const now = () => new Date(clockMs)
 
 beforeEach(async () => {
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests(memoryOrgDetailService({ mode: 'sample', now }))
   storage = new MemoryStorage()
   setStorageForTests(storage)
   gateway = new CountingGateway()
@@ -56,7 +55,7 @@ beforeEach(async () => {
 })
 
 afterEach(() => {
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   setOrgGatewayForTests(null)
   resetStorageForTests()
 })
@@ -75,46 +74,52 @@ describe('validateWindow', () => {
   })
 })
 
-describe('listChanges cache', () => {
-  it('reuses the listing within 60 seconds without calling the gateway again', async () => {
+describe('listChanges stored copy', () => {
+  it('reuses a fresh listing without calling the gateway again (R2.1)', async () => {
     const first = await listChanges(env.id, { now })
-    clockMs += CHANGE_CACHE_TTL_MS - 1
+    clockMs += LIMIT_MS - 1
     const second = await listChanges(env.id, { now })
     expect(gateway.calls).toBe(1)
-    expect(second).toBe(first)
+    expect(second).toEqual(first)
     expect(first.fetchedAt).toBe('2026-05-04T12:00:00.000Z')
     expect(first.windowDays).toBe(30) // default window (Req 7.5)
     expect(gateway.windows).toEqual([30])
     expect(first.changes.length).toBeGreaterThan(0)
   })
 
-  it('queries the org again once 60 seconds have passed', async () => {
-    await listChanges(env.id, { now })
-    clockMs += CHANGE_CACHE_TTL_MS
+  it('returns a stale listing at once and refreshes it in the background (R2.2)', async () => {
+    const first = await listChanges(env.id, { now })
+    clockMs += LIMIT_MS
     const second = await listChanges(env.id, { now })
+    expect(second.fetchedAt).toBe(first.fetchedAt)
+    await vi.waitFor(async () => {
+      expect((await listChanges(env.id, { now })).fetchedAt).toBe(new Date(clockMs).toISOString())
+    })
     expect(gateway.calls).toBe(2)
-    expect(second.fetchedAt).toBe(new Date(clockMs).toISOString())
   })
 
-  it('bypasses and replaces the cache on refresh', async () => {
+  it('reads the org on refresh and stores the new listing', async () => {
     await listChanges(env.id, { now })
     clockMs += 1000
     const refreshed = await listChanges(env.id, { now, refresh: true })
     expect(gateway.calls).toBe(2)
+    expect(refreshed.fetchedAt).toBe(new Date(clockMs).toISOString())
     clockMs += 1000
-    expect(await listChanges(env.id, { now })).toBe(refreshed)
+    expect(await listChanges(env.id, { now })).toEqual(refreshed)
     expect(gateway.calls).toBe(2)
   })
 
-  it('uses the saved window and queries again when it changes', async () => {
+  it('keys the listing by the saved window (R1.1)', async () => {
     await listChanges(env.id, { now })
     await storage.settings.set('recentChangesWindowDays', 7)
     const listing = await listChanges(env.id, { now })
     expect(listing.windowDays).toBe(7)
+    await storage.settings.set('recentChangesWindowDays', 30)
+    expect((await listChanges(env.id, { now })).windowDays).toBe(30)
     expect(gateway.windows).toEqual([30, 7])
   })
 
-  it('does not cache a failed listing', async () => {
+  it('does not store a failed listing', async () => {
     gateway.fail = true
     await expect(listChanges(env.id, { now })).rejects.toBeInstanceOf(OrgGatewayError)
     gateway.fail = false
@@ -166,7 +171,8 @@ describe('resolveSelection', () => {
     })
     const { changes } = await listChanges(env.id, { now })
     await storage.deployments.saveSelection(deployment.id, [changes[0]], 'saved-hash')
-    clockMs += CHANGE_CACHE_TTL_MS
+    // A fresh store: no Stored_Copy of the listing, so the next read goes to the org.
+    setOrgDetailServiceForTests(memoryOrgDetailService({ mode: 'sample', now }))
     gateway.fail = true
     const result = await resolveSelection(env.id, ['ApexClass:Anything'], { now })
     expect(result).toEqual({

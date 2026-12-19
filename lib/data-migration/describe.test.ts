@@ -60,6 +60,13 @@ describe('parsers', () => {
 
   it('parses the object summary', () => {
     expect(parseSObjectSummary(CONTACT_DESCRIBE)).toEqual({ name: 'Contact', label: 'Contact', createable: true, queryable: true })
+    expect(parseSObjectSummary({ ...CONTACT_DESCRIBE, custom: false })).toEqual({
+      name: 'Contact',
+      label: 'Contact',
+      custom: false,
+      createable: true,
+      queryable: true,
+    })
     expect(() => parseSObjectSummary({ label: 'x' })).toThrow(DescribeParseError)
   })
 

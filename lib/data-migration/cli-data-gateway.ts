@@ -6,9 +6,9 @@
  * shell, with an argument list, `--json`, the telemetry-off environment, a
  * timeout, and redacted output. Before an argument list is built:
  *
- * - every `org` must be the username or alias of an org in the latest
- *   `sf org list` (`assertKnownOrg`);
- * - every object name must be in the org's `sf sobject list`, and every field
+ * - every `org` must be the username or alias of an org in the shared
+ *   Org_List (`resolveKnownOrg`, org-metadata-cache R8);
+ * - every object name must be in the org's Object_List, and every field
  *   name in the object's describe (`isDescribedName`, R13.10);
  * - a query must be exactly what `buildExportQuery` or `buildCountQuery`
  *   rebuilds from its parts, so its condition passed the SOQL_Filter guard
@@ -23,21 +23,35 @@
  * CLI's own wait expired (`isStillRunning`), so the caller can call again
  * (R7.4, R8.5).
  *
- * Nothing here logs. Record values only ever pass through files in the
- * workspace; CLI messages are already redacted by the CLI_Runner.
+ * The Org_List, Object_Lists, and Object_Describes are Org_Details read
+ * through the OrgDetailService (org-metadata-cache). An Object_List comes from
+ * one describe-global call per org (`sf api request rest .../sobjects`, R4.1);
+ * `sf sobject describe` runs only when an object's fields are needed (R4.2),
+ * and each describe read from the org updates the object's flags in the
+ * stored Object_List (R4.5). A CLI without `sf api request rest` falls back
+ * to per-object describes, run as batch commands.
+ *
+ * The only log line is the one-time notice of that fallback. Record values
+ * only ever pass through files in the workspace; CLI messages are already
+ * redacted by the CLI_Runner.
  */
 
 import path from 'node:path'
 
 import { getConfig } from '../config'
-import { assertKnownOrg, UnknownOrgError } from '../salesforce/args'
-import { InvalidGatewayArgumentError, parseOrgList } from '../salesforce/cli-gateway'
-import { runSf, type CliCommand, type CliError, type CliResult } from '../salesforce/cli-runner'
+import { detailKeys, type DetailKind, type DetailValue, type ObjectDescribe } from '../org-details/kinds'
+import { getOrgList, resolveKnownOrg, type KnownOrgMatch } from '../org-details/org-list'
+import { getOrgDetailService, type GetOptions, type Loader, type OrgDetailService } from '../org-details/service'
+import { readDetail, type DetailCollector } from '../org-details/detail-meta'
+import { API_VERSION_PATTERN } from '../salesforce/args'
+import { InvalidGatewayArgumentError, readCliOrgList } from '../salesforce/cli-gateway'
+import { runSf, type CliCommand, type CliError, type CliResult, type CommandClass } from '../salesforce/cli-runner'
 import { OrgGatewayError, type AuthorizedOrg } from '../salesforce/gateway'
 import {
   DescribeParseError,
   isApiName,
   isExcludedObject,
+  parseDescribeGlobal,
   parseFieldDescribe,
   parseSObjectList,
   parseSObjectSummary,
@@ -45,6 +59,7 @@ import {
 import { buildCountQuery, buildExportQuery, isDescribedName } from './filter'
 import type {
   DataGateway,
+  DetailReadOptions,
   FieldInfo,
   IngestOp,
   IngestResultFiles,
@@ -83,11 +98,57 @@ export const DATA_TIMEOUTS = {
 /** Minutes passed to `data <op> resume --wait`. */
 export const INGEST_WAIT_MINUTES = 30
 
-/** Describes of `listObjects` candidates run at most this many at a time (the CLI_Runner allows 3). */
+/**
+ * Describes of the fallback Object_List run at most this many at a time. They
+ * are batch commands, so the CLI_Runner holds them to MAX_BATCH_SF slots.
+ */
 export const DESCRIBE_PARALLELISM = 3
 
-/** How long an org list, object list, or describe is reused. */
-export const DESCRIBE_CACHE_TTL_MS = 10 * 60_000
+/** API version of the describe-global call when the Org_List does not report the org's (R4.1). */
+export const DESCRIBE_GLOBAL_API_VERSION = '62.0'
+
+/**
+ * Set for the rest of the process once `sf api request rest` turned out not
+ * to be a command of the installed CLI; Object_Lists then come from
+ * per-object describes.
+ */
+let describeGlobalMissing = false
+
+function markDescribeGlobalMissing(): void {
+  if (describeGlobalMissing) return
+  describeGlobalMissing = true
+  console.warn(
+    'The installed Salesforce CLI has no `sf api request rest` command, so object lists are read with one ' +
+      '`sf sobject describe` per object. Update the Salesforce CLI to read them in one call.',
+  )
+}
+
+/** Test hook: forget that the installed CLI lacks `sf api request rest`. */
+export function resetDescribeGlobalSupportForTests(): void {
+  describeGlobalMissing = false
+}
+
+/** True when the CLI reported that a command does not exist ("... is not a sf command."). */
+function isNotACommand(error: CliError): boolean {
+  return error.kind === 'command_failed' && /\bis not a sf command\b|\bcommand [\w:-]+ not found\b/i.test(error.message)
+}
+
+/**
+ * A Salesforce REST error body (`[{ errorCode, message }]`) as a
+ * `command_failed` CliError, or null for any other body.
+ */
+function restError(body: unknown): CliError | null {
+  if (!Array.isArray(body) || body.length === 0) return null
+  const first: unknown = body[0]
+  if (typeof first !== 'object' || first === null) return null
+  const { errorCode, message } = first as Record<string, unknown>
+  if (typeof errorCode !== 'string' && typeof message !== 'string') return null
+  return {
+    kind: 'command_failed',
+    name: typeof errorCode === 'string' && errorCode !== '' ? errorCode : 'SfCommandFailed',
+    message: typeof message === 'string' && message !== '' ? message : 'The describe-global request failed.',
+  }
+}
 
 /** A Bulk API 2.0 job id, as the `resume` and `bulk results` commands require. */
 const BULK_JOB_ID = /^750[A-Za-z0-9]{15}$/
@@ -235,55 +296,49 @@ export type CliDataGatewayOptions = {
   run?: Runner
   /** Data_Directory holding the workspace roots. Defaults to `getConfig().dataDir`. */
   dataDir?: string
-  /** Clock for the describe caches, in milliseconds. Defaults to `Date.now`. */
-  now?: () => number
+  /** Where the Org_List, Object_Lists, and Object_Describes are stored. Defaults to `getOrgDetailService()`. */
+  orgDetails?: OrgDetailService
 }
-
-type Cached<T> = { value: T; at: number }
 
 export class CliDataGateway implements DataGateway {
   readonly mode = 'cli' as const
   private readonly run: Runner
   private readonly dataDirOverride: string | undefined
-  private readonly now: () => number
-  private latestOrgs: AuthorizedOrg[] | null = null
-  private readonly objectLists = new Map<string, Cached<string[]>>()
-  private readonly describes = new Map<string, Cached<{ summary: SObjectSummary; fields: FieldInfo[] }>>()
+  private readonly orgDetails: OrgDetailService | undefined
 
   constructor(options: CliDataGatewayOptions = {}) {
     this.run = options.run ?? (<T>(command: CliCommand) => runSf<T>(command))
     this.dataDirOverride = options.dataDir
-    this.now = options.now ?? Date.now
+    this.orgDetails = options.orgDetails
   }
 
   /* ------------------------------------------------------------ describe */
 
-  async listObjects(org: string): Promise<SObjectSummary[]> {
-    const target = await this.knownOrg(org)
-    const names = (await this.objectNames(target)).filter((name) => !isExcludedObject(name))
-    const summaries = await mapLimit(names, DESCRIBE_PARALLELISM, async (name) => {
-      try {
-        return (await this.describeObject(target, name)).summary
-      } catch (error) {
-        // Some objects cannot be described by every user; leave them out of the list.
-        if (error instanceof OrgGatewayError && error.error.kind === 'command_failed') return null
-        throw error
-      }
-    })
-    return summaries.filter((s): s is SObjectSummary => s !== null)
+  /**
+   * The org's Object_List without the excluded objects (R2.2): the stored
+   * `object_list` detail, read with one describe-global call per org
+   * (org-metadata-cache R4.1).
+   */
+  async listObjects(org: string, options: DetailReadOptions = {}): Promise<SObjectSummary[]> {
+    const known = await this.knownOrg(org)
+    const list = await this.objectList(known, options)
+    return list.filter((s) => !isExcludedObject(s.name)).map((s) => ({ ...s }))
   }
 
-  async describe(org: string, sobject: string): Promise<FieldInfo[]> {
-    const target = await this.knownOrg(org)
-    const name = await this.knownObject(target, sobject)
-    return (await this.describeObject(target, name)).fields.map((f) => ({ ...f, referenceTo: [...f.referenceTo] }))
+  /** The object's Field_Describe, from the stored `object_describe` detail (R4.2). */
+  async describe(org: string, sobject: string, options: DetailReadOptions = {}): Promise<FieldInfo[]> {
+    const known = await this.knownOrg(org)
+    const name = await this.knownObject(known, sobject)
+    const { fields } = await this.describeObject(known, name, { read: options })
+    return fields.map((f) => ({ ...f, referenceTo: [...f.referenceTo] }))
   }
 
   async count(org: string, query: string): Promise<number> {
-    const target = await this.knownOrg(org)
-    const checked = await this.checkedQuery(target, query, 'count')
+    const known = await this.knownOrg(org)
+    const target = known.target
+    const checked = await this.checkedQuery(known, query, 'count')
     const result = unwrap(
-      await this.run<unknown>({ args: ['data', 'query', '--query', checked, '--target-org', target], timeoutMs: DATA_TIMEOUTS.count }),
+      await this.run<unknown>({ args: ['data', 'query', '--query', checked, '--target-org', target], timeoutMs: DATA_TIMEOUTS.count, class: 'interactive' }),
     )
     const total = isRecord(result) ? count(result.totalSize) : null
     if (total === null) throw badOutput('`sf data query` returned no record count.')
@@ -291,7 +346,7 @@ export class CliDataGateway implements DataGateway {
   }
 
   async userId(org: string, username: string): Promise<string> {
-    const target = await this.knownOrg(org)
+    const { target } = await this.knownOrg(org)
     if (typeof username !== 'string' || username === '' || UNSAFE_USERNAME.test(username)) {
       throw new InvalidGatewayArgumentError('username', 'The username cannot contain quotes, backslashes, or spaces.')
     }
@@ -300,7 +355,7 @@ export class CliDataGateway implements DataGateway {
     }
     const query = `SELECT Id FROM User WHERE Username = '${username}'`
     const result = unwrap(
-      await this.run<unknown>({ args: ['data', 'query', '--query', query, '--target-org', target], timeoutMs: DATA_TIMEOUTS.user }),
+      await this.run<unknown>({ args: ['data', 'query', '--query', query, '--target-org', target], timeoutMs: DATA_TIMEOUTS.user, class: 'interactive' }),
     )
     const records = isRecord(result) && Array.isArray(result.records) ? result.records : null
     if (records === null) throw badOutput('`sf data query` returned an unexpected result.')
@@ -318,8 +373,9 @@ export class CliDataGateway implements DataGateway {
   /* -------------------------------------------------------------- export */
 
   async startExport(input: { org: string; query: string; outputFile: string }): Promise<{ jobId: string }> {
-    const target = await this.knownOrg(input.org)
-    const query = await this.checkedQuery(target, input.query, 'export')
+    const known = await this.knownOrg(input.org)
+    const target = known.target
+    const query = await this.checkedQuery(known, input.query, 'export')
     const { real } = await this.inWorkspace(input.outputFile)
     const result = unwrap(
       await this.run<unknown>({
@@ -334,6 +390,7 @@ export class CliDataGateway implements DataGateway {
           '--target-org', target,
         ],
         timeoutMs: DATA_TIMEOUTS.exportStart,
+        class: 'batch',
       }),
     )
     return { jobId: jobIdOf(result, 'data export bulk') }
@@ -343,7 +400,7 @@ export class CliDataGateway implements DataGateway {
     await this.knownOrg(input.org)
     const jobId = assertJobId(input.jobId)
     // `data export resume` takes no org or wait flag: the CLI's cache knows the org and the output file.
-    const res = await this.run<unknown>({ args: ['data', 'export', 'resume', '--job-id', jobId], timeoutMs: DATA_TIMEOUTS.exportWait })
+    const res = await this.run<unknown>({ args: ['data', 'export', 'resume', '--job-id', jobId], timeoutMs: DATA_TIMEOUTS.exportWait, class: 'batch' })
     if (!res.ok) {
       if (isStillRunning(res.error)) return { done: false }
       throw new OrgGatewayError(res.error)
@@ -360,13 +417,14 @@ export class CliDataGateway implements DataGateway {
   /* -------------------------------------------------------------- ingest */
 
   async startIngest(input: IngestStart): Promise<{ jobId: string }> {
-    const target = await this.knownOrg(input.org)
+    const known = await this.knownOrg(input.org)
+    const target = known.target
     const op = input.op
     if (!Object.prototype.hasOwnProperty.call(INGEST_COMMAND, op)) {
       throw new InvalidGatewayArgumentError('op', 'Not a supported ingest operation.')
     }
-    const sobject = await this.knownObject(target, input.sobject)
-    const { fields } = await this.describeObject(target, sobject)
+    const sobject = await this.knownObject(known, input.sobject)
+    const { fields } = await this.describeObject(known, sobject)
     const described = { name: sobject, fields }
 
     let externalId: string | null = null
@@ -389,7 +447,7 @@ export class CliDataGateway implements DataGateway {
     const args = ['data', command, 'bulk', '--file', real, '--sobject', sobject]
     if (externalId !== null) args.push('--external-id', externalId)
     args.push('--line-ending', 'LF', '--wait', '0', '--target-org', target)
-    const result = unwrap(await this.run<unknown>({ args, timeoutMs: DATA_TIMEOUTS.ingestStart }))
+    const result = unwrap(await this.run<unknown>({ args, timeoutMs: DATA_TIMEOUTS.ingestStart, class: 'batch' }))
     return { jobId: jobIdOf(result, `data ${command} bulk`) }
   }
 
@@ -401,7 +459,7 @@ export class CliDataGateway implements DataGateway {
     }
     const res = await this.run<unknown>({
       args: ['data', INGEST_COMMAND[input.op], 'resume', '--job-id', jobId, '--wait', String(INGEST_WAIT_MINUTES)],
-      timeoutMs: DATA_TIMEOUTS.ingestWait,
+      timeoutMs: DATA_TIMEOUTS.ingestWait, class: 'batch',
     })
     if (res.ok) return { done: true }
     if (isStillRunning(res.error)) return { done: false }
@@ -411,7 +469,7 @@ export class CliDataGateway implements DataGateway {
   }
 
   async ingestResults(input: { org: string; jobId: string; dir: string }): Promise<IngestResultFiles> {
-    const target = await this.knownOrg(input.org)
+    const { target } = await this.knownOrg(input.org)
     const jobId = assertJobId(input.jobId)
     const { ws, real } = await this.inWorkspace(input.dir)
     // `bulk results` writes into its working folder, which must exist (a missing cwd looks like a missing CLI).
@@ -421,7 +479,7 @@ export class CliDataGateway implements DataGateway {
 
     const res = await this.run<unknown>({
       args: ['data', 'bulk', 'results', '--job-id', jobId, '--target-org', target],
-      timeoutMs: DATA_TIMEOUTS.results,
+      timeoutMs: DATA_TIMEOUTS.results, class: 'batch',
       cwd: dir,
     })
     if (!res.ok) {
@@ -451,75 +509,144 @@ export class CliDataGateway implements DataGateway {
 
   /* ------------------------------------------------------------- checks */
 
+  /** `sf org list` through this gateway's runner: the loader of the shared Org_List. */
+  private readonly loadOrgList = () => readCliOrgList(this.run, DATA_TIMEOUTS.orgList)
+
+  /** The shared Org_List (org-metadata-cache R8.1). */
   private async orgs(): Promise<AuthorizedOrg[]> {
-    if (this.latestOrgs) return this.latestOrgs
-    return this.refreshOrgs()
+    return (await getOrgList(this.loadOrgList, { service: this.orgDetails, timeoutMs: DATA_TIMEOUTS.orgList })).value
   }
 
-  private async refreshOrgs(): Promise<AuthorizedOrg[]> {
-    const result = unwrap(await this.run<unknown>({ args: ['org', 'list'], timeoutMs: DATA_TIMEOUTS.orgList }))
-    this.latestOrgs = parseOrgList(result)
-    return this.latestOrgs
+  /** Checks `org` against the shared Org_List, refreshing it once if the org is not in it (R13.12, Req 4.2, R8.4). */
+  private async knownOrg(org: string): Promise<KnownOrgMatch> {
+    return resolveKnownOrg(org, this.loadOrgList, { service: this.orgDetails, timeoutMs: DATA_TIMEOUTS.orgList })
   }
 
-  /** Checks `org` against the latest org list, refreshing it once if the org is not in it (R13.12, Req 4.2). */
-  private async knownOrg(org: string): Promise<string> {
-    if (this.latestOrgs) {
-      try {
-        return assertKnownOrg(org, this.latestOrgs)
-      } catch (error) {
-        if (!(error instanceof UnknownOrgError)) throw error
+  private details(): OrgDetailService {
+    return this.orgDetails ?? getOrgDetailService()
+  }
+
+  /**
+   * One stored Org_Detail. A failed read with a Stored_Copy returns the copy
+   * when `options.detail` is given (routes, R3.8) and otherwise rethrows the
+   * gateway's own error, so internal callers keep their current errors; the
+   * copy itself is unchanged (R1.3, R4.4).
+   */
+  private async detail<K extends DetailKind>(
+    kind: K,
+    scope: string,
+    key: string,
+    load: Loader<K>,
+    options: GetOptions & { detail?: DetailCollector },
+  ): Promise<DetailValue[K]> {
+    const { detail: collector, ...get } = options
+    return (await readDetail(kind, () => this.details().get(kind, scope, key, load, get), collector)).value
+  }
+
+  /** The stored Object_List of the org, every object included (R4.1). */
+  private objectList(org: KnownOrgMatch, options: DetailReadOptions = {}): Promise<SObjectSummary[]> {
+    const { kind, scope, key } = detailKeys.objectList(org.username)
+    return this.detail(kind, scope, key, () => this.loadObjectList(org), { ...options, timeoutMs: DATA_TIMEOUTS.list })
+  }
+
+  /**
+   * Reads the Object_List with one describe-global call (R4.1). When the
+   * installed CLI has no `sf api request rest`, falls back to the per-object
+   * describes for the rest of the process.
+   */
+  private async loadObjectList(org: KnownOrgMatch): Promise<SObjectSummary[]> {
+    if (!describeGlobalMissing) {
+      const version = await this.apiVersion(org.username)
+      const res = await this.run<unknown>({
+        args: ['api', 'request', 'rest', `/services/data/v${version}/sobjects`, '--target-org', org.target],
+        timeoutMs: DATA_TIMEOUTS.list,
+        class: 'interactive',
+        rawJson: true,
+      })
+      if (res.ok) {
+        const error = restError(res.result)
+        if (error !== null) throw new OrgGatewayError(error)
+        return parsed(() => parseDescribeGlobal(res.result))
       }
+      if (!isNotACommand(res.error)) throw new OrgGatewayError(res.error)
+      markDescribeGlobalMissing()
     }
-    return assertKnownOrg(org, await this.refreshOrgs())
+    return this.describeEach(org)
   }
 
-  private fresh<T>(entry: Cached<T> | undefined): entry is Cached<T> {
-    return entry !== undefined && this.now() - entry.at < DESCRIBE_CACHE_TTL_MS
+  /** The org's `instanceApiVersion` from the Org_List, else DESCRIBE_GLOBAL_API_VERSION. */
+  private async apiVersion(username: string): Promise<string> {
+    const version = (await this.orgs()).find((o) => o.username === username)?.instanceApiVersion
+    return typeof version === 'string' && API_VERSION_PATTERN.test(version) ? version : DESCRIBE_GLOBAL_API_VERSION
   }
 
-  /** `sf sobject list --sobject all` for `target`, cached. */
-  private async objectNames(target: string): Promise<string[]> {
-    const cached = this.objectLists.get(target)
-    if (this.fresh(cached)) return cached.value
+  /**
+   * The fallback Object_List: `sf sobject list`, then one describe of each
+   * candidate as a batch command (CLI_Runner R6). Objects the user cannot
+   * describe and excluded objects are left out.
+   */
+  private async describeEach(org: KnownOrgMatch): Promise<SObjectSummary[]> {
     const result = unwrap(
-      await this.run<unknown>({ args: ['sobject', 'list', '--sobject', 'all', '--target-org', target], timeoutMs: DATA_TIMEOUTS.list }),
+      await this.run<unknown>({
+        args: ['sobject', 'list', '--sobject', 'all', '--target-org', org.target],
+        timeoutMs: DATA_TIMEOUTS.list,
+        class: 'interactive',
+      }),
     )
-    const names = parsed(() => parseSObjectList(result))
-    this.objectLists.set(target, { value: names, at: this.now() })
-    return names
+    const names = parsed(() => parseSObjectList(result)).filter((name) => !isExcludedObject(name))
+    const summaries = await mapLimit(names, DESCRIBE_PARALLELISM, async (name) => {
+      try {
+        // No merge: this list is being read, and each summary goes into it.
+        return (await this.describeObject(org, name, { cls: 'batch', merge: false })).summary
+      } catch (error) {
+        // Some objects cannot be described by every user; leave them out of the list.
+        if (error instanceof OrgGatewayError && error.error.kind === 'command_failed') return null
+        throw error
+      }
+    })
+    return summaries.filter((s): s is SObjectSummary => s !== null)
   }
 
-  /** The org's spelling of `sobject` when it is in the org's object list (R13.10). Refreshes the list once. */
-  private async knownObject(target: string, sobject: string): Promise<string> {
+  /** The org's spelling of `sobject` when it is in the org's Object_List (R13.10). Refreshes a stored list once. */
+  private async knownObject(org: KnownOrgMatch, sobject: string): Promise<string> {
     if (typeof sobject !== 'string' || !isApiName(sobject)) {
       throw new InvalidGatewayArgumentError('sobject', 'Not a valid object API name.')
     }
     const lower = sobject.toLowerCase()
-    const find = (names: string[]) => names.find((n) => n.toLowerCase() === lower)
-    let found = find(await this.objectNames(target))
-    if (found === undefined) {
-      this.objectLists.delete(target)
-      found = find(await this.objectNames(target))
-    }
+    const find = (list: SObjectSummary[]) => list.find((s) => s.name.toLowerCase() === lower)?.name
+    const { kind, scope, key } = detailKeys.objectList(org.username)
+    const hadCopy = (await this.details().peek(kind, scope, key)) !== null
+    let found = find(await this.objectList(org))
+    if (found === undefined && hadCopy) found = find(await this.objectList(org, { refresh: true }))
     if (found === undefined) throw new InvalidGatewayArgumentError('sobject', `The object "${sobject}" is not in the org.`)
     return found
   }
 
-  /** `sf sobject describe` of a name already checked against the object list, cached. */
-  private async describeObject(target: string, sobject: string): Promise<{ summary: SObjectSummary; fields: FieldInfo[] }> {
-    const key = `${target}\u0000${sobject}`
-    const cached = this.describes.get(key)
-    if (this.fresh(cached)) return cached.value
-    const result = unwrap(
-      await this.run<unknown>({
-        args: ['sobject', 'describe', '--sobject', sobject, '--target-org', target],
-        timeoutMs: DATA_TIMEOUTS.describe,
-      }),
-    )
-    const value = parsed(() => ({ summary: parseSObjectSummary(result), fields: parseFieldDescribe(result) }))
-    this.describes.set(key, { value, at: this.now() })
-    return value
+  /**
+   * The stored Object_Describe of a name already checked against the
+   * Object_List. Each describe read from the org updates the object's flags
+   * in the stored Object_List (R4.5), unless `merge` is false.
+   */
+  private describeObject(
+    org: KnownOrgMatch,
+    sobject: string,
+    opts: { cls?: CommandClass; merge?: boolean; read?: DetailReadOptions } = {},
+  ): Promise<ObjectDescribe> {
+    const load = async (): Promise<ObjectDescribe> => {
+      const result = unwrap(
+        await this.run<unknown>({
+          args: ['sobject', 'describe', '--sobject', sobject, '--target-org', org.target],
+          timeoutMs: DATA_TIMEOUTS.describe,
+          class: opts.cls ?? 'interactive',
+        }),
+      )
+      const value = parsed(() => ({ summary: parseSObjectSummary(result), fields: parseFieldDescribe(result) }))
+      // A failed merge leaves the list as it was; it never fails the describe.
+      if (opts.merge !== false) await this.details().mergeObjectFlags(org.username, value.summary).catch(() => undefined)
+      return value
+    }
+    const { kind, scope, key } = detailKeys.objectDescribe(org.username, sobject)
+    return this.detail(kind, scope, key, load, { ...opts.read, timeoutMs: DATA_TIMEOUTS.describe })
   }
 
   /**
@@ -528,14 +655,14 @@ export class CliDataGateway implements DataGateway {
    * the object is in the org, every field is in the describe (R13.10), and
    * the condition passes the SOQL_Filter guard (R13.11).
    */
-  private async checkedQuery(target: string, query: string, kind: 'export' | 'count'): Promise<string> {
+  private async checkedQuery(org: KnownOrgMatch, query: string, kind: 'export' | 'count'): Promise<string> {
     const invalid = (message: string) => new InvalidGatewayArgumentError('query', message)
     if (typeof query !== 'string') throw invalid('The query must be text.')
     const match = (kind === 'export' ? EXPORT_QUERY : COUNT_QUERY).exec(query)
     if (!match) throw invalid('The query is not in the form the Data_Migrator builds.')
 
-    const object = await this.knownObject(target, kind === 'export' ? match[2] : match[1])
-    const { fields } = await this.describeObject(target, object)
+    const object = await this.knownObject(org, kind === 'export' ? match[2] : match[1])
+    const { fields } = await this.describeObject(org, object)
     const described = { name: object, fields }
     const condition = (kind === 'export' ? match[3] : match[2]) ?? null
     const limit = kind === 'export' && match[4] !== undefined ? Number(match[4]) : null

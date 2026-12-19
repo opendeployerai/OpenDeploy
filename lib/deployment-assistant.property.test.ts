@@ -4,7 +4,7 @@ import path from 'node:path'
 import fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { clearChangeCacheForTests } from './changes/finder'
+import { setOrgDetailServiceForTests } from './org-details/service'
 import { createAssistantActions, createDeploymentAssistant } from './deployment-assistant'
 import { createDeploymentService, type DeploymentService } from './deployments/service'
 import { createOrgRegistry } from './environments/registry'
@@ -69,7 +69,7 @@ let registry: ReturnType<typeof createOrgRegistry>
 let startCalls: string[]
 
 beforeEach(async () => {
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   storage = new MemoryStorage({ now })
   setStorageForTests(storage)
   const gateway = new SampleOrgGateway({ now: () => clockMs })
@@ -88,7 +88,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   setOrgGatewayForTests(null)
   resetStorageForTests()
   await rm(dataDir, { recursive: true, force: true })

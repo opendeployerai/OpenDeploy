@@ -20,7 +20,7 @@ import { comparedFields as describedComparedFields, type FieldInfo, type FieldSe
 import type { JobWaiter, WaitOutcome } from './executor'
 import { buildExportQuery, type DescribedObject } from './filter'
 import { canonicalDateTime, canonicalNumber } from './fingerprint'
-import type { DataGateway } from './gateway'
+import { LIVE_READ, type DataGateway } from './gateway'
 import { matchQuerySpec } from './lookups'
 import type {
   ComparisonCategory,
@@ -294,7 +294,8 @@ async function planObjects(
     const key = `${org}\u0000${object.toLowerCase()}`
     let fields = describes.get(key)
     if (!fields) {
-      fields = await gateway.describe(org, object)
+      // Comparison prepare reads describes from the orgs, not stored copies (org-metadata-cache R5.1).
+      fields = await gateway.describe(org, object, LIVE_READ)
       describes.set(key, fields)
     }
     return { name: object, fields }

@@ -313,7 +313,7 @@ export function createProjectRegistry(deps: ProjectRegistryDeps = {}): ProjectRe
           ? await generateSampleProject(target, name)
           : await run<unknown>({
               args: ['project', 'generate', '--name', name, '--output-dir', parent.root],
-              timeoutMs: PROJECT_GENERATE_TIMEOUT_MS,
+              timeoutMs: PROJECT_GENERATE_TIMEOUT_MS, class: 'batch',
             })
       if (!generated.ok) {
         return { ok: false, reason: 'cli_error', error: generated.error, message: generated.error.message }

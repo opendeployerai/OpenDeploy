@@ -12,8 +12,9 @@ import {
   SampleOrgGateway,
 } from '../salesforce/sample-gateway'
 import { createStagingProject, stagingRoot } from '../salesforce/staging'
-import type { Deployment, Environment, TestLevel } from '../storage'
+import type { Deployment, Environment, OrgDetailKind, SelectedChange, TestLevel } from '../storage'
 import { MemoryStorage } from '../storage/memory'
+import { createOrgDetailService } from '../org-details/service'
 import {
   createJobMonitor,
   MAX_REPORT_FAILURES,
@@ -213,6 +214,90 @@ describe('final status (Req 10.6, 10.7, 10.9, 10.12)', () => {
     expect(stored?.status).toBe('canceled')
     expect(stored?.progress?.some((step) => step.state === 'canceled')).toBe(true)
     expect(existsSync(stagingDir(deployment.id))).toBe(false)
+  })
+})
+
+describe('stored org details after a deployment (org-metadata-cache R9.1, R9.2)', () => {
+  const READ_AT = '2026-05-04T11:59:00.000Z'
+
+  function change(id: string): SelectedChange {
+    const [type, name] = id.split(':')
+    return { id, type, name, modifiedBy: 'Ada', lastModified: READ_AT, kind: 'changed' }
+  }
+
+  async function deploymentOf(ids: string[]): Promise<Deployment> {
+    const deployment = await draft(sandbox)
+    await storage.deployments.saveSelection(deployment.id, ids.map(change), 'hash')
+    await storage.deployments.queue(deployment.id)
+    await storage.deployments.markRunning(deployment.id, new Date(clockMs).toISOString())
+    await storage.deployments.recordJob(deployment.id, 'deploy', jobId('deploy'))
+    return (await storage.deployments.get(deployment.id))!
+  }
+
+  const rows: [OrgDetailKind, string, string][] = []
+  async function store(kind: OrgDetailKind, scope: string, key = '') {
+    rows.push([kind, scope, key])
+    await storage.orgDetails.put({ mode: 'sample', kind, scope, key, payload: '[]', readAt: READ_AT, staleAt: null })
+  }
+  const staleAt = async (kind: OrgDetailKind, scope: string, key = '') =>
+    (await storage.orgDetails.get('sample', kind, scope, key))?.staleAt ?? null
+
+  function monitorWithDetails() {
+    const orgDetails = createOrgDetailService({ store: storage.orgDetails, mode: () => 'sample', now: () => new Date(clockMs) })
+    return createJobMonitor(deps({ orgDetails: () => orgDetails }))
+  }
+
+  beforeEach(async () => {
+    rows.length = 0
+    for (const scope of [sandbox.username, source.username]) {
+      await store('change_listing', scope, '7')
+      await store('change_listing', scope, '30')
+      await store('object_list', scope)
+      for (const object of ['Account', 'Invoice__c', 'Contact']) await store('object_describe', scope, object)
+    }
+  })
+
+  it("marks the target's Change_Listing, Object_List, and deployed objects' describes stale on success", async () => {
+    await deploymentOf(['CustomField:Account.Tier__c', 'CustomObject:Invoice__c', 'ApexClass:Billing'])
+    clockMs += SAMPLE_RUN_DURATION_MS
+    await monitorWithDetails().tick()
+
+    const target = sandbox.username
+    const stale = new Set([
+      `change_listing|${target}|7`,
+      `change_listing|${target}|30`,
+      `object_list|${target}|`,
+      `object_describe|${target}|Account`,
+      `object_describe|${target}|Invoice__c`,
+    ])
+    for (const [kind, scope, key] of rows) {
+      const at = await staleAt(kind, scope, key)
+      if (stale.has(`${kind}|${scope}|${key}`)) expect(at, `${kind} ${scope} ${key}`).not.toBeNull()
+      else expect(at, `${kind} ${scope} ${key}`).toBeNull()
+    }
+  })
+
+  it('leaves stored details alone when the deployment fails', async () => {
+    await deploymentOf(['CustomObject:Invoice__c'])
+    gateway.override_ = { status: 'Failed', numberComponentErrors: 1 }
+    await monitorWithDetails().tick()
+
+    for (const [kind, scope, key] of rows) expect(await staleAt(kind, scope, key)).toBeNull()
+  })
+
+  it('still records the success when the store cannot be written', async () => {
+    const deployment = await deploymentOf(['CustomObject:Invoice__c'])
+    clockMs += SAMPLE_RUN_DURATION_MS
+    const broken = createOrgDetailService({
+      store: Object.assign(Object.create(storage.orgDetails) as typeof storage.orgDetails, {
+        markStale: async () => {
+          throw new Error('disk full')
+        },
+      }),
+      mode: () => 'sample',
+    })
+    await createJobMonitor(deps({ orgDetails: () => broken })).tick()
+    expect((await storage.deployments.get(deployment.id))?.status).toBe('succeeded')
   })
 })
 

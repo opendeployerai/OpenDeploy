@@ -1,14 +1,23 @@
+import { memoryOrgDetailService } from '../org-details/testing'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { UnknownOrgError } from '../salesforce/args'
 import { InvalidGatewayArgumentError } from '../salesforce/cli-gateway'
 import type { CliCommand, CliError, CliResult } from '../salesforce/cli-runner'
 import { OrgGatewayError } from '../salesforce/gateway'
-import { CliDataGateway, DATA_TIMEOUTS, isIngestFinished, isStillRunning } from './cli-data-gateway'
+import {
+  CliDataGateway,
+  DATA_TIMEOUTS,
+  DESCRIBE_GLOBAL_API_VERSION,
+  isIngestFinished,
+  isStillRunning,
+  resetDescribeGlobalSupportForTests,
+} from './cli-data-gateway'
+import { parseDescribeGlobal } from './describe'
 import { buildCountQuery, buildExportQuery } from './filter'
 import { migrationWorkspace, WorkspacePathError } from './workspace'
 
@@ -18,11 +27,26 @@ const JOB_ID = '7505g00000AbCdEFGH'
 /* ------------------------------------------------------------- fixtures */
 
 const ORG_LIST = {
-  nonScratchOrgs: [{ username: 'src@acme.example', alias: 'src', orgId: '00D000000000001' }],
+  nonScratchOrgs: [{ username: 'src@acme.example', alias: 'src', orgId: '00D000000000001', instanceApiVersion: '61.0' }],
   sandboxes: [{ username: 'tgt@acme.example.dev', alias: 'tgt', orgId: '00D000000000002', isSandbox: true }],
 }
 
 const SOBJECT_LIST = ['Account', 'Contact', 'User', 'AccountHistory', 'Broken__c']
+
+/** The describe-global body: the same objects and flags as SOBJECT_LIST and DESCRIBES. */
+const DESCRIBE_GLOBAL = {
+  encoding: 'UTF-8',
+  maxBatchSize: 200,
+  sobjects: [
+    { name: 'Account', label: 'Account', custom: false, createable: true, queryable: true },
+    { name: 'Contact', label: 'Contact', custom: false, createable: true, queryable: true },
+    { name: 'User', label: 'User', custom: false, createable: true, queryable: true },
+    { name: 'AccountHistory', label: 'Account History', custom: false, createable: false, queryable: true },
+    { name: 'Broken__c', label: 'Broken', custom: true, createable: true, queryable: true },
+  ],
+}
+
+const NOT_A_COMMAND = ' ›   Warning: api request rest is not a sf command.'
 
 const DESCRIBES: Record<string, unknown> = {
   Account: {
@@ -63,6 +87,7 @@ function fakeRunner(handler: Handler = () => undefined) {
     if (custom) return custom as CliResult<T>
     const a = command.args
     if (a[0] === 'org' && a[1] === 'list') return ok(ORG_LIST) as CliResult<T>
+    if (a[0] === 'api' && a[1] === 'request' && a[2] === 'rest') return ok(DESCRIBE_GLOBAL) as CliResult<T>
     if (a[0] === 'sobject' && a[1] === 'list') return ok(SOBJECT_LIST) as CliResult<T>
     if (a[0] === 'sobject' && a[1] === 'describe') {
       const name = a[a.indexOf('--sobject') + 1]
@@ -89,16 +114,24 @@ let dataDir: string
 
 beforeEach(async () => {
   dataDir = await mkdtemp(path.join(tmpdir(), 'od-cli-data-'))
+  resetDescribeGlobalSupportForTests()
 })
 
 afterEach(async () => {
   await rm(dataDir, { recursive: true, force: true })
+  resetDescribeGlobalSupportForTests()
+  vi.restoreAllMocks()
 })
 
-function gateway(handler?: Handler) {
+function gateway(handler?: Handler, orgDetails = memoryOrgDetailService()) {
   const fake = fakeRunner(handler)
-  return { gw: new CliDataGateway({ run: fake.run, dataDir }), calls: fake.calls }
+  return { gw: new CliDataGateway({ run: fake.run, dataDir, orgDetails }), calls: fake.calls, orgDetails }
 }
+
+const isRest = (c: CliCommand) => c.args[0] === 'api' && c.args[1] === 'request' && c.args[2] === 'rest'
+const isDescribe = (c: CliCommand) => c.args[0] === 'sobject' && c.args[1] === 'describe'
+const describedName = (c: CliCommand) => c.args[c.args.indexOf('--sobject') + 1]
+const orgCommands = (calls: CliCommand[]) => calls.filter((c) => !(c.args[0] === 'org' && c.args[1] === 'list'))
 
 const wsFile = (...parts: string[]) => path.join(migrationWorkspace(RUN_ID, dataDir).dir, ...parts)
 
@@ -118,18 +151,96 @@ describe('CliDataGateway: construction and orgs', () => {
 })
 
 describe('CliDataGateway: describe and list', () => {
-  it('lists describable objects with their flags, leaving out excluded and failing objects', async () => {
+  it('lists objects with one describe-global command and no describes, leaving out excluded objects (R4.1, R4.2)', async () => {
     const { gw, calls } = gateway()
+    const objects = await gw.listObjects('src')
+    expect(objects).toEqual([
+      { name: 'Account', label: 'Account', custom: false, createable: true, queryable: true },
+      { name: 'Contact', label: 'Contact', custom: false, createable: true, queryable: true },
+      { name: 'Broken__c', label: 'Broken', custom: true, createable: true, queryable: true },
+    ])
+    expect(orgCommands(calls)).toHaveLength(1)
+    const [rest] = orgCommands(calls)
+    expect(rest.args).toEqual(['api', 'request', 'rest', '/services/data/v61.0/sobjects', '--target-org', 'src'])
+    expect(rest).toMatchObject({ class: 'interactive', rawJson: true, timeoutMs: DATA_TIMEOUTS.list })
+
+    // The Stored_Copy serves the next list and the object check of a describe.
+    await gw.listObjects('src@acme.example')
+    await gw.describe('src', 'Account')
+    expect(orgCommands(calls).filter(isRest)).toHaveLength(1)
+    expect(orgCommands(calls).filter(isDescribe).map(describedName)).toEqual(['Account'])
+  })
+
+  it('uses DESCRIBE_GLOBAL_API_VERSION when the Org_List has no API version for the org', async () => {
+    const { gw, calls } = gateway()
+    await gw.listObjects('tgt')
+    expect(calls.find(isRest)?.args[3]).toBe(`/services/data/v${DESCRIBE_GLOBAL_API_VERSION}/sobjects`)
+  })
+
+  it('fails with bad_output on unparsable output and keeps the Stored_Copy (R4.4)', async () => {
+    let answer: CliResult<unknown> | undefined
+    const { gw } = gateway((c) => (isRest(c) ? answer : undefined))
+    const before = await gw.listObjects('src')
+
+    answer = fail({ kind: 'bad_output', name: 'SfBadOutput', message: 'The Salesforce CLI did not return JSON output: <html>' })
+    await expect(gw.listObjects('src', { refresh: true })).rejects.toMatchObject({
+      error: { kind: 'bad_output', message: 'The Salesforce CLI did not return JSON output: <html>' },
+    })
+    answer = ok({ unexpected: true })
+    await expect(gw.listObjects('src', { refresh: true })).rejects.toMatchObject({ error: { kind: 'bad_output' } })
+    answer = ok([{ errorCode: 'INVALID_SESSION_ID', message: 'Session expired or invalid' }])
+    await expect(gw.listObjects('src', { refresh: true })).rejects.toMatchObject({
+      error: { kind: 'command_failed', name: 'INVALID_SESSION_ID', message: 'Session expired or invalid' },
+    })
+
+    expect(await gw.listObjects('src')).toEqual(before)
+  })
+
+  it('falls back to per-object batch describes when `api request rest` is not a sf command, logging once', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { gw, calls } = gateway((c) => (isRest(c) ? fail({ message: NOT_A_COMMAND }) : undefined))
     const objects = await gw.listObjects('src')
     expect(objects).toEqual([
       { name: 'Account', label: 'Account', createable: true, queryable: true },
       { name: 'Contact', label: 'Contact', createable: true, queryable: true },
     ])
-    const described = calls.filter((c) => c.args[1] === 'describe').map((c) => c.args[c.args.indexOf('--sobject') + 1])
-    expect(described.sort()).toEqual(['Account', 'Broken__c', 'Contact'])
+    const describes = calls.filter(isDescribe)
+    expect(describes.map(describedName).sort()).toEqual(['Account', 'Broken__c', 'Contact'])
+    expect(describes.every((c) => c.class === 'batch')).toBe(true)
     const list = calls.find((c) => c.args[0] === 'sobject' && c.args[1] === 'list') as CliCommand
     expect(list.args).toEqual(['sobject', 'list', '--sobject', 'all', '--target-org', 'src'])
-    expect(list.timeoutMs).toBe(DATA_TIMEOUTS.list)
+
+    // The CLI stays marked as lacking the command: the next org skips it.
+    await gw.listObjects('tgt')
+    expect(calls.filter(isRest)).toHaveLength(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports other describe-global failures without falling back', async () => {
+    const { gw, calls } = gateway((c) => (isRest(c) ? fail({ name: 'INVALID_SESSION_ID', message: 'Session expired' }) : undefined))
+    await expect(gw.listObjects('src')).rejects.toMatchObject({ error: { name: 'INVALID_SESSION_ID' } })
+    expect(calls.some(isDescribe)).toBe(false)
+  })
+
+  it('updates the object flags in the stored Object_List after a describe (R4.5)', async () => {
+    const stale = {
+      ...DESCRIBE_GLOBAL,
+      sobjects: DESCRIBE_GLOBAL.sobjects.map((o) => (o.name === 'Account' ? { ...o, queryable: false, createable: false } : o)),
+    }
+    const { gw } = gateway((c) => (isRest(c) ? ok(stale) : undefined))
+    expect((await gw.listObjects('src')).find((o) => o.name === 'Account')).toMatchObject({ queryable: false, createable: false })
+    await gw.describe('src', 'Account')
+    expect((await gw.listObjects('src')).find((o) => o.name === 'Account')).toMatchObject({ queryable: true, createable: true })
+  })
+
+  it('stores describes and reads again only on refresh', async () => {
+    const { gw, calls } = gateway()
+    await gw.describe('src', 'Account')
+    await gw.describe('src', 'Account')
+    expect(calls.filter(isDescribe)).toHaveLength(1)
+    await gw.describe('src', 'Account', { refresh: true })
+    expect(calls.filter(isDescribe)).toHaveLength(2)
+    expect(calls.filter(isDescribe).every((c) => c.class === 'interactive')).toBe(true)
   })
 
   it('describes an object in the org and parses its fields', async () => {
@@ -317,6 +428,31 @@ describe('CliDataGateway: ingest jobs', () => {
     answer = ok({ processedRecords: 1, successFilePath: '../../../escape.csv' })
     await expect(gw.ingestResults({ org: 'tgt', jobId: JOB_ID, dir: wsFile('results') })).rejects.toBeInstanceOf(WorkspacePathError)
     await expect(gw.ingestResults({ org: 'tgt', jobId: JOB_ID, dir: dataDir })).rejects.toBeInstanceOf(WorkspacePathError)
+  })
+})
+
+describe('parseDescribeGlobal', () => {
+  it('keeps name, label, and flags (custom only when reported), dropping invalid names and duplicates', () => {
+    expect(
+      parseDescribeGlobal({
+        sobjects: [
+          { name: 'Account', label: 'Account', custom: false, createable: true, queryable: true },
+          { name: 'Account', label: 'Again', createable: false, queryable: false },
+          { name: 'Bad Name', label: 'x' },
+          { name: 'Thing__c', createable: 'true' },
+          { name: 'Widget__c', label: 'Widget', custom: 'true', queryable: true },
+          'not an object',
+        ],
+      }),
+    ).toEqual([
+      { name: 'Account', label: 'Account', custom: false, createable: true, queryable: true },
+      { name: 'Thing__c', label: 'Thing__c', createable: true, queryable: false },
+      { name: 'Widget__c', label: 'Widget', custom: true, createable: false, queryable: true },
+    ])
+  })
+
+  it('throws for a body without an object list', () => {
+    for (const raw of [null, [], {}, { sobjects: 'x' }]) expect(() => parseDescribeGlobal(raw)).toThrow(/no object list/)
   })
 })
 

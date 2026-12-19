@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createOrgRegistry } from '../environments/registry'
 import { OrgGatewayError, type AuthorizedOrg } from '../salesforce/gateway'
 import { createMemoryCancellationStore, SampleOrgGateway } from '../salesforce/sample-gateway'
@@ -333,6 +333,54 @@ describe('deleteScratchOrgs', () => {
     await storage.devHubs.set('sample', 'gone-hub@example.com')
     const result = await service.deleteScratchOrgs([TEAMMATE], USER)
     expect(result).toMatchObject({ ok: false, error: { code: 'devhub_unavailable' } })
+  })
+})
+
+describe('stored details after scratch org changes (org-metadata-cache R8.3, R9.3)', () => {
+  const staleAt = async (kind: 'dev_hub_quota' | 'scratch_org_list') =>
+    (await storage.orgDetails.get('sample', kind, SAMPLE_DEV_HUB_USERNAME, ''))?.staleAt ?? null
+
+  /** Stores a fresh Dev_Hub_Quota and Scratch_Org_List, as the Orgs screen does. */
+  async function storeDevHubDetails() {
+    await designate()
+    await service.getDevHub()
+    expect(await staleAt('dev_hub_quota')).toBeNull()
+    expect(await staleAt('scratch_org_list')).toBeNull()
+  }
+
+  it('marks the quota and scratch org list stale when a creation starts', async () => {
+    await storeDevHubDetails()
+    expect((await service.createScratchOrg({ alias: 'feature' }, USER)).ok).toBe(true)
+    expect(await staleAt('dev_hub_quota')).not.toBeNull()
+    expect(await staleAt('scratch_org_list')).not.toBeNull()
+  })
+
+  it('marks the quota stale and refreshes the Org_List and scratch org list after a deletion', async () => {
+    putSimulatedOrg(scratchOrg(SCRATCH, { alias: 'feature' }))
+    await storeDevHubDetails()
+    const before = (await storage.orgDetails.get('sample', 'org_list', '', ''))?.readAt
+    clock += 1_000
+
+    const result = await service.deleteScratchOrgs(['feature'], USER)
+    expect(result.ok && result.value[0].ok).toBe(true)
+    expect(await staleAt('dev_hub_quota')).not.toBeNull()
+    const orgList = await storage.orgDetails.get('sample', 'org_list', '', '')
+    expect(orgList?.readAt).not.toBe(before)
+    expect(orgList?.readAt).toBe(new Date(clock).toISOString())
+    // The records were read again, so the very next list no longer shows the deleted org.
+    const records = await storage.orgDetails.get('sample', 'scratch_org_list', SAMPLE_DEV_HUB_USERNAME, '')
+    expect(records).toMatchObject({ readAt: new Date(clock).toISOString(), staleAt: null })
+    const view = await service.getDevHub()
+    expect(view.scratchOrgs?.ok && view.scratchOrgs.value.map((row) => row.username)).not.toContain(SCRATCH)
+  })
+
+  it('marks the scratch org list stale with the quota when the monitor invalidates it', async () => {
+    await storeDevHubDetails()
+    service.invalidateQuota(SAMPLE_DEV_HUB_USERNAME)
+    await vi.waitFor(async () => {
+      expect(await staleAt('scratch_org_list')).not.toBeNull()
+      expect(await staleAt('dev_hub_quota')).not.toBeNull()
+    })
   })
 })
 

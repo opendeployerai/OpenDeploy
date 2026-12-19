@@ -11,7 +11,8 @@ import os from 'node:os'
 import path from 'node:path'
 import fc from 'fast-check'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { clearChangeCacheForTests, listChanges, resolveSelection } from '@/lib/changes/finder'
+import { listChanges, resolveSelection } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { selectTestLevel } from '@/lib/deployments/run-gate'
 import { createDeploymentService, type DeploymentService } from '@/lib/deployments/service'
@@ -61,7 +62,7 @@ function value<T>(result: ToolCallResult): T {
 
 beforeEach(async () => {
   clock = START
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   clearComparisonsForTests()
   dataDir = await mkdtemp(path.join(os.tmpdir(), 'opendeploy-mcp-validate-level-'))
   process.env.OPENDEPLOY_ORG_SOURCE = 'sample'

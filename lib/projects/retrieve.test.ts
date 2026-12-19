@@ -1,10 +1,11 @@
+import { memoryOrgDetailService } from '../org-details/testing'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resetConfigForTests } from '@/lib/config'
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { createOrgRegistry } from '@/lib/environments/registry'
 import {
   OrgGatewayError,
@@ -100,7 +101,7 @@ async function startAndWait(svc: ProjectRetrieveService, input: Parameters<Proje
 
 beforeEach(async () => {
   clockMs = Date.parse('2026-05-04T12:00:00.000Z')
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   storage = new MemoryStorage({ now })
   setStorageForTests(storage)
   gateway = new FlakyGateway({ now: () => clockMs })
@@ -338,7 +339,7 @@ describe('Project_Retrieve with the CLI gateway', () => {
       instanceUrl: null,
       mode: 'cli',
     })
-    const gw = new CliOrgGateway({ stagingRoot: stagingRoot(dataDir) })
+    const gw = new CliOrgGateway({ stagingRoot: stagingRoot(dataDir), orgDetails: memoryOrgDetailService() })
     return { svc: service({ gateway: gw, mode: 'cli' }), cliProject, env }
   }
 

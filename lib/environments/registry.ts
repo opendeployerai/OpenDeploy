@@ -9,6 +9,9 @@
  */
 
 import { getConfig } from '../config'
+import { detailMeta, type DetailCollector, type DetailMeta } from '../org-details/detail-meta'
+import { getOrgList } from '../org-details/org-list'
+import { createOrgDetailService, getOrgDetailService, type OrgDetailService } from '../org-details/service'
 import { getOrgGateway, type AuthorizedOrg, type OrgGateway } from '../salesforce'
 import {
   getStorage,
@@ -22,9 +25,6 @@ import {
 
 /** Longest Environment label allowed (Req 6.3). */
 export const LABEL_MAX_LENGTH = 40
-
-/** How long a `sf org list` result is reused (design: 30 seconds). */
-export const ORG_LIST_CACHE_MS = 30_000
 
 /** The `connectedStatus` value the CLI reports for a usable org. */
 const CONNECTED = 'Connected'
@@ -156,6 +156,15 @@ export type OrgsWithStatus = {
   environments: EnvironmentWithStatus[]
   /** When `sf org list` was last read (ISO 8601). */
   fetchedAt: string
+  /** The Org_List's Read_Time and refresh state (org-metadata-cache R2.4). Always set by the registry. */
+  detail?: DetailMeta
+}
+
+export type ListOrgsOptions = {
+  /** Read `sf org list` regardless of the Stored_Copy's age. */
+  refresh?: boolean
+  /** Records the Org_List envelope and returns the Stored_Copy when a read fails (R3.8, R7.1). */
+  detail?: DetailCollector
 }
 
 export type RegistryErrorCode =
@@ -174,8 +183,10 @@ export type OrgRegistryDeps = {
   gateway?: () => Promise<OrgGateway>
   /** Which mode's Environments to use. Defaults to `config.orgSource`. */
   mode?: () => OrgSourceMode
-  /** Clock in milliseconds, for the org list cache. */
+  /** Clock in milliseconds, for the Org_List's Read_Time and freshness. */
   now?: () => number
+  /** Where the Org_List is stored. See `createOrgRegistry` for the default. */
+  orgDetails?: () => OrgDetailService
 }
 
 export type OrgRegistry = ReturnType<typeof createOrgRegistry>
@@ -188,17 +199,35 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
   const storage = deps.storage ?? getStorage
   const gateway = deps.gateway ?? getOrgGateway
   const mode = deps.mode ?? (() => getConfig().orgSource)
-  const now = deps.now ?? Date.now
+  // With injected storage, mode, or clock (tests and the sample seeding), the
+  // Org_List lives in that storage under that mode and clock; otherwise it is
+  // the process-wide service every consumer shares (org-metadata-cache R8.1).
+  const injected = deps.storage !== undefined || deps.mode !== undefined || deps.now !== undefined
+  const orgDetails =
+    deps.orgDetails ??
+    (injected
+      ? (() => {
+          const service = createOrgDetailService({
+            store: () => storage().orgDetails,
+            mode,
+            now: deps.now ? () => new Date(deps.now!()) : undefined,
+          })
+          return () => service
+        })()
+      : getOrgDetailService)
 
-  let cache: { orgs: AuthorizedOrg[]; fetchedAt: number } | null = null
-
-  /** `sf org list`, reused for 30 seconds unless `refresh` is set. Failures are not cached. */
-  async function listOrgs(options: { refresh?: boolean } = {}): Promise<{ orgs: AuthorizedOrg[]; fetchedAt: number }> {
-    const at = now()
-    if (!options.refresh && cache && at - cache.fetchedAt < ORG_LIST_CACHE_MS) return cache
-    const orgs = await (await gateway()).listOrgs()
-    cache = { orgs, fetchedAt: at }
-    return cache
+  /**
+   * The shared Org_List: the Stored_Copy while it is fresh, the stale copy
+   * with a Background_Refresh, and `sf org list` when missing or on `refresh`.
+   * `fetchedAt` is the copy's Read_Time in milliseconds.
+   */
+  async function listOrgs(options: ListOrgsOptions = {}): Promise<{ orgs: AuthorizedOrg[]; fetchedAt: number; detail: DetailMeta }> {
+    const listed = await getOrgList(async () => (await gateway()).listOrgs(), {
+      refresh: options.refresh,
+      service: orgDetails(),
+      detail: options.detail,
+    })
+    return { orgs: listed.value, fetchedAt: Date.parse(listed.readAt), detail: detailMeta(listed) }
   }
 
   /** Active Environments of the current mode, in pipeline order. */
@@ -218,8 +247,8 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
     listOrgs,
 
     /** Every Authorized_Org with its type, status, and saved Environment (Req 6.1). */
-    async listOrgsWithStatus(options: { refresh?: boolean } = {}): Promise<OrgsWithStatus> {
-      const [{ orgs, fetchedAt }, environments] = await Promise.all([listOrgs(options), activeEnvironments()])
+    async listOrgsWithStatus(options: ListOrgsOptions = {}): Promise<OrgsWithStatus> {
+      const [{ orgs, fetchedAt, detail }, environments] = await Promise.all([listOrgs(options), activeEnvironments()])
       const byUsername = new Map(environments.map((env) => [env.username, env]))
       return {
         orgs: orgs.map((org) => ({
@@ -235,11 +264,12 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
         })),
         environments: environments.map((env) => ({ ...env, availability: availability(env, orgs) })),
         fetchedAt: new Date(fetchedAt).toISOString(),
+        detail,
       }
     },
 
     /** Active Environments in pipeline order with their availability. */
-    async listEnvironments(options: { refresh?: boolean } = {}): Promise<EnvironmentWithStatus[]> {
+    async listEnvironments(options: ListOrgsOptions = {}): Promise<EnvironmentWithStatus[]> {
       const [{ orgs }, environments] = await Promise.all([listOrgs(options), activeEnvironments()])
       return environments.map((env) => ({ ...env, availability: availability(env, orgs) }))
     },
@@ -344,11 +374,6 @@ export function createOrgRegistry(deps: OrgRegistryDeps = {}) {
       await storage().accessLevels.remove('environment', id)
       return { ok: true, value: null }
     },
-
-    /** Test hook: forget the cached org list. */
-    clearCache(): void {
-      cache = null
-    },
   }
 }
 
@@ -386,7 +411,7 @@ export function resetOrgRegistryForTests(): void {
   delete holder[REGISTRY_KEY]
 }
 
-export function listOrgsWithStatus(options: { refresh?: boolean } = {}): Promise<OrgsWithStatus> {
+export function listOrgsWithStatus(options: ListOrgsOptions = {}): Promise<OrgsWithStatus> {
   return getOrgRegistry().listOrgsWithStatus(options)
 }
 

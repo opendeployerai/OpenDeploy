@@ -26,6 +26,7 @@ import type { CliCommand, CliResult } from './cli-runner'
 import { compareChanges, COULD_NOT_COMPARE_LABEL } from './compare'
 import { setOrgGatewayForTests } from './index'
 import { parsePackageXml } from './manifest'
+import { memoryOrgDetailService } from '../org-details/testing'
 
 const SOURCE = 'source@example.com'
 const TARGET = 'target@example.com'
@@ -166,7 +167,7 @@ afterEach(async () => {
   await rm(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
-const windowsGateway = () => new CliOrgGateway({ stagingRoot, platform: 'win32', sfLocation: WINDOWS_SF })
+const windowsGateway = () => new CliOrgGateway({ stagingRoot, platform: 'win32', sfLocation: WINDOWS_SF, orgDetails: memoryOrgDetailService() })
 
 describe('Feature: compare-retrieve-errors, compareChanges with 800 Changes on the Windows budget', () => {
   it('retrieves both sides through a manifest and compares every Change', async () => {
@@ -245,7 +246,7 @@ describe('Feature: compare-retrieve-errors, change source route with a CLI that 
     storage = new MemoryStorage()
     setStorageForTests(storage)
     // The route's default staging folder is `<dataDir>/staging`, the same `stagingRoot`.
-    setOrgGatewayForTests(new CliOrgGateway({ stagingRoot, sfLocation: WINDOWS_SF }))
+    setOrgGatewayForTests(new CliOrgGateway({ stagingRoot, sfLocation: WINDOWS_SF, orgDetails: memoryOrgDetailService() }))
   })
 
   afterEach(() => {

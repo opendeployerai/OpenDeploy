@@ -12,7 +12,7 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setApprovalRecheckHook } from '@/lib/approvals/hooks'
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { createJobMonitor } from '@/lib/deployments/job-monitor'
 import { resetOrgRegistryForTests } from '@/lib/environments/registry'
@@ -113,7 +113,7 @@ beforeEach(async () => {
   resetConfigForTests()
   resetOrgRegistryForTests()
   resetMcpServicesForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   storage = new MemoryStorage()
   setStorageForTests(storage)
   gateway = new SampleOrgGateway()
@@ -126,7 +126,7 @@ afterEach(async () => {
   setOrgGatewayForTests(null)
   resetStorageForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   for (const [key, value] of Object.entries(previousEnv)) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value

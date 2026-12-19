@@ -10,7 +10,17 @@
  * re-export them as part of the `DataGateway` contract.
  */
 
-export type SObjectSummary = { name: string; label: string; createable: boolean; queryable: boolean }
+export type SObjectSummary = {
+  name: string
+  label: string
+  /**
+   * Whether the object is custom (org-metadata-cache R4.1). Absent when the
+   * CLI output did not report it, and on Object_Lists stored before it was kept.
+   */
+  custom?: boolean
+  createable: boolean
+  queryable: boolean
+}
 
 export type FieldInfo = {
   name: string
@@ -49,6 +59,25 @@ function bool(value: unknown): boolean {
   return value === true || value === 'true'
 }
 
+/** A reported flag, or null when the output does not carry it. */
+function optionalBool(value: unknown): boolean | null {
+  if (value === true || value === 'true') return true
+  if (value === false || value === 'false') return false
+  return null
+}
+
+/** The object-level fields of a describe-global entry or a describe result. */
+function summaryOf(name: string, raw: JsonRecord): SObjectSummary {
+  const custom = optionalBool(raw.custom)
+  return {
+    name,
+    label: str(raw.label) ?? name,
+    ...(custom === null ? {} : { custom }),
+    createable: bool(raw.createable),
+    queryable: bool(raw.queryable),
+  }
+}
+
 /** Salesforce object and field API names: a letter, then letters, digits, and underscores. */
 const API_NAME = /^[A-Za-z][A-Za-z0-9_]*$/
 
@@ -73,17 +102,34 @@ export function parseSObjectList(result: unknown): string[] {
   return [...seen]
 }
 
+/**
+ * The Object_List from a describe-global response, the body of
+ * `sf api request rest /services/data/vXX.X/sobjects` (org-metadata-cache
+ * R4.1): `{ sobjects: [{ name, label, custom, createable, queryable, ... }] }`.
+ * Entries without a valid API name are dropped and duplicates removed (first
+ * wins), as `parseSObjectList` does. The `custom` flag is kept when the entry
+ * reports it.
+ */
+export function parseDescribeGlobal(raw: unknown): SObjectSummary[] {
+  if (!isRecord(raw) || !Array.isArray(raw.sobjects)) {
+    throw new DescribeParseError('The describe-global response has no object list.')
+  }
+  const byName = new Map<string, SObjectSummary>()
+  for (const entry of raw.sobjects) {
+    if (!isRecord(entry)) continue
+    const name = str(entry.name)
+    if (!name || !isApiName(name) || byName.has(name)) continue
+    byName.set(name, summaryOf(name, entry))
+  }
+  return [...byName.values()]
+}
+
 /** The object-level flags from `sf sobject describe --json`. */
 export function parseSObjectSummary(result: unknown): SObjectSummary {
   if (!isRecord(result)) throw new DescribeParseError('`sf sobject describe` returned an unexpected result.')
   const name = str(result.name)
   if (!name || !isApiName(name)) throw new DescribeParseError('`sf sobject describe` returned no object name.')
-  return {
-    name,
-    label: str(result.label) ?? name,
-    createable: bool(result.createable),
-    queryable: bool(result.queryable),
-  }
+  return summaryOf(name, result)
 }
 
 /**

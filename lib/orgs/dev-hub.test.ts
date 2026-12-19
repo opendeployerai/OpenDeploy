@@ -1,14 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AuthorizedOrg } from '../salesforce/gateway'
 import type { Environment, ManagedScratchOrg } from '../storage/types'
-import {
-  createQuotaCache,
-  creationGate,
-  isExpiringSoon,
-  joinScratchOrgs,
-  quotaView,
-  QUOTA_CACHE_TTL_MS,
-} from './dev-hub'
+import { creationGate, isExpiringSoon, joinScratchOrgs, quotaView } from './dev-hub'
 import type { ActiveScratchOrgRecord, ScratchQuota } from './gateway'
 
 const quota = (active: number, daily: number): ScratchQuota => ({
@@ -36,111 +29,6 @@ describe('creationGate', () => {
     const both = creationGate(quota(0, 0))
     expect(both).toMatchObject({ allowed: false, exhausted: ['active', 'daily'] })
     if (!both.allowed) expect(both.message).toBe('The Dev Hub has reached its active scratch org limit and its daily scratch org limit.')
-  })
-})
-
-describe('quota cache', () => {
-  function setup() {
-    let clock = 1_000_000
-    const reads: string[] = []
-    let next = quota(10, 20)
-    const cache = createQuotaCache({
-      now: () => clock,
-      read: async (hub) => {
-        reads.push(hub)
-        return next
-      },
-    })
-    return {
-      cache,
-      reads,
-      advance: (ms: number) => (clock += ms),
-      setNext: (q: ScratchQuota) => (next = q),
-    }
-  }
-
-  it('reuses a result younger than 60 seconds without reading again (R4.3)', async () => {
-    const { cache, reads, advance, setNext } = setup()
-    const first = await cache.get('hub@example.com')
-    setNext(quota(1, 1))
-    advance(QUOTA_CACHE_TTL_MS - 1)
-    const second = await cache.get('hub@example.com')
-    expect(reads).toHaveLength(1)
-    expect(second).toBe(first)
-    expect(second.quota.active.remaining).toBe(10)
-  })
-
-  it('reads again once 60 seconds have passed', async () => {
-    const { cache, reads, advance, setNext } = setup()
-    await cache.get('hub@example.com')
-    setNext(quota(3, 4))
-    advance(QUOTA_CACHE_TTL_MS)
-    const again = await cache.get('hub@example.com')
-    expect(reads).toHaveLength(2)
-    expect(again.quota.active.remaining).toBe(3)
-  })
-
-  it('reads again on refresh (R4.4)', async () => {
-    const { cache, reads, setNext } = setup()
-    await cache.get('hub@example.com')
-    setNext(quota(2, 2))
-    const refreshed = await cache.get('hub@example.com', { refresh: true })
-    expect(reads).toHaveLength(2)
-    expect(refreshed.quota.daily.remaining).toBe(2)
-    await cache.get('hub@example.com')
-    expect(reads).toHaveLength(2)
-  })
-
-  it('discards the stored result on invalidate (R4.5)', async () => {
-    const { cache, reads } = setup()
-    await cache.get('hub@example.com')
-    await cache.get('other@example.com')
-    cache.invalidate('HUB@example.com')
-    await cache.get('hub@example.com')
-    await cache.get('other@example.com')
-    expect(reads).toEqual(['hub@example.com', 'other@example.com', 'hub@example.com'])
-    cache.invalidate()
-    await cache.get('other@example.com')
-    expect(reads).toHaveLength(4)
-  })
-
-  it('does not store a read that was in flight when invalidated', async () => {
-    let clock = 0
-    let release: (q: ScratchQuota) => void = () => {}
-    let calls = 0
-    const cache = createQuotaCache({
-      now: () => clock,
-      read: () => {
-        calls += 1
-        return calls === 1 ? new Promise<ScratchQuota>((r) => (release = r)) : Promise.resolve(quota(7, 7))
-      },
-    })
-    const pending = cache.get('hub')
-    cache.invalidate('hub')
-    release(quota(9, 9))
-    await pending
-    clock += 1
-    const fresh = await cache.get('hub')
-    expect(calls).toBe(2)
-    expect(fresh.quota.active.remaining).toBe(7)
-  })
-
-  it('shares one read between concurrent misses and does not store failures', async () => {
-    let calls = 0
-    let fail = true
-    const cache = createQuotaCache({
-      now: () => 0,
-      read: async () => {
-        calls += 1
-        if (fail) throw new Error('limits failed')
-        return quota(5, 5)
-      },
-    })
-    await expect(Promise.all([cache.get('hub'), cache.get('hub')])).rejects.toThrow('limits failed')
-    expect(calls).toBe(1)
-    fail = false
-    await expect(cache.get('hub')).resolves.toMatchObject({ quota: quota(5, 5) })
-    expect(calls).toBe(2)
   })
 })
 

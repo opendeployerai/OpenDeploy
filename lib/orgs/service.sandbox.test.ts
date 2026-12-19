@@ -128,9 +128,21 @@ describe('listSandboxes', () => {
   it('shows the authorized username and Environment of a sandbox', async () => {
     const username = await readySandbox('Feat1')
     const env = await saveEnvironment(username, 'Feature sandbox')
-    const result = await service.listSandboxes(PROD)
-    const row = result.ok ? result.value.find((r) => r.name === 'Feat1') : null
-    expect(row).toMatchObject({ username, environmentId: env.id, status: 'Completed' })
+    // createSandbox stored the Sandbox_List read before the creation; mark it
+    // stale so the next reads refresh it in the background (org-metadata-cache R2.2).
+    await storage.orgDetails.markStale('sample', 'sandbox_list', PROD, null, new Date(clock).toISOString())
+    await vi.waitFor(async () => {
+      const result = await service.listSandboxes(PROD)
+      const row = result.ok ? result.value.find((r) => r.name === 'Feat1') : null
+      expect(row).toMatchObject({ username, environmentId: env.id, status: 'Completed' })
+    })
+  })
+
+  it('stores the Sandbox_List and reuses it while it is fresh (org-metadata-cache R1.1, R2.1)', async () => {
+    expect((await service.listSandboxes(PROD)).ok).toBe(true)
+    expect((await service.listSandboxes(PROD)).ok).toBe(true)
+    expect(gateway.calls.filter((call) => call.startsWith('list'))).toEqual([`list ${PROD}`])
+    expect(await storage.orgDetails.get('sample', 'sandbox_list', PROD, '')).not.toBeNull()
   })
 
   it('requires a production org', async () => {
@@ -338,5 +350,40 @@ describe('deleteSandbox', () => {
       errorMessage: 'Salesforce refused the deletion.',
     })
     expect((await storage.environments.get(env.id))?.removedAt).toBeNull()
+  })
+})
+
+describe('stored Sandbox_List after sandbox changes (org-metadata-cache R9.4)', () => {
+  const staleAt = async () => (await storage.orgDetails.get('sample', 'sandbox_list', PROD, ''))?.staleAt ?? null
+
+  /** Stores a fresh Sandbox_List of the Production_Org. */
+  async function freshList() {
+    await storage.orgDetails.markStale('sample', 'sandbox_list', PROD, null, new Date(clock).toISOString())
+    clock += 1_000
+    expect((await service.listSandboxes(PROD)).ok).toBe(true)
+    await vi.waitFor(async () => expect(await staleAt()).toBeNull())
+  }
+
+  it('marks the list stale when a creation starts', async () => {
+    expect((await service.listSandboxes(PROD)).ok).toBe(true)
+    expect(await staleAt()).toBeNull()
+    expect((await service.createSandbox(createInput())).ok).toBe(true)
+    expect(await staleAt()).not.toBeNull()
+  })
+
+  it('marks the list stale when a refresh starts and when a deletion finishes', async () => {
+    const username = await readySandbox('Feat1')
+    await freshList()
+    expect((await service.refreshSandbox({ productionOrg: PROD, name: 'Feat1', typedName: 'Feat1' })).ok).toBe(true)
+    expect(await staleAt()).not.toBeNull()
+
+    const [refresh] = await storage.orgOperations.listActive('sample')
+    await storage.orgOperations.update(refresh.id, { status: 'succeeded' })
+    await freshList()
+    const deleted = await service.deleteSandbox({ productionOrg: PROD, name: 'Feat1', typedName: 'Feat1' })
+    expect(deleted.ok).toBe(true)
+    await Promise.all(tasks)
+    expect(gateway.calls).toContain(`delete ${username}`)
+    expect(await staleAt()).not.toBeNull()
   })
 })

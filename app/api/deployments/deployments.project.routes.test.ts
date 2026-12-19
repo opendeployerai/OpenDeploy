@@ -9,7 +9,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { productionBlocker } from '@/lib/deployments/review-view'
 import { resetOrgRegistryForTests } from '@/lib/environments/registry'
@@ -89,7 +89,7 @@ beforeEach(async () => {
   process.env.OPENDEPLOY_DATA_DIR = dataDir
   resetConfigForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   storage = new MemoryStorage()
   setStorageForTests(storage)
   setOrgGatewayForTests(new SampleOrgGateway())
@@ -118,7 +118,7 @@ afterEach(async () => {
   resetOrgGatewayForTests()
   resetStorageForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   for (const [key, value] of Object.entries(previousEnv)) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value

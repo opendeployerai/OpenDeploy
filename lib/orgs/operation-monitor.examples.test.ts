@@ -100,6 +100,7 @@ let gateway: FakeGateway
 let saved: { username: string; label: string }[]
 let orgListRefreshes: number
 let quotaInvalidations: (string | undefined)[]
+let sandboxInvalidations: string[]
 let pushes: { projectId: string; org: string }[]
 
 function monitor(extra: Partial<OrgOperationMonitorDeps> = {}) {
@@ -110,6 +111,9 @@ function monitor(extra: Partial<OrgOperationMonitorDeps> = {}) {
       ({
         invalidateQuota: (devHub?: string) => {
           quotaInvalidations.push(devHub)
+        },
+        invalidateSandboxList: (productionOrg: string) => {
+          sandboxInvalidations.push(productionOrg)
         },
         push: async (input: { projectId: string; org: string }) => {
           pushes.push(input)
@@ -173,6 +177,7 @@ beforeEach(() => {
   saved = []
   orgListRefreshes = 0
   quotaInvalidations = []
+  sandboxInvalidations = []
   pushes = []
 })
 
@@ -349,7 +354,9 @@ describe('sandbox_create and sandbox_refresh transitions', () => {
     expect(row.status).toBe('succeeded')
     expect(row.result).toEqual({ username: 'prod@example.com.dev', environmentId: 'env-1', environmentError: null })
     expect(saved).toEqual([{ username: 'prod@example.com.dev', label: 'Dev sandbox' }])
+    // Sandbox authorization refreshes the Org_List (org-metadata-cache R8.3) and marks the Sandbox_List stale (R9.4).
     expect(orgListRefreshes).toBe(1)
+    expect(sandboxInvalidations).toEqual([PROD])
   })
 
   it('sandbox_refresh: Completed resumes the sandbox without saving an Environment (R11.4)', async () => {
@@ -361,6 +368,8 @@ describe('sandbox_create and sandbox_refresh transitions', () => {
     expect(row.status).toBe('succeeded')
     expect(row.result).toEqual({ username: 'prod@example.com.dev', environmentId: null, environmentError: null })
     expect(saved).toEqual([])
+    expect(orgListRefreshes).toBe(1)
+    expect(sandboxInvalidations).toEqual([PROD])
   })
 
   it.each([
@@ -375,6 +384,7 @@ describe('sandbox_create and sandbox_refresh transitions', () => {
     expect(row.status).toBe('failed')
     expect(row.errorMessage).toContain(status)
     expect(gateway.calls.some((c) => c.startsWith('resumeSandbox'))).toBe(false)
+    expect(sandboxInvalidations).toEqual([PROD])
   })
 
   it('a missing SandboxProcess counts as a failed read', async () => {

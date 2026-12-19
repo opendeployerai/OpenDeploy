@@ -1,10 +1,10 @@
 /**
  * Pure Dev Hub rules: the Scratch_Org_Quota view and creation gate, the
- * 60 second quota cache, the "expiring soon" rule, and the join that builds
- * the Scratch orgs table (design "OrgLifecycleService", Properties 11 to 13).
+ * "expiring soon" rule, and the join that builds the Scratch orgs table
+ * (design "OrgLifecycleService", Properties 11 to 13). The quota itself is
+ * stored as the `dev_hub_quota` Org_Detail (org-metadata-cache).
  *
- * No CLI imports. The quota cache takes its reader and clock as arguments, so
- * the service passes `gateway.readQuota` and tests pass a fake clock.
+ * No CLI imports.
  */
 
 import type { AuthorizedOrg } from '../salesforce/gateway'
@@ -53,80 +53,8 @@ export function creationGate(quota: ScratchQuota): CreationGate {
   return { allowed: false, exhausted, message }
 }
 
-// ---------------------------------------------------------------------------
-// Quota cache (R4.3, R4.4, R4.5)
-
-export const QUOTA_CACHE_TTL_MS = 60_000
-
-export type CachedQuota = { quota: ScratchQuota; readAt: number }
-
-export type QuotaCacheOptions = {
-  /** Reads the limits from the Dev Hub, normally `gateway.readQuota`. */
-  read: (devHub: string) => Promise<ScratchQuota>
-  /** Milliseconds since the epoch. Defaults to `Date.now`. */
-  now?: () => number
-  ttlMs?: number
-}
-
-export interface QuotaCache {
-  /**
-   * Returns the stored result when it is younger than the TTL and `refresh`
-   * is not set. Otherwise reads again. Concurrent misses share one read.
-   * Failed reads are not stored.
-   */
-  get(devHub: string, options?: { refresh?: boolean }): Promise<CachedQuota>
-  /** Discards the stored result for one Dev Hub, or for all when omitted. */
-  invalidate(devHub?: string): void
-}
-
-const key = (devHub: string) => devHub.toLowerCase()
-
-export function createQuotaCache(options: QuotaCacheOptions): QuotaCache {
-  const now = options.now ?? Date.now
-  const ttlMs = options.ttlMs ?? QUOTA_CACHE_TTL_MS
-  const entries = new Map<string, CachedQuota>()
-  const inFlight = new Map<string, { generation: number; promise: Promise<CachedQuota> }>()
-  // Bumped on invalidate so a read that started earlier cannot store a stale result.
-  const generations = new Map<string, number>()
-  const generationOf = (k: string) => generations.get(k) ?? 0
-
-  return {
-    get(devHub, opts) {
-      const k = key(devHub)
-      const t = now()
-      const entry = entries.get(k)
-      if (!opts?.refresh && entry && t - entry.readAt < ttlMs && t >= entry.readAt) {
-        return Promise.resolve(entry)
-      }
-      const generation = generationOf(k)
-      const pending = inFlight.get(k)
-      if (pending && pending.generation === generation && !opts?.refresh) return pending.promise
-
-      const promise = options.read(devHub).then(
-        (quota) => {
-          const result: CachedQuota = { quota, readAt: now() }
-          if (generationOf(k) === generation) entries.set(k, result)
-          if (inFlight.get(k)?.promise === promise) inFlight.delete(k)
-          return result
-        },
-        (error: unknown) => {
-          if (inFlight.get(k)?.promise === promise) inFlight.delete(k)
-          throw error
-        },
-      )
-      inFlight.set(k, { generation, promise })
-      return promise
-    },
-    invalidate(devHub) {
-      const keys = devHub === undefined ? [...new Set([...entries.keys(), ...inFlight.keys(), ...generations.keys()])] : [key(devHub)]
-      for (const k of keys) {
-        entries.delete(k)
-        inFlight.delete(k)
-        generations.set(k, generationOf(k) + 1)
-      }
-    },
-  }
-}
+/** Usernames compare without case. */
+const key = (username: string) => username.toLowerCase()
 
 // ---------------------------------------------------------------------------
 // Expiring soon (R5.4)

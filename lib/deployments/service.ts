@@ -358,7 +358,11 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
     return storage().environments.get(id)
   }
 
-  /** Availability of both Environments, from the (cached) `sf org list`. */
+  /**
+   * Availability of both Environments at validation or deployment start. The
+   * Org_List is read from the CLI, not the Stored_Copy, and the read replaces
+   * the copy (org-metadata-cache R5.2, R5.3).
+   */
   async function availabilities(
     deployment: Deployment,
   ): Promise<{ ok: true; source: Availability; target: Availability; sourceEnv: Environment | null; targetEnv: Environment | null } | Fail<'cli_error'>> {
@@ -373,7 +377,7 @@ export function createDeploymentService(deps: DeploymentServiceDeps = {}) {
     let orgs: AuthorizedOrg[] = []
     if (sourceEnv?.removedAt === null || targetEnv?.removedAt === null) {
       try {
-        orgs = (await registry().listOrgs()).orgs
+        orgs = (await registry().listOrgs({ refresh: true })).orgs
       } catch (error) {
         const cliError = toCliError(error)
         return { ok: false, reason: 'cli_error', error: cliError, message: cliError.message }

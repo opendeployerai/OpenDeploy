@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createOrgRegistry } from '../environments/registry'
 import { OrgGatewayError } from '../salesforce/gateway'
 import { createMemoryCancellationStore, SampleOrgGateway } from '../salesforce/sample-gateway'
@@ -181,23 +181,40 @@ describe('OrgLifecycleService: quota', () => {
     if (!result.ok) expect(result.error.code).toBe('devhub_missing')
   })
 
-  it('reuses the quota for 60 seconds and reads again on refresh or expiry (R4.3, R4.4)', async () => {
+  it('stores the quota as a dev_hub_quota detail and reads again on refresh (R4.3, R4.4; org-metadata-cache R2.1, R3.6)', async () => {
     await storage.devHubs.set('sample', SAMPLE_DEV_HUB_USERNAME)
-    expect((await service.readQuota()).ok).toBe(true)
+    const first = await service.readQuota()
+    expect(first.ok).toBe(true)
+    if (first.ok) expect(first.value.readAt).toBe(new Date(START).toISOString())
     expect((await service.readQuota()).ok).toBe(true)
     await service.getDevHub()
     expect(gateway.quotaReads).toBe(1)
-
-    expect((await service.readQuota({ refresh: true })).ok).toBe(true)
-    expect(gateway.quotaReads).toBe(2)
+    expect(await storage.orgDetails.get('sample', 'dev_hub_quota', SAMPLE_DEV_HUB_USERNAME, '')).not.toBeNull()
 
     clock += 60_000
-    await service.readQuota()
-    expect(gateway.quotaReads).toBe(3)
+    const refreshed = await service.readQuota({ refresh: true })
+    expect(gateway.quotaReads).toBe(2)
+    if (refreshed.ok) expect(refreshed.value.readAt).toBe(new Date(START + 60_000).toISOString())
+  })
 
-    service.invalidateQuota(SAMPLE_DEV_HUB_USERNAME)
+  it('returns a stale quota at once and refreshes it in the background (org-metadata-cache R2.2)', async () => {
+    await storage.devHubs.set('sample', SAMPLE_DEV_HUB_USERNAME)
     await service.readQuota()
-    expect(gateway.quotaReads).toBe(4)
+    clock += 5 * 60_000
+    const stale = await service.readQuota()
+    expect(stale.ok).toBe(true)
+    if (stale.ok) expect(stale.value.readAt).toBe(new Date(START).toISOString())
+    await vi.waitFor(() => expect(gateway.quotaReads).toBe(2))
+  })
+
+  it('marks the designated Dev Hub quota stale when invalidated without a Dev Hub (R4.5)', async () => {
+    await storage.devHubs.set('sample', SAMPLE_DEV_HUB_USERNAME)
+    await service.readQuota()
+    service.invalidateQuota()
+    await vi.waitFor(async () => {
+      const row = await storage.orgDetails.get('sample', 'dev_hub_quota', SAMPLE_DEV_HUB_USERNAME, '')
+      expect(row?.staleAt).not.toBeNull()
+    })
   })
 
   it('returns a quota failure as its own section and still lists scratch orgs (R4.7)', async () => {

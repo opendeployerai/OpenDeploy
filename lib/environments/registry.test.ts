@@ -9,9 +9,9 @@ import {
   classifyOrg,
   createOrgRegistry,
   loginCommandFor,
-  ORG_LIST_CACHE_MS,
   validateLabel,
 } from './registry'
+import { FRESHNESS_MS } from '../org-details/kinds'
 
 function org(overrides: Partial<AuthorizedOrg> = {}): AuthorizedOrg {
   return {
@@ -170,19 +170,33 @@ describe('createOrgRegistry', () => {
     ])
   })
 
-  it('reuses the org list for 30 seconds unless refreshed', async () => {
+  it('reuses the stored Org_List within its Freshness_Limit unless refreshed', async () => {
     const reg = registry()
-    await reg.listOrgsWithStatus()
-    clock += ORG_LIST_CACHE_MS - 1
+    const first = await reg.listOrgsWithStatus()
+    expect(first.fetchedAt).toBe(new Date(clock).toISOString())
+    clock += FRESHNESS_MS.org_list - 1
     await reg.listOrgsWithStatus()
     expect(gateway.calls).toBe(1)
 
     await reg.listOrgsWithStatus({ refresh: true })
     expect(gateway.calls).toBe(2)
 
-    clock += ORG_LIST_CACHE_MS
-    await reg.listOrgsWithStatus()
+    // A stale copy is returned at once while a Background_Refresh reads the list.
+    clock += FRESHNESS_MS.org_list
+    gateway.orgs = [org()]
+    const stale = await reg.listOrgsWithStatus()
+    expect(stale.orgs).toHaveLength(3)
+    await new Promise((resolve) => setTimeout(resolve, 0))
     expect(gateway.calls).toBe(3)
+    expect((await reg.listOrgsWithStatus()).orgs).toHaveLength(1)
+  })
+
+  it('stores the Org_List in the Detail_Store, where other registries on the same storage share it (R8.1, R8.2)', async () => {
+    await registry().listOrgsWithStatus()
+    const row = await storage.orgDetails.get('cli', 'org_list', '', '')
+    expect(row && JSON.parse(row.payload)).toHaveLength(3)
+    await registry().listOrgsWithStatus()
+    expect(gateway.calls).toBe(1)
   })
 
   it('saves the username, label, org type, and pipeline position', async () => {

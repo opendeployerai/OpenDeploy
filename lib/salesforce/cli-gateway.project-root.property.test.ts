@@ -23,6 +23,7 @@ import fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { CliCommand, CliResult } from './cli-runner'
 import { CliOrgGateway } from './cli-gateway'
+import { memoryOrgDetailService } from '../org-details/testing'
 
 type RetrieveObservation = {
   cwd: string | undefined
@@ -131,7 +132,7 @@ afterAll(async () => {
 })
 
 const windowsGateway = () =>
-  new CliOrgGateway({ stagingRoot, platform: 'win32' })
+  new CliOrgGateway({ stagingRoot, platform: 'win32', orgDetails: memoryOrgDetailService() })
 
 let run = 0
 

@@ -22,6 +22,7 @@ import type { SfLocation } from './cli-locate'
 import type { CliCommand, CliResult } from './cli-runner'
 import { CliOrgGateway } from './cli-gateway'
 import { COMMAND_LINE_BUDGET, commandLineLength } from './command-line'
+import { memoryOrgDetailService } from '../org-details/testing'
 
 const calls: CliCommand[] = []
 
@@ -147,7 +148,7 @@ describe('Feature: compare-retrieve-errors, Property 1: The command line stays w
   it('retrieve and retrieveToProject stay within the budget and use --manifest only when needed', async () => {
     await fc.assert(
       fc.asyncProperty(idsArb, locationArb, platformArb, async (ids, sfLocation, platform) => {
-        const gateway = new CliOrgGateway({ stagingRoot, platform, sfLocation })
+        const gateway = new CliOrgGateway({ stagingRoot, platform, sfLocation, orgDetails: memoryOrgDetailService() })
         const baseOf = (args: readonly string[]) => {
           expect(args.slice(0, 4)).toEqual(['project', 'retrieve', 'start', '--target-org'])
           return args.slice(0, 5)

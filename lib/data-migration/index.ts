@@ -24,8 +24,12 @@ const holder = globalThis as GatewayHolder
 
 async function createDataGateway(): Promise<DataGateway> {
   if (getConfig().orgSource === 'sample') {
-    const { SampleDataGateway } = await import('./sample-data-gateway')
-    return new SampleDataGateway()
+    const [{ SampleDataGateway }, { getOrgDetailService }] = await Promise.all([
+      import('./sample-data-gateway'),
+      import('../org-details/service'),
+    ])
+    // The process-wide service: its rows use mode 'sample' while config.orgSource is sample (R1.8, R10.4).
+    return new SampleDataGateway({ orgDetails: getOrgDetailService() })
   }
   const { CliDataGateway } = await import('./cli-data-gateway')
   return new CliDataGateway()

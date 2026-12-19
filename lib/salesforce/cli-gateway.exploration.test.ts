@@ -20,6 +20,7 @@ import fc from 'fast-check'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CliCommand, CliResult } from './cli-runner'
 import { CliOrgGateway } from './cli-gateway'
+import { memoryOrgDetailService } from '../org-details/testing'
 
 const calls: CliCommand[] = []
 
@@ -63,7 +64,7 @@ beforeEach(async () => {
 })
 
 const windowsGateway = () =>
-  new CliOrgGateway({ stagingRoot, platform: 'win32' })
+  new CliOrgGateway({ stagingRoot, platform: 'win32', orgDetails: memoryOrgDetailService() })
 
 function retrieveCall(): CliCommand {
   const call = calls.find((c) => c.args[0] === 'project' && c.args[1] === 'retrieve')

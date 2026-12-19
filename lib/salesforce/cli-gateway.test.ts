@@ -1,14 +1,15 @@
+import { FRESHNESS_MS } from '../org-details/kinds'
+import { memoryOrgDetailService } from '../org-details/testing'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetConfigForTests } from '@/lib/config'
 import { UnknownOrgError } from './args'
 import {
   CliOrgGateway,
   InvalidGatewayArgumentError,
-  NAMESPACE_CACHE_TTL_MS,
   ORG_NAMESPACE_QUERY,
   parseOrgList,
   SOURCE_MEMBER_QUERY,
@@ -81,7 +82,7 @@ afterAll(() => {
   resetSfLocationForTests()
 })
 
-const gateway = () => new CliOrgGateway({ stagingRoot: root })
+const gateway = () => new CliOrgGateway({ stagingRoot: root, orgDetails: memoryOrgDetailService() })
 
 describe('listOrgs', () => {
   it('flattens every group and deduplicates by username', async () => {
@@ -169,6 +170,19 @@ describe('parseOrgList', () => {
     })
     expect(org).toMatchObject({ isScratch: true, isExpired: true, expirationDate: '2026-01-02' })
   })
+
+  it('keeps the instanceApiVersion when the CLI reports a plain API version', () => {
+    const orgs = parseOrgList({
+      nonScratchOrgs: [
+        { username: 'a@example.com', instanceApiVersion: '62.0' },
+        { username: 'b@example.com' },
+        { username: 'c@example.com', instanceApiVersion: '62.0/../x' },
+      ],
+      devHubs: [{ username: 'b@example.com', instanceApiVersion: '61.0' }],
+    })
+    expect(orgs.map((o) => o.instanceApiVersion)).toEqual(['62.0', '61.0', undefined])
+    expect('instanceApiVersion' in orgs[2]).toBe(false)
+  })
 })
 
 describe('listChanges', () => {
@@ -236,10 +250,12 @@ describe('listChanges', () => {
       'org list metadata Flow': { fixture: 'list-metadata-flow.json', delayMs: 150 },
       'org list metadata': { json: { status: 0, result: [] }, delayMs: 150 },
     })
-    const gw = gateway()
+    const orgDetails = memoryOrgDetailService()
+    const gw = new CliOrgGateway({ stagingRoot: root, orgDetails })
     const listing = await gw.listChanges('acme-prod', { windowDays: 30, now: NOW })
 
     expect(listing.tracking).toBe(false)
+    expect((await orgDetails.peek('tracking_support', 'admin@acme.example', ''))?.value).toEqual({ supported: false })
     expect(listing.changes).toEqual([
       {
         id: 'ApexClass:AccountService',
@@ -274,12 +290,12 @@ describe('listChanges', () => {
     const maxInFlight = Math.max(...listings.map((a) => listings.filter((b) => b.start <= a.start && a.start < b.end).length))
     expect(maxInFlight).toBeLessThanOrEqual(3)
 
-    // The username of the same org shares the cached "untracked" result.
+    // The username of the same org shares the stored tracking_support detail.
     await gw.listChanges('admin@acme.example', { windowDays: 30, now: NOW })
     expect((await readLog()).filter((r) => r.argv.includes(SOURCE_MEMBER_QUERY))).toHaveLength(1)
   }, 30_000)
 
-  it('detects namespaces on SourceMember rows and reuses the org namespaces for 10 minutes', async () => {
+  it('detects namespaces on SourceMember rows and reuses the stored org namespaces while fresh', async () => {
     const row = (type: string, name: string) => ({
       MemberType: type,
       MemberName: name,
@@ -306,7 +322,8 @@ describe('listChanges', () => {
       },
     })
     let clock = 0
-    const gw = new CliOrgGateway({ stagingRoot: root, now: () => clock })
+    const orgDetails = memoryOrgDetailService({ now: () => new Date(clock) })
+    const gw = new CliOrgGateway({ stagingRoot: root, orgDetails })
     const listing = await gw.listChanges('acme-dev', { windowDays: 30, now: NOW })
 
     expect(listing.changes.map(({ id, namespace, displayName, installed }) => ({ id, namespace, displayName, installed }))).toEqual([
@@ -318,12 +335,16 @@ describe('listChanges', () => {
     expect(packageList?.argv).toEqual(['package', 'installed', 'list', '--target-org', 'acme-dev', '--json'])
 
     const lookups = async () => (await readLog()).filter((r) => r.argv[0] === 'package' || r.argv.includes(ORG_NAMESPACE_QUERY))
-    clock = NAMESPACE_CACHE_TTL_MS - 1
+    const stored = await orgDetails.peek('namespace_context', 'dev@acme.example.sandbox', '')
+    expect(stored?.value).toEqual({ installed: ['CHANNEL_ORDERS'], own: 'myns' })
+
+    clock = FRESHNESS_MS.namespace_context - 1
     await gw.listChanges('acme-dev', { windowDays: 30, now: NOW })
     expect(await lookups()).toHaveLength(2)
-    clock = NAMESPACE_CACHE_TTL_MS
+    // Stale: the stored copy is used and a Background_Refresh reads the namespaces again.
+    clock = FRESHNESS_MS.namespace_context
     await gw.listChanges('acme-dev', { windowDays: 30, now: NOW })
-    expect(await lookups()).toHaveLength(4)
+    await vi.waitFor(async () => expect(await lookups()).toHaveLength(4), { timeout: 10_000 })
   })
 
   it('reads namespacePrefix and manageableState from org list metadata when the namespace lookup fails', async () => {

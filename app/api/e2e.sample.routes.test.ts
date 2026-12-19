@@ -12,7 +12,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { createJobMonitor, POLL_INTERVAL_MS, type JobMonitor } from '@/lib/deployments/job-monitor'
 import { resetOrgRegistryForTests } from '@/lib/environments/registry'
@@ -200,7 +200,7 @@ beforeEach(async () => {
   process.env.PORT = String(PORT)
   resetConfigForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   stream.calls = []
 
   // Start from the real clock so storage timestamps and the fake clock agree.
@@ -223,7 +223,7 @@ afterEach(async () => {
   setOrgGatewayForTests(null)
   resetStorageForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   for (const [key, value] of Object.entries(previousEnv)) {
     if (value === undefined) delete process.env[key]
     else process.env[key] = value

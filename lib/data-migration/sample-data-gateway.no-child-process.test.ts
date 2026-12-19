@@ -1,7 +1,8 @@
 /**
  * Smoke test (R17.1): the sample DataGateway module graph never loads
  * `child_process` (under either the `node:child_process` or the bare
- * `child_process` specifier), the CLI_Runner, or the CLI gateways.
+ * `child_process` specifier), the CLI_Runner, or the CLI gateways, including
+ * the OrgDetailService path its describes go through (org-metadata-cache R10.4).
  *
  * Follows `lib/orgs/sample-gateway.no-child-process.test.ts`: each tracked
  * module is registered with vi.doMock, whose factory only runs when the module
@@ -51,6 +52,7 @@ function registerLoadTrackers() {
 }
 
 const SOURCE = 'sample-prod'
+const SOURCE_USERNAME = 'sample-prod@opendeploy.sample'
 
 let dir: string
 
@@ -90,13 +92,39 @@ describe('sample data gateway does not load child_process (R17.1)', () => {
     expect(loaded).toEqual(noneLoaded)
   })
 
-  it('getDataGateway() in sample mode loads no CLI modules', async () => {
+  it('getDataGateway() in sample mode loads no CLI modules and stores the sample Org_Details (org-metadata-cache R10.4)', async () => {
     vi.stubEnv('OPENDEPLOY_ORG_SOURCE', 'sample')
-    const { getDataGateway } = await import('./index')
-    const { SampleDataGateway } = await import('./sample-data-gateway')
-    const gateway = await getDataGateway()
-    expect(gateway).toBeInstanceOf(SampleDataGateway)
-    await exercise(gateway)
+    vi.stubEnv('OPENDEPLOY_DATA_DIR', dir)
+    const { resetConfigForTests } = await import('../config')
+    resetConfigForTests()
+    const { MemoryStorage } = await import('../storage/memory')
+    const { setStorageForTests, resetStorageForTests } = await import('../storage')
+    const { setOrgDetailServiceForTests } = await import('../org-details/service')
+    const { detailKeys } = await import('../org-details/kinds')
+    const storage = new MemoryStorage()
+    setStorageForTests(storage)
+    setOrgDetailServiceForTests()
+    try {
+      const { getDataGateway } = await import('./index')
+      const { SampleDataGateway } = await import('./sample-data-gateway')
+      const gateway = await getDataGateway()
+      expect(gateway).toBeInstanceOf(SampleDataGateway)
+      await exercise(gateway)
+
+      // Read through the process-wide OrgDetailService, under mode 'sample' only (R1.8).
+      for (const { kind, scope, key } of [
+        detailKeys.objectList(SOURCE_USERNAME),
+        detailKeys.objectDescribe(SOURCE_USERNAME, 'Account'),
+      ]) {
+        expect(await storage.orgDetails.get('sample', kind, scope, key)).not.toBeNull()
+        expect(await storage.orgDetails.get('cli', kind, scope, key)).toBeNull()
+      }
+    } finally {
+      resetStorageForTests()
+      setOrgDetailServiceForTests()
+      vi.unstubAllEnvs()
+      resetConfigForTests()
+    }
 
     expect(loaded).toEqual(noneLoaded)
   })

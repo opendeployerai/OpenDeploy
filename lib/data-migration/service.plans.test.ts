@@ -196,6 +196,29 @@ describe('savePlan', () => {
     expect(found.ok).toBe(true)
   })
 
+  it('reads every describe with awaitStale, including the fixed-id check (org-metadata-cache R5.4)', async () => {
+    const reads: Array<{ org: string; sobject: string; options: unknown }> = []
+    const gateway: DataGateway = Object.assign(Object.create(sample) as DataGateway, {
+      describe: (org: string, sobject: string, options?: unknown) => {
+        reads.push({ org, sobject, options })
+        return sample.describe(org, sobject)
+      },
+    })
+    const svc = createDataMigrationService({ storage: () => storage, gateway: async () => gateway, mode: () => 'sample' })
+    const userId = await sample.userId(TARGET, TARGET)
+    const saved = await svc.savePlan({
+      name: 'Stale',
+      sourceEnvId,
+      targetEnvId,
+      objects: [object('Contact', ['LastName', 'OwnerId'], { lookupRules: { OwnerId: { kind: 'fixed', targetId: userId } } })],
+    })
+    expect(saved.ok).toBe(true)
+    expect(reads.map((r) => `${r.org}:${r.sobject}`)).toEqual(
+      expect.arrayContaining([`${SOURCE}:Contact`, `${TARGET}:Contact`, `${TARGET}:User`]),
+    )
+    for (const read of reads) expect(read.options).toEqual({ awaitStale: true })
+  })
+
   it('rejects a lookup cycle that has no deferrable field and names it (R3.4)', async () => {
     // Make Account.ParentId required, so the self loop cannot be deferred.
     const gateway: DataGateway = Object.assign(Object.create(sample) as DataGateway, {

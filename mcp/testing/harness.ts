@@ -49,7 +49,7 @@ import { vi } from 'vitest'
 import * as approveRoute from '@/app/api/approvals/[id]/approve/route'
 import * as rejectRoute from '@/app/api/approvals/[id]/reject/route'
 import { setApprovalRecheckHook } from '@/lib/approvals/hooks'
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { createJobMonitor, POLL_INTERVAL_MS, type JobMonitor } from '@/lib/deployments/job-monitor'
 import { resetOrgRegistryForTests } from '@/lib/environments/registry'
@@ -172,7 +172,7 @@ async function isolate(prefix: string, storage: Storage, now: number): Promise<I
     resetOrgRegistryForTests()
     resetMcpServicesForTests()
     resetProcessChangeDetector()
-    clearChangeCacheForTests()
+    setOrgDetailServiceForTests()
     clearComparisonsForTests()
     clearRetrieveJobsForTests()
   }

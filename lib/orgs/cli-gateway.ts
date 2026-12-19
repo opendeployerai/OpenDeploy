@@ -5,8 +5,9 @@
  * - Every command runs through `runSf` (Req 14.1) with the argument builders
  *   from `./args` and the timeouts in `ORG_TIMEOUTS_MS` (Req 14.6).
  * - Every existing-org argument must equal the username or alias of an org in
- *   the latest `sf org list` (`assertKnownOrg`, Req 14.3). The list is read
- *   once and refreshed once when an org is missing from it. The login alias is
+ *   the shared Org_List (`resolveKnownOrg`, Req 14.3, org-metadata-cache R8):
+ *   the stored copy is used, and refreshed once when an org is missing from
+ *   it. The login alias is
  *   a new name and passes `validateOrgAlias` in the builder instead.
  * - CLI failures are thrown as `OrgGatewayError` with the CLI's (redacted)
  *   message (Req 1.14). Source_Conflicts and component errors of a push are
@@ -18,10 +19,12 @@
  */
 
 import path from 'node:path'
-import { assertKnownOrg, UnknownOrgError, type KnownOrg } from '../salesforce/args'
-import { parseOrgList } from '../salesforce/cli-gateway'
+import { detailKeys } from '../org-details/kinds'
+import { resolveKnownOrg, type KnownOrgMatch } from '../org-details/org-list'
+import { getOrgDetailService, type OrgDetailService } from '../org-details/service'
+import { readCliOrgList } from '../salesforce/cli-gateway'
 import { runSf, type CliCommand, type CliError, type CliResult } from '../salesforce/cli-runner'
-import { OrgGatewayError } from '../salesforce/gateway'
+import { OrgGatewayError, type AuthorizedOrg } from '../salesforce/gateway'
 import type { ComponentError } from '../storage/types'
 import {
   cleanExpiredArgs,
@@ -479,48 +482,48 @@ export function parseSandboxResume(result: unknown, productionUsername: string |
 // ---------------------------------------------------------------------------
 // Gateway
 
+/** Timeout of the gateway's own `sf org list` read. */
+const ORG_LIST_TIMEOUT_MS = 30_000
+
 export type RunSf = <T>(command: CliCommand) => Promise<CliResult<T>>
 
 export type CliLifecycleGatewayOptions = {
   /** Runs one `sf` command. Defaults to the CLI_Runner's `runSf`. */
   run?: RunSf
   /** Reads `sf org list`. Defaults to `org list` through `run`, parsed by `parseOrgList`. */
-  listOrgs?: () => Promise<KnownOrg[]>
+  listOrgs?: () => Promise<AuthorizedOrg[]>
+  /** Where the shared Org_List is stored. Defaults to `getOrgDetailService()`. */
+  orgDetails?: OrgDetailService
 }
 
 export class CliLifecycleGateway implements OrgLifecycleGateway {
   readonly mode = 'cli' as const
   private readonly run: RunSf
-  private readonly readOrgList: () => Promise<KnownOrg[]>
-  private latestOrgs: KnownOrg[] | null = null
+  private readonly readOrgList: () => Promise<AuthorizedOrg[]>
+  private readonly orgDetails: OrgDetailService | undefined
 
   constructor(options: CliLifecycleGatewayOptions = {}) {
     this.run = options.run ?? ((command) => runSf(command))
-    this.readOrgList =
-      options.listOrgs ??
-      (async () => parseOrgList(unwrap(await this.run<unknown>({ args: ['org', 'list'], timeoutMs: 30_000 }))))
+    this.readOrgList = options.listOrgs ?? (() => readCliOrgList(this.run, ORG_LIST_TIMEOUT_MS))
+    this.orgDetails = options.orgDetails
   }
 
-  private async refreshOrgs(): Promise<KnownOrg[]> {
-    this.latestOrgs = await this.readOrgList()
-    return this.latestOrgs
+  /**
+   * Commands that add or remove authorizations mark the shared Org_List
+   * stale, so the next read starts a refresh. Never throws.
+   */
+  private async forgetOrgs(): Promise<void> {
+    const { kind, scope, key } = detailKeys.orgList()
+    await (this.orgDetails ?? getOrgDetailService()).invalidate(kind, scope, key).catch(() => undefined)
   }
 
-  /** Commands that add or remove authorizations make the next check re-read `sf org list`. */
-  private forgetOrgs(): void {
-    this.latestOrgs = null
+  /** `org` checked against the shared Org_List, refreshing it once on a miss (Req 14.3, R8.4). */
+  private async resolveOrg(org: string): Promise<KnownOrgMatch> {
+    return resolveKnownOrg(org, this.readOrgList, { service: this.orgDetails, timeoutMs: ORG_LIST_TIMEOUT_MS })
   }
 
-  /** `org` when it is in the latest `sf org list`, refreshing the list once on a miss (Req 14.3). */
   private async knownOrg(org: string): Promise<string> {
-    if (this.latestOrgs) {
-      try {
-        return assertKnownOrg(org, this.latestOrgs)
-      } catch (error) {
-        if (!(error instanceof UnknownOrgError)) throw error
-      }
-    }
-    return assertKnownOrg(org, await this.refreshOrgs())
+    return (await this.resolveOrg(org)).target
   }
 
   private async exec<T>(command: CliCommand): Promise<T> {
@@ -530,71 +533,71 @@ export class CliLifecycleGateway implements OrgLifecycleGateway {
   async login(input: LoginInput): Promise<LoginResult> {
     const args = loginArgs({ alias: input.alias, instanceUrl: input.instanceUrl })
     try {
-      return parseLoginResult(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.login, signal: input.signal }))
+      return parseLoginResult(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.login, class: 'batch', signal: input.signal }))
     } finally {
-      this.forgetOrgs()
+      await this.forgetOrgs()
     }
   }
 
   async openOrg(org: string): Promise<void> {
     const target = await this.knownOrg(org)
     // The result holds a frontdoor URL with a session id; it is discarded (Req 5.7).
-    await this.exec({ args: openOrgArgs(target), timeoutMs: ORG_TIMEOUTS_MS.openOrg })
+    await this.exec({ args: openOrgArgs(target), timeoutMs: ORG_TIMEOUTS_MS.openOrg, class: 'interactive' })
   }
 
   async readQuota(devHub: string): Promise<ScratchQuota> {
     const hub = await this.knownOrg(devHub)
-    return parseQuota(await this.exec({ args: quotaArgs(hub), timeoutMs: ORG_TIMEOUTS_MS.quota }))
+    return parseQuota(await this.exec({ args: quotaArgs(hub), timeoutMs: ORG_TIMEOUTS_MS.quota, class: 'interactive' }))
   }
 
   async listActiveScratchOrgs(devHub: string): Promise<ActiveScratchOrgRecord[]> {
     const hub = await this.knownOrg(devHub)
     return parseActiveScratchOrgs(
-      await this.exec({ args: listScratchOrgsArgs(hub), timeoutMs: ORG_TIMEOUTS_MS.listScratchOrgs }),
+      await this.exec({ args: listScratchOrgsArgs(hub), timeoutMs: ORG_TIMEOUTS_MS.listScratchOrgs, class: 'interactive' }),
     )
   }
 
   async startScratchCreate(input: ScratchCreateInput): Promise<{ jobId: string }> {
     const hub = await this.knownOrg(input.devHub)
     const args = createScratchArgs({ ...input, devHub: hub })
-    return parseScratchCreate(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.createScratch }))
+    return parseScratchCreate(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.createScratch, class: 'batch' }))
   }
 
   async readScratchInfo(devHub: string, jobId: string): Promise<ScratchInfo> {
     const hub = await this.knownOrg(devHub)
     return parseScratchInfo(
-      await this.exec({ args: scratchStatusArgs(hub, jobId), timeoutMs: ORG_TIMEOUTS_MS.scratchStatus }),
+      await this.exec({ args: scratchStatusArgs(hub, jobId), timeoutMs: ORG_TIMEOUTS_MS.scratchStatus, class: 'interactive' }),
     )
   }
 
   async resumeScratch(jobId: string): Promise<ScratchOrgReady> {
     const args = resumeScratchArgs(jobId)
     try {
-      return parseScratchResume(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.resumeScratch }))
+      return parseScratchResume(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.resumeScratch, class: 'batch' }))
     } finally {
-      this.forgetOrgs()
+      await this.forgetOrgs()
     }
   }
 
   async deleteScratch(org: string): Promise<void> {
     const target = await this.knownOrg(org)
     try {
-      await this.exec({ args: deleteScratchArgs(target), timeoutMs: ORG_TIMEOUTS_MS.deleteScratch })
+      await this.exec({ args: deleteScratchArgs(target), timeoutMs: ORG_TIMEOUTS_MS.deleteScratch, class: 'batch' })
     } finally {
-      this.forgetOrgs()
+      await this.forgetOrgs()
     }
   }
 
   async deleteActiveScratchOrgRecord(devHub: string, recordId: string): Promise<void> {
     const hub = await this.knownOrg(devHub)
-    await this.exec({ args: deleteActiveScratchOrgRecordArgs(hub, recordId), timeoutMs: ORG_TIMEOUTS_MS.deleteRecord })
+    await this.exec({ args: deleteActiveScratchOrgRecordArgs(hub, recordId), timeoutMs: ORG_TIMEOUTS_MS.deleteRecord, class: 'batch' })
   }
 
   async cleanExpired(): Promise<void> {
     try {
-      await this.exec({ args: cleanExpiredArgs(), timeoutMs: ORG_TIMEOUTS_MS.cleanExpired })
+      await this.exec({ args: cleanExpiredArgs(), timeoutMs: ORG_TIMEOUTS_MS.cleanExpired, class: 'batch' })
     } finally {
-      this.forgetOrgs()
+      await this.forgetOrgs()
     }
   }
 
@@ -603,7 +606,7 @@ export class CliLifecycleGateway implements OrgLifecycleGateway {
     const target = await this.knownOrg(input.org)
     const res = await this.run<unknown>({
       args: pushArgs({ org: target, ignoreConflicts: input.ignoreConflicts }),
-      timeoutMs: ORG_TIMEOUTS_MS.push,
+      timeoutMs: ORG_TIMEOUTS_MS.push, class: 'batch',
       cwd: root,
       keepFailurePayload: true,
     })
@@ -624,7 +627,7 @@ export class CliLifecycleGateway implements OrgLifecycleGateway {
     const target = await this.knownOrg(input.org)
     const res = await this.run<unknown>({
       args: pullArgs({ org: target, ignoreConflicts: input.ignoreConflicts }),
-      timeoutMs: ORG_TIMEOUTS_MS.pull,
+      timeoutMs: ORG_TIMEOUTS_MS.pull, class: 'batch',
       cwd: root,
       keepFailurePayload: true,
     })
@@ -640,13 +643,13 @@ export class CliLifecycleGateway implements OrgLifecycleGateway {
   async startTests(input: TestRunInput): Promise<{ testRunId: string }> {
     const target = await this.knownOrg(input.org)
     const args = startTestsArgs({ ...input, org: target })
-    return parseTestRunStart(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.startTests }))
+    return parseTestRunStart(await this.exec({ args, timeoutMs: ORG_TIMEOUTS_MS.startTests, class: 'batch' }))
   }
 
   async readTestProgress(org: string, testRunId: string): Promise<TestRunProgress> {
     const target = await this.knownOrg(org)
     return parseTestProgress(
-      await this.exec({ args: testProgressArgs(target, testRunId), timeoutMs: ORG_TIMEOUTS_MS.testProgress }),
+      await this.exec({ args: testProgressArgs(target, testRunId), timeoutMs: ORG_TIMEOUTS_MS.testProgress, class: 'interactive' }),
     )
   }
 
@@ -654,7 +657,7 @@ export class CliLifecycleGateway implements OrgLifecycleGateway {
     const target = await this.knownOrg(org)
     const res = await this.run<unknown>({
       args: testResultArgs(target, testRunId),
-      timeoutMs: ORG_TIMEOUTS_MS.testResult,
+      timeoutMs: ORG_TIMEOUTS_MS.testResult, class: 'batch',
       keepFailurePayload: true,
     })
     if (res.ok) return parseTestResult(res.result)
@@ -668,51 +671,50 @@ export class CliLifecycleGateway implements OrgLifecycleGateway {
     const prod = await this.knownOrg(productionOrg)
     const args = listSandboxesArgs(prod)
     const [infos, processes] = await Promise.all([
-      this.exec({ args: args.infos, timeoutMs: ORG_TIMEOUTS_MS.listSandboxes }),
-      this.exec({ args: args.processes, timeoutMs: ORG_TIMEOUTS_MS.listSandboxes }),
+      this.exec({ args: args.infos, timeoutMs: ORG_TIMEOUTS_MS.listSandboxes, class: 'interactive' }),
+      this.exec({ args: args.processes, timeoutMs: ORG_TIMEOUTS_MS.listSandboxes, class: 'interactive' }),
     ])
     return { infos: parseSandboxInfos(infos), processes: parseSandboxProcesses(processes) }
   }
 
   async startSandboxCreate(input: SandboxCreateInput): Promise<void> {
     const prod = await this.knownOrg(input.productionOrg)
-    await this.exec({ args: createSandboxArgs({ ...input, productionOrg: prod }), timeoutMs: ORG_TIMEOUTS_MS.createSandbox })
+    await this.exec({ args: createSandboxArgs({ ...input, productionOrg: prod }), timeoutMs: ORG_TIMEOUTS_MS.createSandbox, class: 'batch' })
   }
 
   async startSandboxRefresh(input: SandboxRef): Promise<void> {
     const prod = await this.knownOrg(input.productionOrg)
     await this.exec({
       args: refreshSandboxArgs({ productionOrg: prod, name: input.name }),
-      timeoutMs: ORG_TIMEOUTS_MS.refreshSandbox,
+      timeoutMs: ORG_TIMEOUTS_MS.refreshSandbox, class: 'batch',
     })
   }
 
   async readSandboxProcess(productionOrg: string, name: string): Promise<SandboxProcessRecord | null> {
     const prod = await this.knownOrg(productionOrg)
-    const result = await this.exec({ args: sandboxStatusArgs(prod, name), timeoutMs: ORG_TIMEOUTS_MS.sandboxStatus })
+    const result = await this.exec({ args: sandboxStatusArgs(prod, name), timeoutMs: ORG_TIMEOUTS_MS.sandboxStatus, class: 'interactive' })
     return parseSandboxProcesses(result)[0] ?? null
   }
 
   async resumeSandbox(input: SandboxRef): Promise<{ username: string }> {
-    const prod = await this.knownOrg(input.productionOrg)
-    const productionUsername = this.latestOrgs?.find((o) => o.username === prod || o.alias === prod)?.username ?? null
+    const { target: prod, username: productionUsername } = await this.resolveOrg(input.productionOrg)
     try {
       const result = await this.exec({
         args: resumeSandboxArgs({ productionOrg: prod, name: input.name }),
-        timeoutMs: ORG_TIMEOUTS_MS.resumeSandbox,
+        timeoutMs: ORG_TIMEOUTS_MS.resumeSandbox, class: 'batch',
       })
       return parseSandboxResume(result, productionUsername, input.name)
     } finally {
-      this.forgetOrgs()
+      await this.forgetOrgs()
     }
   }
 
   async deleteSandbox(org: string): Promise<void> {
     const target = await this.knownOrg(org)
     try {
-      await this.exec({ args: deleteSandboxArgs(target), timeoutMs: ORG_TIMEOUTS_MS.deleteSandbox })
+      await this.exec({ args: deleteSandboxArgs(target), timeoutMs: ORG_TIMEOUTS_MS.deleteSandbox, class: 'batch' })
     } finally {
-      this.forgetOrgs()
+      await this.forgetOrgs()
     }
   }
 }

@@ -109,8 +109,12 @@ type TimerHandle = unknown
 export type OrgOperationMonitorDeps = {
   storage?: () => Storage
   gateway?: () => Promise<OrgLifecycleGateway>
-  /** The follow-up push (R6.15) and quota invalidation (R4.5). Defaults to `getOrgLifecycleService()`. */
-  service?: () => Pick<OrgLifecycleService, 'push' | 'invalidateQuota'>
+  /**
+   * The follow-up push (R6.15), quota and scratch org list invalidation (R4.5),
+   * and Sandbox_List invalidation (org-metadata-cache R9.4). Defaults to
+   * `getOrgLifecycleService()`.
+   */
+  service?: () => Pick<OrgLifecycleService, 'push' | 'invalidateQuota' | 'invalidateSandboxList'>
   /** Refreshes `sf org list` and saves Environments (R6.14, R10.9). Defaults to `getOrgRegistry()`. */
   registry?: () => Pick<OrgRegistry, 'listOrgs' | 'save'>
   /** Which mode's operations to poll. Defaults to `config.orgSource`. */
@@ -193,6 +197,15 @@ export function createOrgOperationMonitor(deps: OrgOperationMonitorDeps = {}): O
       service().invalidateQuota(devHub ?? undefined)
     } catch (error) {
       log('Could not discard the cached scratch org quota.', error)
+    }
+  }
+
+  function invalidateSandboxList(productionOrg: string | null): void {
+    if (!productionOrg) return
+    try {
+      service().invalidateSandboxList(productionOrg)
+    } catch (error) {
+      log('Could not mark the stored sandbox list stale.', error)
     }
   }
 
@@ -365,6 +378,7 @@ export function createOrgOperationMonitor(deps: OrgOperationMonitorDeps = {}): O
           progress,
           errorMessage: redactText(`The sandbox copy of ${name} ended with the status ${record.status}.`),
         },
+        after: async () => invalidateSandboxList(productionOrg),
       }
     }
     // R10.8, R11.4: authorize the sandbox. A failure here is a failed read.
@@ -378,6 +392,8 @@ export function createOrgOperationMonitor(deps: OrgOperationMonitorDeps = {}): O
     return {
       kind: 'final',
       patch: { status: 'succeeded', progress: { ...progress, copyProgress: 100 }, result: { username, ...environment } },
+      // R9.4: the creation or refresh finished.
+      after: async () => invalidateSandboxList(productionOrg),
     }
   }
 
@@ -413,6 +429,9 @@ export function createOrgOperationMonitor(deps: OrgOperationMonitorDeps = {}): O
         })
         if (op.kind === 'scratch_create') {
           invalidateQuota((op.params as Partial<ScratchCreateParams>).devHub ?? op.parentOrg)
+        }
+        if (op.kind === 'sandbox_create' || op.kind === 'sandbox_refresh') {
+          invalidateSandboxList((op.params as { productionOrg?: string }).productionOrg ?? op.parentOrg)
         }
         return
       }
@@ -450,6 +469,8 @@ export function createOrgOperationMonitor(deps: OrgOperationMonitorDeps = {}): O
       await storage().orgOperations.update(op.id, { status: 'failed', errorMessage: INTERRUPTED_MESSAGE })
       // R4.5: a scratch org deletion reached a Final_Status.
       if (op.kind === 'scratch_delete') invalidateQuota(op.parentOrg)
+      // R9.4: an interrupted deletion may have removed the sandbox.
+      if (op.kind === 'sandbox_delete') invalidateSandboxList(op.parentOrg)
       swept.push(op.id)
     }
     return swept

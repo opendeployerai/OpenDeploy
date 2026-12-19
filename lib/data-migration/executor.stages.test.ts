@@ -115,6 +115,22 @@ afterEach(async () => {
 })
 
 describe('Migration_Run stages', () => {
+  it('reads the describes of the prepare stage from the orgs, not stored copies (org-metadata-cache R5.1)', async () => {
+    const reads: Array<{ org: string; sobject: string; options: unknown }> = []
+    const gw = Object.assign(gateway(), {
+      describe: (org: string, sobject: string, options?: unknown) => {
+        reads.push({ org, sobject, options })
+        return sample.describe(org, sobject)
+      },
+    })
+    const run = await execute(await startRun(await setup()), executor(gw))
+    expect(run.status).toBe('succeeded')
+    expect(reads.map((r) => `${r.org}:${r.sobject}`)).toEqual(
+      expect.arrayContaining([`${SOURCE}:Contact`, `${TARGET}:Contact`, `${SOURCE}:Account`, `${TARGET}:Account`]),
+    )
+    for (const read of reads) expect(read.options).toEqual({ refresh: true })
+  })
+
   it('exports, loads in Load_Order, sets Deferred_Lookups, and keeps only errors/ at the end', async () => {
     const run = await execute(await startRun(await setup()))
 

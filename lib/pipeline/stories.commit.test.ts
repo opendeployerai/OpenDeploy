@@ -12,7 +12,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { createOrgRegistry } from '@/lib/environments/registry'
 import type { WorkingTreeStatus } from '@/lib/git/repo'
 import { runGit, setGitRootsResolver } from '@/lib/git/runner'
@@ -151,7 +151,7 @@ afterAll(async () => {
 beforeEach(async () => {
   storage = new MemoryStorage()
   lock = createInProcessProjectLock()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   const dataDir = path.join(base, `data-${++counter}`)
   await mkdir(dataDir)
   retrieveService = makeRetrieveService(dataDir)

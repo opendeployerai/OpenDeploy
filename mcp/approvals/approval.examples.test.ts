@@ -14,7 +14,8 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { setApprovalRecheckHook } from '../../lib/approvals/hooks'
-import { clearChangeCacheForTests, listChanges } from '../../lib/changes/finder'
+import { listChanges } from '../../lib/changes/finder'
+import { setOrgDetailServiceForTests } from '../../lib/org-details/service'
 import { createJobMonitor } from '../../lib/deployments/job-monitor'
 import { createDeploymentService, type DeploymentService } from '../../lib/deployments/service'
 import { createOrgRegistry } from '../../lib/environments/registry'
@@ -157,7 +158,7 @@ async function runOutcome(runId: string): Promise<{ status: string | undefined; 
 
 beforeEach(async () => {
   clockMs = Date.parse('2026-05-04T12:00:00.000Z')
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   storage = new MemoryStorage({ now })
   setStorageForTests(storage)
   gateway = new SampleOrgGateway({ now: () => clockMs })
@@ -225,7 +226,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   setApprovalRecheckHook(null)
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   setOrgGatewayForTests(null)
   resetStorageForTests()
   await rm(dataDir, { recursive: true, force: true })

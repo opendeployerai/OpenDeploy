@@ -11,7 +11,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { clearChangeCacheForTests, listChanges } from '../changes/finder'
+import { listChanges } from '../changes/finder'
+import { setOrgDetailServiceForTests } from '../org-details/service'
 import { createOrgRegistry } from '../environments/registry'
 import { setOrgTrackerForTests } from '../org-history/service'
 import type { OrgTracker } from '../org-history/tracker'
@@ -130,7 +131,7 @@ async function queuedTrackedDeployment() {
 
 beforeEach(async () => {
   clockMs = Date.parse('2026-05-04T12:00:00.000Z')
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   storage = new MemoryStorage({ now })
   setStorageForTests(storage)
   gateway = new RecordingGateway({ now: () => clockMs })
@@ -163,7 +164,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   setOrgTrackerForTests(null)
   setOrgGatewayForTests(null)
   resetStorageForTests()

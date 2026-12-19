@@ -108,7 +108,7 @@ import { fieldSelection, type FieldInfo } from './describe'
 import type { JobWaiter, WaitOutcome } from './executor'
 import { buildExportQuery } from './filter'
 import { exactFingerprint, normalizedFingerprint } from './fingerprint'
-import type { DataGateway, IngestOp, IngestResultFiles } from './gateway'
+import { LIVE_READ, type DataGateway, type IngestOp, type IngestResultFiles } from './gateway'
 import { classifyLookups, planCycleError, planLoadOrder, type Edge } from './graph'
 import { buildMatchMap, matchQuerySpec, type MatchMap, type MatchRecord } from './lookups'
 import type { RandomSource } from './masking'
@@ -683,8 +683,8 @@ async function buildPrepared(ctx: RunContext): Promise<PreparedRun> {
   const describes: PreparedRun['describes'] = {}
   for (const o of objects) {
     const [source, target] = await Promise.all([
-      gateway.describe(ctx.sourceOrg, o.object),
-      gateway.describe(ctx.targetOrg, o.object),
+      gateway.describe(ctx.sourceOrg, o.object, LIVE_READ),
+      gateway.describe(ctx.targetOrg, o.object, LIVE_READ),
     ])
     describes[o.object] = { source, target }
   }
@@ -717,7 +717,7 @@ async function buildPrepared(ctx: RunContext): Promise<PreparedRun> {
     const key = `${side}\u0000${object}`
     let fields = extraDescribes.get(key)
     if (!fields) {
-      fields = await gateway.describe(side === 'source' ? ctx.sourceOrg : ctx.targetOrg, object)
+      fields = await gateway.describe(side === 'source' ? ctx.sourceOrg : ctx.targetOrg, object, LIVE_READ)
       extraDescribes.set(key, fields)
     }
     return fields

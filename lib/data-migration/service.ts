@@ -64,7 +64,7 @@ import {
   type SObjectSummary,
 } from './describe'
 import { buildCountQuery, checkFilter as checkFilterParts } from './filter'
-import type { DataGateway } from './gateway'
+import type { DataGateway, DetailReadOptions } from './gateway'
 import { classifyLookups, planCycleError, planLoadOrder, type Edge, type ExternalLookup } from './graph'
 import { getDataGateway } from './index'
 import { checkFixedId, defaultLookupRule } from './lookups'
@@ -106,6 +106,9 @@ function storageFailure<T = never>(error: unknown): DataResult<T> {
   throw error
 }
 
+/** How `savePlan` reads Object_Describes: stale stored copies are loaded and awaited (org-metadata-cache R5.4). */
+const SAVE_PLAN_READ: DetailReadOptions = Object.freeze({ awaitStale: true })
+
 // ---------------------------------------------------------------------------
 // Context
 
@@ -143,8 +146,12 @@ export type DataServiceContext = {
   findPlan(id: string): Promise<MigrationPlan | null>
   /** The pending or running non-dry run of the plan, if any (R1.8). */
   activeRunOf(planId: string): Promise<{ id: string } | null>
-  /** Describes each object in both orgs. */
-  describeBoth(envs: EnvironmentPair, objects: readonly string[]): Promise<DataResult<ObjectDescribes>>
+  /** Describes each object in both orgs. `options` controls how stored describes are read. */
+  describeBoth(
+    envs: EnvironmentPair,
+    objects: readonly string[],
+    options?: DetailReadOptions,
+  ): Promise<DataResult<ObjectDescribes>>
   /** The id of the user the target Environment is authorized as, or null when it cannot be read (R4.3). */
   runningUserId(target: Environment): Promise<string | null>
   dataDir: () => string
@@ -206,19 +213,23 @@ function createContext(deps: DataMigrationServiceDeps): DataServiceContext {
     return active.find((run) => run.planId === planId && run.kind !== 'dry_run') ?? null
   }
 
-  async function describeBoth(envs: EnvironmentPair, objects: readonly string[]): Promise<DataResult<ObjectDescribes>> {
+  async function describeBoth(
+    envs: EnvironmentPair,
+    objects: readonly string[],
+    options: DetailReadOptions = {},
+  ): Promise<DataResult<ObjectDescribes>> {
     const gw = await gateway()
     const describes: ObjectDescribes = {}
     for (const object of objects) {
       let source: FieldInfo[]
       let target: FieldInfo[]
       try {
-        source = await gw.describe(envs.source.username, object)
+        source = await gw.describe(envs.source.username, object, options)
       } catch (error) {
         return withSide(gatewayFailure(error, object), 'source')
       }
       try {
-        target = await gw.describe(envs.target.username, object)
+        target = await gw.describe(envs.target.username, object, options)
       } catch (error) {
         return withSide(gatewayFailure(error, object), 'target')
       }
@@ -373,8 +384,10 @@ export type PlanOperations = {
   savePlan(input: SavePlanInput): Promise<DataResult<MigrationPlan>>
   duplicatePlan(id: string, name: string): Promise<DataResult<MigrationPlan>>
   deletePlan(id: string): Promise<DataResult<null>>
-  offeredObjects(input: EnvironmentsInput): Promise<DataResult<SObjectSummary[]>>
-  describeObject(input: DescribeObjectInput): Promise<DataResult<FieldSelectionView>>
+  /** `options` controls how the stored Object_Lists are read; `options.detail` records them (R3.1). */
+  offeredObjects(input: EnvironmentsInput, options?: DetailReadOptions): Promise<DataResult<SObjectSummary[]>>
+  /** `options` controls how the stored Object_Describes are read; `options.detail` records them (R3.2). */
+  describeObject(input: DescribeObjectInput, options?: DetailReadOptions): Promise<DataResult<FieldSelectionView>>
   checkFilter(input: CheckFilterInput): Promise<DataResult<{ count: number }>>
   loadOrder(planId: string): Promise<DataResult<LoadOrderView>>
 }
@@ -409,9 +422,11 @@ function planOperations(ctx: DataServiceContext): PlanOperations {
     existingNames: readonly string[],
   ): Promise<DataResult<PlanObject[]>> {
     if (plan.objects.length === 0) return ok(plan.objects)
+    // Fresh stored describes are reused; stale ones are read from the orgs and awaited (org-metadata-cache R5.4).
     const describes = await ctx.describeBoth(
       envs,
       plan.objects.map((o) => o.object),
+      SAVE_PLAN_READ,
     )
     if (!describes.ok) return describes
 
@@ -490,7 +505,7 @@ function planOperations(ctx: DataServiceContext): PlanOperations {
     for (const object of referenceTo) {
       let fields: FieldInfo[]
       try {
-        fields = await gw.describe(target.username, object)
+        fields = await gw.describe(target.username, object, SAVE_PLAN_READ)
       } catch (error) {
         const failure = gatewayFailure(error, object)
         if (!failure.ok && failure.error.code === 'unknown_object') continue
@@ -620,14 +635,14 @@ function planOperations(ctx: DataServiceContext): PlanOperations {
       return ok(null)
     },
 
-    async offeredObjects(input) {
+    async offeredObjects(input, options = {}) {
       const envs = await environmentsOf(input)
       if (!envs.ok) return envs
       const gw = await ctx.gateway()
       try {
         const [source, target] = await Promise.all([
-          gw.listObjects(envs.value.source.username),
-          gw.listObjects(envs.value.target.username),
+          gw.listObjects(envs.value.source.username, options),
+          gw.listObjects(envs.value.target.username, options),
         ])
         return ok(offeredObjectList(source, target))
       } catch (error) {
@@ -635,10 +650,10 @@ function planOperations(ctx: DataServiceContext): PlanOperations {
       }
     },
 
-    async describeObject(input) {
+    async describeObject(input, options = {}) {
       const envs = await ctx.availableEnvironments(input.sourceEnvId, input.targetEnvId)
       if (!envs.ok) return envs
-      const described = await ctx.describeBoth(envs.value, [input.object])
+      const described = await ctx.describeBoth(envs.value, [input.object], options)
       if (!described.ok) return described
       const { source, target } = described.value[input.object]
 

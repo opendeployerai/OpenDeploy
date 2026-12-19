@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { CliCommand, CliResult } from './cli-runner'
 import { CliOrgGateway } from './cli-gateway'
 import { SUPPORTED_METADATA_TYPES } from './metadata-types'
+import { memoryOrgDetailService } from '../org-details/testing'
 
 const calls: CliCommand[] = []
 
@@ -109,7 +110,7 @@ afterAll(async () => {
 })
 
 const windowsGateway = () =>
-  new CliOrgGateway({ stagingRoot, platform: 'win32' })
+  new CliOrgGateway({ stagingRoot, platform: 'win32', orgDetails: memoryOrgDetailService() })
 
 function retrieveCall(): CliCommand {
   const call = calls.find((c) => c.args[0] === 'project' && c.args[1] === 'retrieve')

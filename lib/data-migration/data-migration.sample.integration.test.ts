@@ -5,7 +5,7 @@
 //
 // Everything is real except the Salesforce side: the DataMigrationService,
 // the MigrationExecutor, and SQLite storage (a database file at Schema_Migration
-// version 7 in a temp Data_Directory) run over SampleDataGateway, which stands
+// version 8 in a temp Data_Directory) run over SampleDataGateway, which stands
 // for the source and target orgs and returns every Bulk API result file in a
 // shuffled order. The org list is the one sample mode reports for `sf org list`.
 // The executor is ticked directly; one tick drives every stored run or
@@ -239,10 +239,10 @@ afterEach(async () => {
 })
 
 describe('data migration in sample mode (SQLite storage)', () => {
-  it('stores everything in a database at Schema_Migration version 7', () => {
+  it('stores everything in a database at Schema_Migration version 8', () => {
     const db = openDatabase(path.join(dataDir, DATABASE_FILE_NAME))
     try {
-      expect(appliedVersions(db).at(-1)).toBe(7)
+      expect(appliedVersions(db).at(-1)).toBe(8)
     } finally {
       db.close()
     }

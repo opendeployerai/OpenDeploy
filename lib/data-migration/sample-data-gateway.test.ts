@@ -2,7 +2,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { detailKeys } from '../org-details/kinds'
+import { createOrgDetailService } from '../org-details/service'
 import { UnknownOrgError } from '../salesforce/args'
+import { MemoryOrgDetailStore } from '../storage/memory-org-details'
 import { parseCsv, stringifyCsv } from './csv'
 import type { IngestOp } from './gateway'
 import { SAMPLE_INJECTED_ERROR, SampleDataError, SampleDataGateway, shuffleResults } from './sample-data-gateway'
@@ -100,6 +103,45 @@ describe('SampleDataGateway describe and query', () => {
     // Ids differ per org.
     const shared = [...src.keys()].find((k) => tgt.has(k))!
     expect(src.get(shared)!.Id).not.toBe(tgt.get(shared)!.Id)
+  })
+})
+
+describe('SampleDataGateway Org_Details (org-metadata-cache R1.8, R10.4)', () => {
+  const USERNAME = 'sample-prod@opendeploy.sample'
+
+  it('stores the Object_List and Object_Describe under mode sample and serves the Stored_Copy', async () => {
+    let clock = Date.UTC(2026, 0, 1)
+    const store = new MemoryOrgDetailStore().orgDetails
+    const orgDetails = createOrgDetailService({ store, mode: () => 'sample', now: () => new Date(clock) })
+    const gateway = new SampleDataGateway({ orgDetails })
+
+    const objects = await gateway.listObjects(SOURCE)
+    const fields = await gateway.describe(SOURCE, 'account')
+    expect(objects.map((o) => o.name)).toContain('Account')
+    expect(fields.map((f) => f.name)).toContain('Tier__c')
+
+    const list = detailKeys.objectList(USERNAME)
+    const account = detailKeys.objectDescribe(USERNAME, 'Account')
+    const listRow = await store.get('sample', list.kind, list.scope, list.key)
+    expect(listRow).not.toBeNull()
+    expect(await store.get('sample', account.kind, account.scope, account.key)).not.toBeNull()
+    expect(await store.get('cli', list.kind, list.scope, list.key)).toBeNull()
+
+    // A fresh copy is served as stored; a Refresh reads again with a new Read_Time (R2.1, R3.6).
+    clock += 1_000
+    expect(await gateway.listObjects(SOURCE)).toEqual(objects)
+    expect((await store.get('sample', list.kind, list.scope, list.key))?.readAt).toBe(listRow!.readAt)
+    await gateway.listObjects(SOURCE, { refresh: true })
+    expect((await store.get('sample', list.kind, list.scope, list.key))?.readAt).toBe(new Date(clock).toISOString())
+  })
+
+  it('checks the org and object before reading, so nothing is stored for them', async () => {
+    const store = new MemoryOrgDetailStore().orgDetails
+    const gateway = new SampleDataGateway({ orgDetails: createOrgDetailService({ store, mode: () => 'sample' }) })
+    await expect(gateway.describe(SOURCE, 'Nope__c')).rejects.toBeInstanceOf(SampleDataError)
+    await expect(gateway.listObjects('nobody@example.com')).rejects.toBeInstanceOf(UnknownOrgError)
+    const missing = detailKeys.objectDescribe(USERNAME, 'Nope__c')
+    expect(await store.get('sample', missing.kind, missing.scope, missing.key)).toBeNull()
   })
 })
 

@@ -10,7 +10,14 @@
  * simulated in memory and through files in the paths the caller passes. No
  * Salesforce_CLI process is started, and this module graph never loads
  * `child_process` or the CLI_Runner (R17.1): it imports only `node:fs`,
- * `node:path`, the pure CSV and SOQL modules, and the type-only sample org list.
+ * `node:path`, the pure CSV and SOQL modules, the sample org list, and the
+ * OrgDetailService with its in-memory store (whose gateway imports are
+ * type-only).
+ *
+ * Org_Details (org-metadata-cache R10.4). `listObjects` and `describe` are
+ * loaders read through the OrgDetailService, like the CLI gateway's, so
+ * sample screens get Read_Times and Refresh too. Their rows use
+ * `mode: 'sample'` (R1.8).
  *
  * Sample data (R17.3). `sample-prod` holds the full base data set. Every other
  * org holds a variant of it: for each base record, by its index and a
@@ -31,12 +38,25 @@
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { detailKeys, type DetailKind, type DetailValue, type ObjectDescribe } from '../org-details/kinds'
+import { createOrgDetailService, type GetOptions, type Loader, type OrgDetailService } from '../org-details/service'
+import { readDetail, type DetailCollector } from '../org-details/detail-meta'
 import { assertKnownOrg } from '../salesforce/args'
 import type { AuthorizedOrg } from '../salesforce/gateway'
 import { findSimulatedOrg, listAllSampleOrgs, SAMPLE_ORGS } from '../salesforce/sample-orgs'
 import type { SampleOrgKey } from '../source-org'
+import { MemoryOrgDetailStore } from '../storage/memory-org-details'
 import { parseCsv, stringifyCsv } from './csv'
-import type { DataGateway, FieldInfo, IngestOp, IngestResultFiles, IngestStart, JobOutcome, SObjectSummary } from './gateway'
+import type {
+  DataGateway,
+  DetailReadOptions,
+  FieldInfo,
+  IngestOp,
+  IngestResultFiles,
+  IngestStart,
+  JobOutcome,
+  SObjectSummary,
+} from './gateway'
 import { bindQuery, matchesWhere, parseSoql, SoqlError, type ParsedQuery } from './sample-soql'
 
 /* ------------------------------------------------------------ errors */
@@ -97,7 +117,7 @@ const PROD_ONLY_FIELDS: Readonly<Record<string, readonly SampleField[]>> = {
 
 const OBJECTS: readonly SampleObject[] = [
   {
-    summary: { name: 'Account', label: 'Account', createable: true, queryable: true },
+    summary: { name: 'Account', label: 'Account', custom: false, createable: true, queryable: true },
     prefix: '001',
     fields: [
       ID,
@@ -113,7 +133,7 @@ const OBJECTS: readonly SampleObject[] = [
     ],
   },
   {
-    summary: { name: 'Contact', label: 'Contact', createable: true, queryable: true },
+    summary: { name: 'Contact', label: 'Contact', custom: false, createable: true, queryable: true },
     prefix: '003',
     fields: [
       ID,
@@ -128,7 +148,7 @@ const OBJECTS: readonly SampleObject[] = [
     ],
   },
   {
-    summary: { name: 'Opportunity', label: 'Opportunity', createable: true, queryable: true },
+    summary: { name: 'Opportunity', label: 'Opportunity', custom: false, createable: true, queryable: true },
     prefix: '006',
     fields: [
       ID,
@@ -144,7 +164,7 @@ const OBJECTS: readonly SampleObject[] = [
     ],
   },
   {
-    summary: { name: 'Project__c', label: 'Project', createable: true, queryable: true },
+    summary: { name: 'Project__c', label: 'Project', custom: true, createable: true, queryable: true },
     prefix: 'a01',
     fields: [
       ID,
@@ -158,7 +178,7 @@ const OBJECTS: readonly SampleObject[] = [
     ],
   },
   {
-    summary: { name: 'User', label: 'User', createable: true, queryable: true },
+    summary: { name: 'User', label: 'User', custom: false, createable: true, queryable: true },
     prefix: '005',
     fields: [
       ID,
@@ -393,8 +413,25 @@ function fieldError(code: string, message: string, fieldName: string): string {
 
 /* ------------------------------------------------------------ gateway */
 
+export type SampleDataGatewayOptions = {
+  /**
+   * Where Object_Lists and Object_Describes are stored (org-metadata-cache
+   * R10.4). `getDataGateway()` passes the process-wide service, whose rows
+   * use `mode: 'sample'` in sample mode (R1.8). Default: a service over its
+   * own in-memory store, so gateways built directly share no copies.
+   */
+  orgDetails?: OrgDetailService
+}
+
 export class SampleDataGateway implements DataGateway {
   readonly mode = 'sample' as const
+
+  private readonly orgDetails: OrgDetailService
+
+  constructor(options: SampleDataGatewayOptions = {}) {
+    this.orgDetails =
+      options.orgDetails ?? createOrgDetailService({ store: new MemoryOrgDetailStore().orgDetails, mode: () => 'sample' })
+  }
 
   private readonly orgs = new Map<string, OrgData>()
   private readonly jobs = new Map<string, Job>()
@@ -430,14 +467,47 @@ export class SampleDataGateway implements DataGateway {
 
   /* ------------------------------------------------------- describe */
 
-  async listObjects(org: string): Promise<SObjectSummary[]> {
-    this.org(org)
-    return OBJECTS.map((o) => ({ ...o.summary }))
+  /** The org's Object_List, through the `object_list` Org_Detail (R10.4). */
+  async listObjects(org: string, options: DetailReadOptions = {}): Promise<SObjectSummary[]> {
+    const data = this.org(org)
+    const { kind, scope, key } = detailKeys.objectList(data.username)
+    const list = await this.detail(kind, scope, key, async () => OBJECTS.map((o) => ({ ...o.summary })), options)
+    return list.map((s) => ({ ...s }))
   }
 
-  async describe(org: string, sobject: string): Promise<FieldInfo[]> {
+  /** The object's Field_Describe, through the `object_describe` Org_Detail (R10.4). */
+  async describe(org: string, sobject: string, options: DetailReadOptions = {}): Promise<FieldInfo[]> {
     const data = this.org(org)
-    return this.fieldsOf(data, this.object(sobject)).map((f) => ({
+    const object = this.object(sobject)
+    const { kind, scope, key } = detailKeys.objectDescribe(data.username, object.summary.name)
+    const load = async (): Promise<ObjectDescribe> => {
+      const value = { summary: { ...object.summary }, fields: this.fieldInfos(data, object) }
+      // As in cli mode, a describe read updates the object's flags in the stored Object_List (R4.5).
+      await this.orgDetails.mergeObjectFlags(data.username, value.summary).catch(() => undefined)
+      return value
+    }
+    const { fields } = await this.detail(kind, scope, key, load, options)
+    return fields.map((f) => ({ ...f, referenceTo: [...f.referenceTo] }))
+  }
+
+  /**
+   * One stored Org_Detail. As in the CLI gateway, a failed read with a copy
+   * returns the copy when `options.detail` is given and otherwise rethrows
+   * the loader's own error.
+   */
+  private async detail<K extends DetailKind>(
+    kind: K,
+    scope: string,
+    key: string,
+    load: Loader<K>,
+    options: GetOptions & { detail?: DetailCollector },
+  ): Promise<DetailValue[K]> {
+    const { detail: collector, ...get } = options
+    return (await readDetail(kind, () => this.orgDetails.get(kind, scope, key, load, get), collector)).value
+  }
+
+  private fieldInfos(data: OrgData, object: SampleObject): FieldInfo[] {
+    return this.fieldsOf(data, object).map((f) => ({
       name: f.name,
       type: f.type,
       length: f.length,

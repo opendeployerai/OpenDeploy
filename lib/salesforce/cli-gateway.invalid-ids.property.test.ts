@@ -20,6 +20,7 @@ import { METADATA_ID } from './args'
 import type { CliCommand, CliResult } from './cli-runner'
 import { CliOrgGateway, InvalidGatewayArgumentError } from './cli-gateway'
 import { SUPPORTED_METADATA_TYPES } from './metadata-types'
+import { memoryOrgDetailService } from '../org-details/testing'
 
 const calls: CliCommand[] = []
 
@@ -105,7 +106,7 @@ afterAll(async () => {
 })
 
 const windowsGateway = () =>
-  new CliOrgGateway({ stagingRoot, platform: 'win32' })
+  new CliOrgGateway({ stagingRoot, platform: 'win32', orgDetails: memoryOrgDetailService() })
 
 /** Every file and folder under `dir`, relative to it. */
 async function listTree(dir: string): Promise<string[]> {

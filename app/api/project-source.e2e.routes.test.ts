@@ -13,7 +13,7 @@ import path from 'node:path'
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { createJobMonitor, POLL_INTERVAL_MS, type JobMonitor } from '@/lib/deployments/job-monitor'
 import { resetOrgRegistryForTests } from '@/lib/environments/registry'
@@ -132,7 +132,7 @@ beforeEach(async () => {
   process.env.OPENDEPLOY_DATA_DIR = dataDir
   resetConfigForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   clearRetrieveJobsForTests()
 
   clockMs = Date.now()
@@ -166,7 +166,7 @@ afterEach(async () => {
   resetOrgGatewayForTests()
   resetStorageForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   clearRetrieveJobsForTests()
   for (const [key, value] of Object.entries(previousEnv)) {
     if (value === undefined) delete process.env[key]

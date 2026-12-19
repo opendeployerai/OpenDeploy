@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { cliErrorStatus } from '@/lib/api/errors'
-import { clearChangeCacheForTests } from '@/lib/changes/finder'
+import { setOrgDetailServiceForTests } from '@/lib/org-details/service'
 import { resetConfigForTests } from '@/lib/config'
 import { resetOrgRegistryForTests } from '@/lib/environments/registry'
 import { OrgGatewayError, setOrgGatewayForTests, type AuthorizedOrg, type ChangeListing, type CliError } from '@/lib/salesforce'
@@ -65,7 +65,7 @@ beforeEach(() => {
   process.env.OPENDEPLOY_ORG_SOURCE = 'sample'
   resetConfigForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   setStorageForTests(new MemoryStorage())
   gateway = new TestGateway()
   setOrgGatewayForTests(gateway)
@@ -75,7 +75,7 @@ afterEach(() => {
   setOrgGatewayForTests(null)
   resetStorageForTests()
   resetOrgRegistryForTests()
-  clearChangeCacheForTests()
+  setOrgDetailServiceForTests()
   if (previousOrgSource === undefined) delete process.env.OPENDEPLOY_ORG_SOURCE
   else process.env.OPENDEPLOY_ORG_SOURCE = previousOrgSource
   resetConfigForTests()
