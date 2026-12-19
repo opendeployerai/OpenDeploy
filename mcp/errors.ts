@@ -559,6 +559,22 @@ function cliTimeout(): ToolFailure {
   return fail('cli_timeout', 'The Salesforce CLI did not respond in time.', 'retry once; if it repeats, tell the Local_User')
 }
 
+/** Seconds an agent should wait before retrying a `busy` CLI failure. */
+const CLI_BUSY_RETRY_SECONDS = 5
+
+/**
+ * Every Salesforce CLI slot was taken for 30 s (org-metadata-cache R6.5).
+ * Reported as `cli_failed` with `details.kind: 'busy'` and a retry hint.
+ */
+function cliBusy(message: string): ToolFailure {
+  return fail(
+    'cli_failed',
+    clause(redactText(message), 'The Salesforce CLI is busy') + '.',
+    `wait ${CLI_BUSY_RETRY_SECONDS} seconds, then call again`,
+    { kind: 'busy', retryAfterSeconds: CLI_BUSY_RETRY_SECONDS },
+  )
+}
+
 function cliFailed(message: string, details: Record<string, unknown> = {}): ToolFailure {
   return fail(
     'cli_failed',
@@ -679,6 +695,8 @@ function fromCli(error: CliError, details: Record<string, unknown> = {}): ToolFa
       return cliNotInstalled()
     case 'cli_timeout':
       return cliTimeout()
+    case 'cli_busy':
+      return cliBusy(known.message)
     default:
       return cliFailed(known.message, { ...details, ...known.details, kind: error.kind })
   }
@@ -1231,6 +1249,8 @@ function fromKnown(known: KnownError): ToolFailure {
       return cliNotInstalled()
     case 'cli_timeout':
       return cliTimeout()
+    case 'cli_busy':
+      return cliBusy(known.message)
     case 'cli_failed':
       return cliFailed(known.message, { ...known.details, code: known.code })
     case 'org_not_authorized':

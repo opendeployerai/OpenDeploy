@@ -35,7 +35,7 @@ describe('Feature: compare-retrieve-errors, exploration 1.2: synchronous spawn e
       throw error
     })
 
-    const result = await runSf({ args: ['project', 'retrieve', 'start'], timeoutMs: 1_000 })
+    const result = await runSf({ class: 'interactive', args: ['project', 'retrieve', 'start'], timeoutMs: 1_000 })
 
     expect(spawnMock).toHaveBeenCalledTimes(1)
     expect(result.ok).toBe(false)

@@ -4,7 +4,7 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { resetConfigForTests } from '@/lib/config'
 import { resetSfLocationForTests } from './cli-locate'
-import { MAX_CONCURRENT_SF, runSf } from './cli-runner'
+import { interpretRawOutput, MAX_CONCURRENT_SF, runSf } from './cli-runner'
 import { REDACTED } from './redact'
 
 const FAKE_SF = path.resolve(__dirname, '../../test/fixtures/fake-sf.mjs')
@@ -27,10 +27,45 @@ afterAll(() => {
 
 type Echo = { argv: string[]; env: Record<string, string | null>; cwd: string }
 
+describe('runSf with rawJson (org-metadata-cache R4.4)', () => {
+  it('does not append --json and returns the whole stdout document', async () => {
+    const res = await runSf<{ status: number; result: Echo }>({ class: 'interactive', args: ['echo', 'x'], timeoutMs: 10_000, rawJson: true })
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+    expect(res.result.status).toBe(0)
+    expect(res.result.result.argv).toEqual(['echo', 'x'])
+    expect(res.warnings).toEqual([])
+  })
+
+  it('fails with bad_output and the first line of unparsable output', async () => {
+    const res = await runSf({ class: 'interactive', args: ['garbage'], timeoutMs: 10_000, rawJson: true })
+    expect(res).toEqual({
+      ok: false,
+      error: { kind: 'bad_output', name: 'SfBadOutput', message: 'The Salesforce CLI did not return JSON output: this is not json' },
+    })
+  })
+
+  it('fails with the stderr line on a non-zero exit, preferring a "not a sf command" line', () => {
+    expect(interpretRawOutput(2, '', 'Error: something exploded\n    at somewhere\n')).toMatchObject({
+      ok: false,
+      error: { kind: 'command_failed', message: 'Error: something exploded' },
+    })
+    expect(interpretRawOutput(127, '', ' ›   Warning: update available\n ›   Warning: api request rest is not a sf command.\n')).toMatchObject({
+      ok: false,
+      error: { kind: 'command_failed', message: '›   Warning: api request rest is not a sf command.' },
+    })
+  })
+
+  it('redacts the parsed document', () => {
+    const res = interpretRawOutput<{ accessToken: string }>(0, JSON.stringify({ accessToken: '00Dxx!secret' }), '')
+    expect(res.ok && res.result.accessToken).toBe(REDACTED)
+  })
+})
+
 describe('runSf', () => {
   it('passes arguments without a shell and appends --json', async () => {
     const args = ['echo', 'a b', 'x&y', '"quoted"', '$HOME', '%PATH%']
-    const res = await runSf<Echo>({ args, timeoutMs: 10_000 })
+    const res = await runSf<Echo>({ class: 'interactive', args, timeoutMs: 10_000 })
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.result.argv).toEqual([...args, '--json'])
@@ -38,7 +73,7 @@ describe('runSf', () => {
   })
 
   it('sets the telemetry, auto-update, version-check, and colour variables', async () => {
-    const res = await runSf<Echo>({ args: ['echo'], timeoutMs: 10_000 })
+    const res = await runSf<Echo>({ class: 'interactive', args: ['echo'], timeoutMs: 10_000 })
     expect(res.ok && res.result.env).toEqual({
       SF_DISABLE_TELEMETRY: 'true',
       SF_AUTOUPDATE_DISABLE: 'true',
@@ -50,7 +85,7 @@ describe('runSf', () => {
   it('runs in the given cwd', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'opendeploy-cli-'))
     try {
-      const res = await runSf<Echo>({ args: ['echo'], timeoutMs: 10_000, cwd: dir })
+      const res = await runSf<Echo>({ class: 'interactive', args: ['echo'], timeoutMs: 10_000, cwd: dir })
       expect(res.ok && (await realpath(res.result.cwd))).toBe(await realpath(dir))
     } finally {
       await rm(dir, { recursive: true, force: true })
@@ -58,7 +93,7 @@ describe('runSf', () => {
   })
 
   it('returns the CLI error name and message on a non-zero exit', async () => {
-    const res = await runSf({ args: ['fail'], timeoutMs: 10_000 })
+    const res = await runSf({ class: 'interactive', args: ['fail'], timeoutMs: 10_000 })
     expect(res).toEqual({
       ok: false,
       error: { kind: 'command_failed', name: 'INVALID_TYPE', message: 'Unknown metadata type Foo' },
@@ -66,12 +101,12 @@ describe('runSf', () => {
   })
 
   it('treats a non-zero JSON status as a failure', async () => {
-    const res = await runSf({ args: ['fail-status-only'], timeoutMs: 10_000 })
+    const res = await runSf({ class: 'interactive', args: ['fail-status-only'], timeoutMs: 10_000 })
     expect(!res.ok && res.error).toMatchObject({ kind: 'command_failed', name: 'NoOrgFound' })
   })
 
   it('uses stderr when a failing command prints no JSON', async () => {
-    const res = await runSf({ args: ['crash'], timeoutMs: 10_000 })
+    const res = await runSf({ class: 'interactive', args: ['crash'], timeoutMs: 10_000 })
     expect(!res.ok && res.error).toEqual({
       kind: 'command_failed',
       name: 'SfCommandFailed',
@@ -80,12 +115,12 @@ describe('runSf', () => {
   })
 
   it('reports bad_output when a successful command prints non-JSON', async () => {
-    const res = await runSf({ args: ['garbage'], timeoutMs: 10_000 })
+    const res = await runSf({ class: 'interactive', args: ['garbage'], timeoutMs: 10_000 })
     expect(!res.ok && res.error.kind).toBe('bad_output')
   })
 
   it('redacts tokens and auth URLs from results and error messages', async () => {
-    const res = await runSf<Record<string, string>>({ args: ['secret'], timeoutMs: 10_000 })
+    const res = await runSf<Record<string, string>>({ class: 'interactive', args: ['secret'], timeoutMs: 10_000 })
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.result).toEqual({
@@ -95,20 +130,20 @@ describe('runSf', () => {
       note: `url ${REDACTED} end`,
     })
 
-    const failed = await runSf({ args: ['secret-fail'], timeoutMs: 10_000 })
+    const failed = await runSf({ class: 'interactive', args: ['secret-fail'], timeoutMs: 10_000 })
     expect(!failed.ok && failed.error.message).toBe(`bad token ${REDACTED}`)
   })
 
   it('kills a command that runs past its timeout', async () => {
     const started = Date.now()
-    const res = await runSf({ args: ['hang'], timeoutMs: 500 })
+    const res = await runSf({ class: 'interactive', args: ['hang'], timeoutMs: 500 })
     expect(!res.ok && res.error.kind).toBe('timeout')
     expect(Date.now() - started).toBeLessThan(8_000)
   }, 15_000)
 
   it('returns not_installed when the CLI cannot be found', async () => {
     useSfPath(path.join(os.tmpdir(), 'opendeploy-no-such-sf', 'sf.cmd'))
-    const res = await runSf({ args: ['org', 'list'], timeoutMs: 10_000 })
+    const res = await runSf({ class: 'interactive', args: ['org', 'list'], timeoutMs: 10_000 })
     expect(!res.ok && res.error.kind).toBe('not_installed')
     expect(!res.ok && res.error.message).toContain('https://developer.salesforce.com/tools/salesforcecli')
   })
@@ -124,7 +159,7 @@ describe('runSf', () => {
 
     it(`runs at most ${MAX_CONCURRENT_SF} processes at once`, async () => {
       const results = await Promise.all(
-        Array.from({ length: 6 }, () => runSf({ args: ['sleep', '700', logDir], timeoutMs: 20_000 })),
+        Array.from({ length: 6 }, () => runSf({ class: 'interactive', args: ['sleep', '700', logDir], timeoutMs: 20_000 })),
       )
       expect(results.every((r) => r.ok)).toBe(true)
 

@@ -25,6 +25,7 @@ export const CLI_TIMEOUT_MESSAGE = 'The Salesforce CLI did not respond in time.'
 export const CLI_NOT_INSTALLED_MESSAGE =
   'The Salesforce CLI is not installed or could not be found. Install it, or set OPENDEPLOY_SF_PATH.'
 
+export const CLI_BUSY_MESSAGE = 'The Salesforce CLI is busy. Try again in a moment.'
 export const CLI_COMMAND_FAILED_MESSAGE = 'The Salesforce CLI command failed.'
 
 export const ORG_NOT_AUTHORIZED_MESSAGE =
@@ -37,6 +38,7 @@ export const ORG_NOT_AUTHORIZED_MESSAGE =
 export type KnownErrorClass =
   | 'cli_not_installed'
   | 'cli_timeout'
+  | 'cli_busy'
   | 'cli_failed'
   | 'org_not_authorized'
   | 'invalid_path'
@@ -44,7 +46,7 @@ export type KnownErrorClass =
   | 'constraint'
   | 'environment_removed'
 
-export type CliErrorClass = Extract<KnownErrorClass, 'cli_not_installed' | 'cli_timeout' | 'cli_failed'>
+export type CliErrorClass = Extract<KnownErrorClass, 'cli_not_installed' | 'cli_timeout' | 'cli_busy' | 'cli_failed'>
 
 export type KnownError = {
   class: KnownErrorClass
@@ -62,6 +64,8 @@ export function cliErrorClass(kind: CliErrorKind): CliErrorClass {
       return 'cli_not_installed'
     case 'timeout':
       return 'cli_timeout'
+    case 'busy':
+      return 'cli_busy'
     case 'command_failed':
     case 'bad_output':
     case 'canceled':
@@ -81,6 +85,9 @@ export function classifyCliError(error: CliError): KnownError {
       }
     case 'timeout':
       return { class: 'cli_timeout', code: 'cli_timeout', message: CLI_TIMEOUT_MESSAGE, details: {} }
+    case 'busy':
+      // Too many sf processes are running; the caller may retry (org-metadata-cache R6.5).
+      return { class: 'cli_busy', code: 'cli_busy', message: redactText(error.message || CLI_BUSY_MESSAGE), details: {} }
     case 'command_failed':
     case 'bad_output':
     case 'canceled':

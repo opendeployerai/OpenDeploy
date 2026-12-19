@@ -77,7 +77,7 @@ describe('runSf cancellation', () => {
     const controller = new AbortController()
     controller.abort()
 
-    const res = await runSf({ args: ['org', 'login', 'web'], timeoutMs: 10_000, signal: controller.signal }, { spawn })
+    const res = await runSf({ class: 'interactive', args: ['org', 'login', 'web'], timeoutMs: 10_000, signal: controller.signal }, { spawn })
 
     expect(res).toEqual({ ok: false, error: expect.objectContaining({ kind: 'canceled' }) })
     expect(spawnMock).not.toHaveBeenCalled()
@@ -86,7 +86,7 @@ describe('runSf cancellation', () => {
 
   it('kills the process tree and returns canceled when aborted while running', async () => {
     const controller = new AbortController()
-    const pending = runSf({ args: ['org', 'login', 'web'], timeoutMs: 10_000, signal: controller.signal }, { spawn })
+    const pending = runSf({ class: 'interactive', args: ['org', 'login', 'web'], timeoutMs: 10_000, signal: controller.signal }, { spawn })
     await tick()
     expect(children).toHaveLength(1)
 
@@ -104,7 +104,7 @@ describe('runSf cancellation', () => {
   it('keeps the result and kills nothing when aborted after the command finished', async () => {
     const controller = new AbortController()
     const pending = runSf<{ done: boolean }>(
-      { args: ['org', 'list'], timeoutMs: 10_000, signal: controller.signal },
+      { class: 'interactive', args: ['org', 'list'], timeoutMs: 10_000, signal: controller.signal },
       { spawn },
     )
     await tick()
@@ -121,7 +121,7 @@ describe('runSf cancellation', () => {
   it('releases the semaphore slot of a canceled command', async () => {
     // Fill every slot, cancel all of them, then a new command must still start.
     const controllers = Array.from({ length: MAX_CONCURRENT_SF }, () => new AbortController())
-    const running = controllers.map((c) => runSf({ args: ['hang'], timeoutMs: 10_000, signal: c.signal }, { spawn }))
+    const running = controllers.map((c) => runSf({ class: 'interactive', args: ['hang'], timeoutMs: 10_000, signal: c.signal }, { spawn }))
     await tick()
     expect(children).toHaveLength(MAX_CONCURRENT_SF)
 
@@ -129,7 +129,7 @@ describe('runSf cancellation', () => {
     const results = await Promise.all(running)
     expect(results.every((r) => !r.ok && r.error.kind === 'canceled')).toBe(true)
 
-    const next = runSf<{ done: boolean }>({ args: ['org', 'list'], timeoutMs: 10_000 }, { spawn })
+    const next = runSf<{ done: boolean }>({ class: 'interactive', args: ['org', 'list'], timeoutMs: 10_000 }, { spawn })
     await tick()
     expect(children).toHaveLength(MAX_CONCURRENT_SF + 1)
     children[MAX_CONCURRENT_SF].complete(OK_JSON, 0)
@@ -138,13 +138,13 @@ describe('runSf cancellation', () => {
 
   it('returns canceled without spawning when aborted while waiting for a slot', async () => {
     const blockers = Array.from({ length: MAX_CONCURRENT_SF }, () =>
-      runSf({ args: ['busy'], timeoutMs: 10_000 }, { spawn }),
+      runSf({ class: 'interactive', args: ['busy'], timeoutMs: 10_000 }, { spawn }),
     )
     await tick()
     expect(children).toHaveLength(MAX_CONCURRENT_SF)
 
     const controller = new AbortController()
-    const queued = runSf({ args: ['org', 'login', 'web'], timeoutMs: 10_000, signal: controller.signal }, { spawn })
+    const queued = runSf({ class: 'interactive', args: ['org', 'login', 'web'], timeoutMs: 10_000, signal: controller.signal }, { spawn })
     await tick()
     controller.abort()
 
@@ -155,7 +155,7 @@ describe('runSf cancellation', () => {
     // The queued command gave up its place: finishing the blockers frees every slot.
     for (const child of children) child.complete(OK_JSON, 0)
     await Promise.all(blockers)
-    const after = Array.from({ length: MAX_CONCURRENT_SF }, () => runSf({ args: ['x'], timeoutMs: 10_000 }, { spawn }))
+    const after = Array.from({ length: MAX_CONCURRENT_SF }, () => runSf({ class: 'interactive', args: ['x'], timeoutMs: 10_000 }, { spawn }))
     await tick()
     expect(children).toHaveLength(MAX_CONCURRENT_SF * 2)
     for (const child of children.slice(MAX_CONCURRENT_SF)) child.complete(OK_JSON, 0)

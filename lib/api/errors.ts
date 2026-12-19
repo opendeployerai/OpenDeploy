@@ -5,7 +5,7 @@
  *
  * | Error                                   | Status |
  * |-----------------------------------------|--------|
- * | CLI `not_installed`                     | 503    |
+ * | CLI `not_installed` / `busy`            | 503    |
  * | CLI `timeout`                           | 504    |
  * | CLI `command_failed` / `bad_output`     | 502    |
  * | Org not authorized in the CLI           | 409    |
@@ -51,6 +51,7 @@ export function jsonError(
 export function cliErrorStatus(kind: CliError['kind']): 502 | 503 | 504 {
   switch (kind) {
     case 'not_installed':
+    case 'busy':
       return 503
     case 'timeout':
       return 504
@@ -61,7 +62,7 @@ export function cliErrorStatus(kind: CliError['kind']): 502 | 503 | 504 {
   }
 }
 
-/** A CLI failure as a response: 503 not installed, 504 timeout, 502 otherwise. */
+/** A CLI failure as a response: 503 not installed or busy, 504 timeout, 502 otherwise. */
 export function cliErrorResponse(error: CliError): NextResponse<ApiErrorBody> {
   return knownErrorResponse(classifyCliError(error))
 }
@@ -70,6 +71,7 @@ export function cliErrorResponse(error: CliError): NextResponse<ApiErrorBody> {
 export function knownErrorStatus(errorClass: KnownErrorClass): 400 | 404 | 409 | 502 | 503 | 504 {
   switch (errorClass) {
     case 'cli_not_installed':
+    case 'cli_busy':
       return 503
     case 'cli_timeout':
       return 504

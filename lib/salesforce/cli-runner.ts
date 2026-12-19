@@ -6,7 +6,10 @@
  * - Telemetry, auto-update, and version checks are disabled; colour is off.
  * - Each command has a timeout; on expiry the whole process tree is killed.
  * - An optional AbortSignal cancels a command the same way (org-lifecycle R1.8).
- * - At most MAX_CONCURRENT_SF processes run at once.
+ * - At most MAX_CONCURRENT_SF processes run at once; batch commands hold at
+ *   most MAX_BATCH_SF, and waiting interactive commands start first
+ *   (org-metadata-cache R6). An interactive command that waits too long for a
+ *   slot fails with a `busy` CliError.
  * - stdout and stderr are redacted before they are parsed or returned.
  */
 
@@ -15,10 +18,24 @@ import { killTree, trackChild } from '@/lib/desktop/server-children'
 import { getSfLocation, type SfLocation } from './cli-locate'
 import { redact, redactText } from './redact'
 
+/**
+ * Interactive commands are quick reads a screen waits on; batch commands are
+ * long or fan-out work (org-metadata-cache R6.1).
+ */
+export type CommandClass = 'interactive' | 'batch'
+
 export type CliCommand = {
   /** Never includes the executable; '--json' is appended. */
   args: string[]
+  /** Starts when the process spawns, not while the command waits for a slot (R6.4). */
   timeoutMs: number
+  /** Required so every call site picks a class (R6.1). */
+  class: CommandClass
+  /**
+   * Interactive only: fail with a `busy` CliError after waiting this long for
+   * a slot. Defaults to DEFAULT_QUEUE_TIMEOUT_MS (R6.5). Ignored for batch.
+   */
+  queueTimeoutMs?: number
   /** A Staging_Project, checked by staging.ts. */
   cwd?: string
   /** Aborting kills the process tree; the result is a `canceled` CliError. */
@@ -30,9 +47,17 @@ export type CliCommand = {
    * (exit code 100), and Source_Conflicts (`data`). Off by default.
    */
   keepFailurePayload?: boolean
+  /**
+   * The command prints a raw JSON body instead of the `--json` envelope, as
+   * `sf api request rest` does: `--json` is not appended (that command has no
+   * such flag), and the whole of stdout is parsed as the result. Output that
+   * is not JSON fails with `bad_output` and the CLI's first line
+   * (org-metadata-cache R4.4).
+   */
+  rawJson?: boolean
 }
 
-export type CliErrorKind = 'not_installed' | 'timeout' | 'command_failed' | 'bad_output' | 'canceled'
+export type CliErrorKind = 'not_installed' | 'timeout' | 'command_failed' | 'bad_output' | 'canceled' | 'busy'
 
 export type CliError = {
   kind: CliErrorKind
@@ -49,7 +74,12 @@ export type CliError = {
 
 export type CliResult<T> = { ok: true; result: T; warnings: string[] } | { ok: false; error: CliError }
 
+/** Total limit on `sf` processes at once (unchanged, R6.6). */
 export const MAX_CONCURRENT_SF = 3
+/** Batch commands may hold at most this many slots, so one stays free for interactive commands (R6.2). */
+export const MAX_BATCH_SF = 2
+/** How long an interactive command waits for a slot before failing with `busy` (R6.5). */
+export const DEFAULT_QUEUE_TIMEOUT_MS = 30_000
 
 export const SF_ENV = {
   SF_DISABLE_TELEMETRY: 'true',
@@ -60,40 +90,105 @@ export const SF_ENV = {
 
 export const CLI_INSTALL_URL = 'https://developer.salesforce.com/tools/salesforcecli'
 
-/* ---------------------------------------------------------------- semaphore */
+/* ---------------------------------------------------------------- scheduler */
 
-let active = 0
-const waiting: Array<() => void> = []
+/** Counts the scheduler decides on. */
+export type SchedulerState = {
+  running: number
+  runningBatch: number
+  waitingInteractive: number
+  waitingBatch: number
+}
 
 /**
- * Takes a slot. Returns false, without a slot, when `signal` aborts first
- * (including while waiting in the queue).
+ * Which queue may start a command now, or null (R6.2, R6.3, R6.6):
+ * nothing starts at MAX_CONCURRENT_SF; waiting interactive commands go first;
+ * a batch command starts only below MAX_BATCH_SF.
  */
-async function acquire(signal?: AbortSignal): Promise<boolean> {
-  if (signal?.aborted) return false
-  if (active < MAX_CONCURRENT_SF) {
-    active++
-    return true
+export function nextToStart(state: SchedulerState): CommandClass | null {
+  if (state.running >= MAX_CONCURRENT_SF) return null
+  if (state.waitingInteractive > 0) return 'interactive'
+  if (state.waitingBatch > 0 && state.runningBatch < MAX_BATCH_SF) return 'batch'
+  return null
+}
+
+type Waiter = { grant: () => void }
+
+let running = 0
+let runningBatch = 0
+const queues: Record<CommandClass, Waiter[]> = { interactive: [], batch: [] }
+
+function currentState(): SchedulerState {
+  return {
+    running,
+    runningBatch,
+    waitingInteractive: queues.interactive.length,
+    waitingBatch: queues.batch.length,
   }
-  return new Promise<boolean>((resolve) => {
-    const onAbort = () => {
-      const index = waiting.indexOf(grant)
-      if (index !== -1) waiting.splice(index, 1)
-      resolve(false)
-    }
-    const grant = () => {
+}
+
+/** Starts every waiter the rules allow, in FIFO order within each queue. */
+function pump(): void {
+  for (let next = nextToStart(currentState()); next !== null; next = nextToStart(currentState())) {
+    const waiter = queues[next].shift() as Waiter
+    running++
+    if (next === 'batch') runningBatch++
+    waiter.grant()
+  }
+}
+
+function removeWaiter(cls: CommandClass, waiter: Waiter): void {
+  const index = queues[cls].indexOf(waiter)
+  if (index !== -1) queues[cls].splice(index, 1)
+}
+
+type Acquired = { ok: true } | { ok: false; reason: 'canceled' } | { ok: false; reason: 'busy'; running: number }
+
+/**
+ * Takes a slot for `command.class`. Fails without a slot when the signal
+ * aborts while waiting, or, for an interactive command, when it waits longer
+ * than its queue timeout. Either way its place in the queue is freed.
+ */
+function acquire(command: CliCommand): Promise<Acquired> {
+  const { signal } = command
+  // `class` is required by the type; the fallback only guards untyped callers.
+  const cls: CommandClass = command.class === 'batch' ? 'batch' : 'interactive'
+  if (signal?.aborted) return Promise.resolve({ ok: false, reason: 'canceled' })
+  return new Promise<Acquired>((resolve) => {
+    let busyTimer: ReturnType<typeof setTimeout> | undefined
+    const cleanup = () => {
+      if (busyTimer !== undefined) clearTimeout(busyTimer)
       signal?.removeEventListener('abort', onAbort)
-      resolve(true)
     }
-    waiting.push(grant)
+    const waiter: Waiter = {
+      grant: () => {
+        cleanup()
+        resolve({ ok: true })
+      },
+    }
+    const onAbort = () => {
+      cleanup()
+      removeWaiter(cls, waiter)
+      resolve({ ok: false, reason: 'canceled' })
+    }
+    queues[cls].push(waiter)
+    pump()
+    if (!queues[cls].includes(waiter)) return // started at once
     signal?.addEventListener('abort', onAbort, { once: true })
+    if (cls === 'interactive') {
+      busyTimer = setTimeout(() => {
+        cleanup()
+        removeWaiter(cls, waiter)
+        resolve({ ok: false, reason: 'busy', running })
+      }, command.queueTimeoutMs ?? DEFAULT_QUEUE_TIMEOUT_MS)
+    }
   })
 }
 
-function release(): void {
-  const next = waiting.shift()
-  if (next) next() // the slot passes directly to the next waiter
-  else active--
+function release(cls: CommandClass): void {
+  running--
+  if (cls === 'batch') runningBatch--
+  pump()
 }
 
 /* ----------------------------------------------------------------- helpers */
@@ -102,6 +197,17 @@ function canceled(): CliResult<never> {
   return {
     ok: false,
     error: { kind: 'canceled', name: 'SfCanceled', message: 'The Salesforce CLI command was canceled.' },
+  }
+}
+
+function busy(runningCount: number): CliResult<never> {
+  return {
+    ok: false,
+    error: {
+      kind: 'busy',
+      name: 'SfBusy',
+      message: `The Salesforce CLI is busy with ${runningCount} commands. Try again in a moment.`,
+    },
   }
 }
 
@@ -222,6 +328,40 @@ export function interpretOutput<T>(
   return { ok: true, result: parsed.result as T, warnings: toWarnings(parsed.warnings) }
 }
 
+/** "<command> is not a sf command.": the installed CLI lacks the command or its plugin. */
+const NOT_A_COMMAND = /\bis not a sf command\b|\bcommand [\w:-]+ not found\b/i
+
+/**
+ * Interprets a finished `rawJson` command (`sf api request rest`), whose
+ * stdout is the response body rather than the `--json` envelope. stdout and
+ * stderr are already redacted.
+ */
+export function interpretRawOutput<T>(exitCode: number | null, stdout: string, stderr: string): CliResult<T> {
+  if (exitCode !== 0) {
+    // Prefer the "not a sf command" line, which may follow other warnings.
+    const lines = `${stderr}\n${stdout}`.split(/\r?\n/).map((l) => l.trim())
+    const message =
+      lines.find((l) => NOT_A_COMMAND.test(l)) ||
+      firstLine(stderr) ||
+      firstLine(stdout) ||
+      `The Salesforce CLI exited with code ${exitCode}.`
+    return { ok: false, error: { kind: 'command_failed', name: 'SfCommandFailed', message } }
+  }
+  const parsed = parseJson(stdout)
+  if (parsed === undefined) {
+    const line = firstLine(stdout) || firstLine(stderr)
+    return {
+      ok: false,
+      error: {
+        kind: 'bad_output',
+        name: 'SfBadOutput',
+        message: line === '' ? 'The Salesforce CLI did not return JSON output.' : `The Salesforce CLI did not return JSON output: ${line}`,
+      },
+    }
+  }
+  return { ok: true, result: redact(parsed) as T, warnings: [] }
+}
+
 /* ------------------------------------------------------------------ runner */
 
 export type SpawnFn = typeof spawn
@@ -236,7 +376,8 @@ function spawnSf<T>(location: SfLocation, command: CliCommand, spawnFn: SpawnFn)
     const isWindows = process.platform === 'win32'
     let child: ReturnType<typeof spawn>
     try {
-      child = spawnFn(location.executable, [...location.prefixArgs, ...command.args, '--json'], {
+      const args = command.rawJson === true ? command.args : [...command.args, '--json']
+      child = spawnFn(location.executable, [...location.prefixArgs, ...args], {
         shell: false,
         windowsHide: true,
         // A separate process group lets the timeout kill grandchildren too. On
@@ -305,7 +446,11 @@ function spawnSf<T>(location: SfLocation, command: CliCommand, spawnFn: SpawnFn)
         })
         return
       }
-      finish(interpretOutput<T>(code, redactText(stdout), redactText(stderr), command.keepFailurePayload === true))
+      finish(
+        command.rawJson === true
+          ? interpretRawOutput<T>(code, redactText(stdout), redactText(stderr))
+          : interpretOutput<T>(code, redactText(stdout), redactText(stderr), command.keepFailurePayload === true),
+      )
     })
   })
 }
@@ -315,12 +460,14 @@ export async function runSf<T>(command: CliCommand, options: RunSfOptions = {}):
   const location = getSfLocation()
   if (location === null) return notInstalled('The Salesforce CLI (sf) is not installed or was not found.')
 
-  if (!(await acquire(command.signal))) return canceled()
+  const slot = await acquire(command)
+  if (!slot.ok) return slot.reason === 'busy' ? busy(slot.running) : canceled()
   try {
     if (command.signal?.aborted) return canceled()
     // Resolved per call so module mocks of node:child_process still apply.
+    // spawnSf starts the command timeout only after the process spawns (R6.4).
     return await spawnSf<T>(location, command, options.spawn ?? spawn)
   } finally {
-    release()
+    release(command.class === 'batch' ? 'batch' : 'interactive')
   }
 }

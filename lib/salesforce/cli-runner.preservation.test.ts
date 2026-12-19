@@ -55,7 +55,7 @@ describe('Feature: compare-retrieve-errors, preservation 3.4: missing CLI stays 
       throw spawnError(code)
     })
 
-    const result = await runSf({ args: ['org', 'list'], timeoutMs: 1_000 })
+    const result = await runSf({ class: 'interactive', args: ['org', 'list'], timeoutMs: 1_000 })
 
     expect(spawnMock).toHaveBeenCalledTimes(1)
     expect(result.ok).toBe(false)
@@ -67,7 +67,7 @@ describe('Feature: compare-retrieve-errors, preservation 3.4: missing CLI stays 
   it.each(CODES)('reports a child "error" event with %s as not_installed with the install link', async (code) => {
     spawnMock.mockImplementation(() => failingChild(code))
 
-    const result = await runSf({ args: ['org', 'list'], timeoutMs: 1_000 })
+    const result = await runSf({ class: 'interactive', args: ['org', 'list'], timeoutMs: 1_000 })
 
     expect(spawnMock).toHaveBeenCalledTimes(1)
     expect(result.ok).toBe(false)
