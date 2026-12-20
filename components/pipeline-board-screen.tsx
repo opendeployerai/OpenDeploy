@@ -71,11 +71,14 @@ export function PipelinePanel({
   onSelectProject,
   setupHref,
   headerActions,
+  editable,
 }: {
   projectId: string
   onSelectProject?: (projectId: string) => void
   setupHref?: string
   headerActions?: React.ReactNode
+  /** Show the add and remove stage controls on the canvas (the Project_Page Pipeline tab). */
+  editable?: boolean
 }) {
   const api = projectApi(projectId)
   // Same SWR key as the diagram, so both read one cache entry and refresh together (R1.13).
@@ -97,6 +100,7 @@ export function PipelinePanel({
         onSelectProject={onSelectProject}
         setupHref={setupHref}
         headerActions={headerActions}
+        editable={editable}
         onPromotionStarted={(id) => {
           setSelectedId(id)
           void refresh()

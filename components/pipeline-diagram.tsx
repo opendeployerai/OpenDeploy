@@ -14,9 +14,12 @@
 //   dialogs and the side sheet (the Pipeline view and the project Pipeline tab).
 
 import Link from 'next/link'
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import useSWR from 'swr'
-import { CircleCheck, CircleX, Loader, Rocket } from 'lucide-react'
+import { CircleCheck, CircleX, Loader, Plus, Rocket, X } from 'lucide-react'
+import { AddStageDialog } from '@/components/pipeline/add-stage-dialog'
+import { RemoveStageDialog } from '@/components/pipeline/remove-stage-dialog'
+import type { StageEditDone } from '@/components/pipeline/stage-edit-shared'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -27,6 +30,15 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { requestJson } from '@/lib/environments/settings-view'
+import {
+  activeFromKeys,
+  addBlocker,
+  addPositions,
+  removeBlocker,
+  type AddPosition,
+  type EditBlocker,
+  type EditContext,
+} from '@/lib/pipeline/canvas-edit'
 import { CARD, layoutPipeline, type PipelineLayout, type StageStatus } from '@/lib/pipeline/diagram'
 import type { DiagramStageFields, StageAvailability } from '@/lib/pipeline/diagram-view'
 import { validatePipelineGraph, type StageNode, type StageType } from '@/lib/pipeline/graph'
@@ -38,6 +50,7 @@ import {
   STAGE_DISPLAY_LABELS,
   stageDisplayClass,
 } from '@/lib/pipeline/pipeline-view'
+import { draftsFromPipeline } from '@/lib/pipeline/pipeline-setup-view'
 import type { StageView } from '@/lib/pipeline/pipelines'
 import type { StageDisplayValue } from '@/lib/pipeline/status'
 import type { BoardColumn } from '@/lib/pipeline/status'
@@ -75,6 +88,23 @@ export type DiagramCardInput = StageNode & {
   availability?: StageAvailability
 }
 
+/**
+ * Canvas editing (project-page-ux R4, R5): the Add_Stage_Controls to draw and
+ * the callbacks behind them and behind each Stage_Card's remove control. Stage
+ * ids are the draft keys (`draftsFromPipeline`). Only the Project_Page
+ * Pipeline tab passes it; the setup preview does not.
+ */
+export type CanvasEditing = {
+  positions: readonly AddPosition[]
+  onAdd: (position: AddPosition) => void
+  onRemove: (stageId: string) => void
+  addBlocker: (position: AddPosition) => EditBlocker
+  removeBlocker: (stageId: string) => EditBlocker
+}
+
+/** Which edit dialog the Pipeline tab should open. */
+export type StageEditRequest = { kind: 'add'; position: AddPosition } | { kind: 'remove'; stageId: string }
+
 /* ------------------------------------------------------------- constants */
 
 /** Refresh every 3 seconds while a run is active (design, R1.13). */
@@ -90,6 +120,15 @@ export const IDLE_REFRESH_MS = 5_000
 const CANVAS_PAD = 16
 /** Height of the ahead/behind pill; it is centered on the connector's label anchor. */
 const PILL_HEIGHT = 20
+/** Diameter of an Add_Stage_Control. */
+const ADD_SIZE = 24
+/** Gap between an Add_Stage_Control on a connector and the count pill under it. */
+const ADD_PILL_GAP = 4
+/** Extra left padding while editing, so the plus before a first-column card has room. */
+const EDIT_PAD_LEFT = CARD.colGap / 2
+
+const EDIT_BUTTON_CLASS =
+  'flex items-center justify-center rounded-full border bg-background text-muted-foreground shadow-sm hover:border-foreground/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:text-muted-foreground'
 
 export const STAGE_TYPE_LABELS: Record<StageType, string> = {
   build: 'Build Stage',
@@ -146,6 +185,45 @@ export function diagramLayout(stages: readonly StageNode[]): PipelineLayout | nu
 /** The Stage_Card label: the Environment label in capital letters, or the branch when the Environment is unknown (R1.2). */
 export function cardLabel(stage: Pick<DiagramCardInput, 'label' | 'envBranch'>): string {
   return (stage.label ?? stage.envBranch).toUpperCase()
+}
+
+/** A stage's name in sentences: the Environment label, or the branch when the Environment is unknown. */
+export function stageName(stage: Pick<DiagramCardInput, 'label' | 'envBranch'> | undefined, fallback = 'stage'): string {
+  return stage ? (stage.label ?? stage.envBranch) : fallback
+}
+
+/** The accessible name of an Add_Stage_Control (R4.2). */
+export function addControlLabel(position: AddPosition, byId: ReadonlyMap<string, Pick<DiagramCardInput, 'label' | 'envBranch'>>): string {
+  if (position.kind === 'connector') {
+    return `Add a stage between ${stageName(byId.get(position.fromKey), position.fromKey)} and ${stageName(byId.get(position.toKey), position.toKey)}`
+  }
+  return `Add a stage before ${stageName(byId.get(position.targetKey), position.targetKey)}`
+}
+
+/** The accessible name of a Stage_Card's remove control (R5.1). */
+export function removeControlLabel(stage: Pick<DiagramCardInput, 'label' | 'envBranch'>): string {
+  return `Remove ${stageName(stage)} from the pipeline`
+}
+
+/**
+ * The canvas editing props for a saved pipeline response, or null when no
+ * pipeline is saved (R4.12). Blockers come from the stages' Active_Promotions
+ * and the 2-stage minimum; the save route re-checks every rule.
+ */
+export function diagramEditing(
+  data: Pick<PipelineDiagramResponse, 'pipeline' | 'stages'> | undefined,
+  handlers: Pick<CanvasEditing, 'onAdd' | 'onRemove'>,
+): CanvasEditing | null {
+  if (!data?.pipeline) return null
+  const drafts = draftsFromPipeline(data.pipeline)
+  const ctx: EditContext = { drafts, activeFromKeys: activeFromKeys(data.stages) }
+  return {
+    positions: addPositions(drafts),
+    onAdd: handlers.onAdd,
+    onRemove: handlers.onRemove,
+    addBlocker: (position) => addBlocker(position, ctx),
+    removeBlocker: (stageId) => removeBlocker(stageId, ctx),
+  }
 }
 
 /** `cardLabel` for a stage of the pipeline response. */
@@ -227,6 +305,83 @@ function StatusIcon({ status }: { status: StageStatus | undefined }) {
   if (status === 'succeeded') return <CircleCheck {...common} className={cn(common.className, 'text-emerald-600')} />
   if (status === 'running') return <Loader {...common} className={cn(common.className, 'animate-spin text-sky-600')} />
   return <CircleX {...common} className={cn(common.className, 'text-destructive')} />
+}
+
+/**
+ * A round icon button of the editing controls. A disabled one carries its
+ * reason in `title` and, for assistive technology, in `aria-describedby`.
+ */
+function EditButton({
+  label,
+  blocker,
+  onClick,
+  className,
+  style,
+  children,
+  ...data
+}: {
+  label: string
+  blocker: EditBlocker
+  onClick: () => void
+  className?: string
+  style?: React.CSSProperties
+  children: React.ReactNode
+} & Record<`data-${string}`, string>) {
+  const reasonId = `pd-edit-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  return (
+    <>
+      <button
+        type="button"
+        className={cn(EDIT_BUTTON_CLASS, className)}
+        style={style}
+        aria-label={label}
+        disabled={blocker !== null}
+        title={blocker?.reason ?? label}
+        aria-describedby={blocker ? reasonId : undefined}
+        onClick={(event) => {
+          event.stopPropagation()
+          onClick()
+        }}
+        {...data}
+      >
+        {children}
+      </button>
+      {blocker ? (
+        <span id={reasonId} className="sr-only">
+          {blocker.reason}
+        </span>
+      ) : null}
+    </>
+  )
+}
+
+/** A Stage_Card with its remove control in the top-right corner (R5.1); the Production_Stage gets none. */
+function EditableStageCard({
+  stage,
+  onOpen,
+  editing,
+}: {
+  stage: DiagramCardInput
+  onOpen?: (stageId: string) => void
+  editing: CanvasEditing
+}) {
+  const production = stage.destinationStageId === null
+  return (
+    <div className="relative h-full w-full">
+      <StageCard stage={stage} onOpen={onOpen} />
+      {production ? null : (
+        <EditButton
+          label={removeControlLabel(stage)}
+          blocker={editing.removeBlocker(stage.id)}
+          onClick={() => editing.onRemove(stage.id)}
+          className="absolute -top-2 -right-2 size-5"
+          data-remove-stage={stage.id}
+        >
+          <X className="size-3" aria-hidden="true" />
+        </EditButton>
+      )}
+    </div>
+  )
 }
 
 function StageCard({ stage, onOpen }: { stage: DiagramCardInput; onOpen?: (stageId: string) => void }) {
@@ -339,6 +494,7 @@ export function PipelineDiagramCanvas({
   onBehind,
   invalidMessage = 'The diagram appears once the stages form a valid pipeline.',
   className,
+  editing,
 }: {
   stages: readonly DiagramCardInput[]
   onOpenStage?: (stageId: string) => void
@@ -346,6 +502,8 @@ export function PipelineDiagramCanvas({
   onBehind?: (sourceStageId: string) => void
   invalidMessage?: string
   className?: string
+  /** Add and remove controls (project-page-ux R4, R5); absent draws the diagram read-only. */
+  editing?: CanvasEditing | null
 }) {
   const layout = useMemo(() => diagramLayout(stages), [stages])
   const markerId = `pd-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
@@ -353,7 +511,11 @@ export function PipelineDiagramCanvas({
     return <p className="text-sm text-muted-foreground">{stages.length === 0 ? 'No stages yet.' : invalidMessage}</p>
   }
   const byId = new Map(stages.map((stage) => [stage.id, stage]))
-  const width = layout.width + CANVAS_PAD * 2
+  const boxById = new Map(layout.cards.map((box) => [box.stageId, box]))
+  const connectorByFrom = new Map(layout.connectors.map((connector) => [connector.from, connector]))
+  // Left edge of the diagram content; editing reserves room for the plus before first-column cards.
+  const padLeft = CANVAS_PAD + (editing ? EDIT_PAD_LEFT : 0)
+  const width = layout.width + padLeft + CANVAS_PAD
   const height = layout.height + CANVAS_PAD * 2
   return (
     <div className={cn('overflow-x-auto overflow-y-hidden rounded-lg border bg-muted/20', className)} data-slot="pipeline-diagram-scroll">
@@ -376,7 +538,7 @@ export function PipelineDiagramCanvas({
               <path d="M 0 0 L 8 4 L 0 8 z" fill="currentColor" />
             </marker>
           </defs>
-          <g transform={`translate(${CANVAS_PAD} ${CANVAS_PAD})`}>
+          <g transform={`translate(${padLeft} ${CANVAS_PAD})`}>
             {layout.connectors.map((connector) => (
               <path
                 key={`${connector.from}->${connector.to}`}
@@ -396,9 +558,13 @@ export function PipelineDiagramCanvas({
             <div
               key={box.stageId}
               className="absolute"
-              style={{ left: box.x + CANVAS_PAD, top: box.y + CANVAS_PAD, width: box.w, height: box.h }}
+              style={{ left: box.x + padLeft, top: box.y + CANVAS_PAD, width: box.w, height: box.h }}
             >
-              <StageCard stage={stage} onOpen={onOpenStage} />
+              {editing ? (
+                <EditableStageCard stage={stage} onOpen={onOpenStage} editing={editing} />
+              ) : (
+                <StageCard stage={stage} onOpen={onOpenStage} />
+              )}
             </div>
           )
         })}
@@ -411,7 +577,7 @@ export function PipelineDiagramCanvas({
               key={`pill-${connector.from}`}
               className="absolute flex items-center"
               style={{
-                left: connector.label.x + CANVAS_PAD,
+                left: connector.label.x + padLeft,
                 top: connector.label.y + CANVAS_PAD - PILL_HEIGHT / 2,
                 height: PILL_HEIGHT,
                 maxWidth: CARD.colGap - 8,
@@ -419,6 +585,40 @@ export function PipelineDiagramCanvas({
             >
               <CountPill from={from} to={to} counts={from.counts} onAhead={onAhead} onBehind={onBehind} />
             </div>
+          )
+        })}
+        {editing?.positions.map((position) => {
+          // On a connector: centered in the column gap, just above the count pill.
+          // Before a stage: centered half a column gap left of the card (R4.1).
+          let left: number
+          let top: number
+          let key: string
+          if (position.kind === 'connector') {
+            const connector = connectorByFrom.get(position.fromKey)
+            const source = boxById.get(position.fromKey)
+            if (!connector || !source || connector.to !== position.toKey) return null
+            left = source.x + source.w + CARD.colGap / 2 - ADD_SIZE / 2 + padLeft
+            top = connector.label.y - PILL_HEIGHT / 2 - ADD_PILL_GAP - ADD_SIZE + CANVAS_PAD
+            key = `add-${position.fromKey}->${position.toKey}`
+          } else {
+            const box = boxById.get(position.targetKey)
+            if (!box) return null
+            left = box.x - CARD.colGap / 2 - ADD_SIZE / 2 + padLeft
+            top = box.y + box.h / 2 - ADD_SIZE / 2 + CANVAS_PAD
+            key = `add-before-${position.targetKey}`
+          }
+          return (
+            <EditButton
+              key={key}
+              label={addControlLabel(position, byId)}
+              blocker={editing.addBlocker(position)}
+              onClick={() => editing.onAdd(position)}
+              className="absolute"
+              style={{ left, top, width: ADD_SIZE, height: ADD_SIZE }}
+              data-add-position={addPositionAttr(position)}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+            </EditButton>
           )
         })}
       </div>
@@ -483,6 +683,7 @@ export function PipelineDiagramView({
   onBehind,
   setupHref,
   headerActions,
+  editing,
 }: {
   projectId: string
   data: PipelineDiagramResponse | undefined
@@ -495,6 +696,8 @@ export function PipelineDiagramView({
   onBehind?: (sourceStageId: string) => void
   setupHref?: string
   headerActions?: React.ReactNode
+  /** Passed to the canvas only while a pipeline is saved (R4.12). */
+  editing?: CanvasEditing | null
 }) {
   const cards = useMemo(() => diagramCards(data?.stages ?? []), [data?.stages])
   return (
@@ -527,6 +730,7 @@ export function PipelineDiagramView({
           onAhead={onAhead}
           onBehind={onBehind}
           invalidMessage="This pipeline's stages do not form a valid tree. Fix them in Pipeline setup."
+          editing={editing}
         />
       ) : null}
     </section>
@@ -536,6 +740,30 @@ export function PipelineDiagramView({
 /* -------------------------------------------------------- connected view */
 
 type DialogState = { kind: 'promote' | 'back'; sourceStageId: string } | null
+
+/** An element of the diagram found by a data attribute: a Stage_Card, an Add_Stage_Control, or a remove control. */
+type FocusTarget = { attr: 'data-stage-id' | 'data-add-position' | 'data-remove-stage'; value: string }
+
+/** Delay before moving focus, so it lands after the closing dialog returns focus to its opener. */
+const FOCUS_DELAY_MS = 30
+
+/** The `data-add-position` value of an Add_Stage_Control. */
+export function addPositionAttr(position: AddPosition): string {
+  return position.kind === 'connector' ? `${position.fromKey}->${position.toKey}` : `before:${position.targetKey}`
+}
+
+/** Focuses the first diagram element whose `attr` equals `value`; false when it is not on screen (yet). */
+function focusDiagramElement(target: FocusTarget): boolean {
+  for (const root of document.querySelectorAll('[data-slot="pipeline-diagram"]')) {
+    for (const el of root.querySelectorAll<HTMLElement>(`[${target.attr}]`)) {
+      if (el.getAttribute(target.attr) === target.value && el instanceof HTMLElement) {
+        el.focus()
+        return true
+      }
+    }
+  }
+  return false
+}
 
 /**
  * The Pipeline_Diagram of one project with its selector, dialogs, and side
@@ -548,19 +776,37 @@ export function PipelineDiagram({
   onPromotionStarted,
   setupHref = `${pipelineBoardPath(projectId)}/setup`,
   headerActions,
+  editable = false,
 }: {
   projectId: string
   onSelectProject?: (projectId: string) => void
   onPromotionStarted?: (promotionId: string) => void
   setupHref?: string
   headerActions?: React.ReactNode
+  /** Show the add and remove stage controls (only the Project_Page Pipeline tab sets it). */
+  editable?: boolean
 }) {
   const pipeline = usePipelineDiagramData(projectId)
   const list = useSWR<PipelineListResponse>('/api/pipelines', fetchPipelines)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [sheetStageId, setSheetStageId] = useState<string | null>(null)
+  // The add or remove dialog the canvas controls asked for (R4.3, R5.2).
+  const [editRequest, setEditRequest] = useState<StageEditRequest | null>(null)
+  // The control or Stage_Card to focus once the dialog is gone and the diagram shows it (R4.11, R5.8).
+  const [pendingFocus, setPendingFocus] = useState<FocusTarget | null>(null)
+  const [announcement, setAnnouncement] = useState('')
 
   const data = pipeline.data
+  const editing = useMemo(
+    () =>
+      editable
+        ? diagramEditing(data, {
+            onAdd: (position) => setEditRequest({ kind: 'add', position }),
+            onRemove: (stageId) => setEditRequest({ kind: 'remove', stageId }),
+          })
+        : null,
+    [editable, data],
+  )
   const stages = useMemo(() => data?.stages ?? [], [data?.stages])
   const known = useMemo(() => storiesById(data?.board ?? null), [data?.board])
   const stageById = (id: string | null) => (id === null ? undefined : stages.find((s) => s.id === id))
@@ -576,6 +822,28 @@ export function PipelineDiagram({
     void pipeline.mutate()
     onPromotionStarted?.(promotionId)
   }
+
+  /** Cancel: close the dialog and return focus to the control that opened it. */
+  function closeEdit(opener: FocusTarget) {
+    setEditRequest(null)
+    setPendingFocus(opener)
+  }
+
+  /** Saved: close the dialog, announce the change, and focus the new or destination card (R4.11, R5.8, R6.3). */
+  function finishEdit(done: StageEditDone) {
+    setEditRequest(null)
+    setAnnouncement(done.announcement)
+    setPendingFocus(done.focusStageId ? { attr: 'data-stage-id', value: done.focusStageId } : null)
+  }
+
+  // Runs after the dialog's own focus return, and again when fresh data draws the target card.
+  useEffect(() => {
+    if (!pendingFocus) return
+    const timer = window.setTimeout(() => {
+      if (focusDiagramElement(pendingFocus)) setPendingFocus(null)
+    }, FOCUS_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [pendingFocus, data])
 
   const source = dialog ? stageById(dialog.sourceStageId) : undefined
   const dest = source ? stageById(source.destinationStageId) : undefined
@@ -595,7 +863,38 @@ export function PipelineDiagram({
         onBehind={(id) => setDialog({ kind: 'back', sourceStageId: id })}
         setupHref={setupHref}
         headerActions={headerActions}
+        editing={editing}
       />
+      {editRequest?.kind === 'add' && data?.pipeline ? (
+        <AddStageDialog
+          key={`add-${addPositionAttr(editRequest.position)}`}
+          projectId={projectId}
+          pipeline={data.pipeline}
+          stages={stages}
+          position={editRequest.position}
+          onClose={() => closeEdit({ attr: 'data-add-position', value: addPositionAttr(editRequest.position) })}
+          onChanged={() => pipeline.mutate()}
+          onDone={finishEdit}
+        />
+      ) : null}
+      {editRequest?.kind === 'remove' && data?.pipeline ? (
+        <RemoveStageDialog
+          key={`remove-${editRequest.stageId}`}
+          projectId={projectId}
+          pipeline={data.pipeline}
+          stages={stages}
+          stageId={editRequest.stageId}
+          storyCount={stageStories(data.board, editRequest.stageId).length}
+          onClose={() => closeEdit({ attr: 'data-remove-stage', value: editRequest.stageId })}
+          onChanged={() => pipeline.mutate()}
+          onDone={finishEdit}
+        />
+      ) : null}
+      {editable ? (
+        <p role="status" aria-live="polite" className="sr-only" data-slot="pipeline-edit-announcer">
+          {announcement}
+        </p>
+      ) : null}
       {dialog?.kind === 'promote' && source && dest ? (
         <DiagramPromoteDialog
           key={`promote-${source.id}`}
