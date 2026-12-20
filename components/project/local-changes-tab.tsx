@@ -14,6 +14,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { StatusPill, type StatusTone } from '@/components/ui/status-pill'
 import { useEnvironments } from '@/components/use-environments'
 import {
   ALL_NAMESPACES_VALUE,
@@ -54,10 +55,12 @@ import { cn } from '@/lib/utils'
 const INPUT_CLASS =
   'h-8 w-full rounded-md border bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
 
-const KIND_TONE: Record<LocalChangeClass, string> = {
-  added: 'border-success/40 text-success',
-  modified: 'border-border text-muted-foreground',
-  deleted: 'border-destructive/40 text-destructive',
+const CHECKBOX_CLASS = 'size-4 rounded outline-none focus-visible:ring-3 focus-visible:ring-ring/50'
+
+const KIND_TONE: Record<LocalChangeClass, StatusTone> = {
+  added: 'success',
+  modified: 'neutral',
+  deleted: 'danger',
 }
 
 const ALL = 'all'
@@ -66,12 +69,9 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback
 }
 
+/** A Local_Change class as a status pill: added, modified, or deleted (R3.10). */
 export function KindChip({ kind }: { kind: LocalChangeClass }) {
-  return (
-    <span className={cn('shrink-0 rounded border px-1.5 py-0.5 text-[10px] leading-none font-medium', KIND_TONE[kind])}>
-      {CHANGE_CLASS_LABELS[kind]}
-    </span>
-  )
+  return <StatusPill tone={KIND_TONE[kind]}>{CHANGE_CLASS_LABELS[kind]}</StatusPill>
 }
 
 type LocalChangesTabProps = {
@@ -228,69 +228,107 @@ export function LocalChangesTab({
                 onRefresh={onRefresh}
               />
 
-              <div className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,20rem)_minmax(0,1fr)] xl:items-start">
-                <div className="flex flex-col gap-2">
-                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <input
-                      type="checkbox"
-                      checked={allVisibleChecked}
-                      disabled={visibleIds.length === 0}
-                      onChange={() =>
-                        setChecked(
-                          allVisibleChecked
-                            ? selected.filter((id) => !visibleIds.includes(id))
-                            : [...new Set([...selected, ...visibleIds])],
-                        )
-                      }
-                    />
-                    Select all shown ({visible.length})
-                  </label>
-                  {visible.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No changes match the filters.</p>
-                  ) : null}
-                  {groups.map((group) => (
-                    <div key={group.type} className="flex flex-col gap-1">
-                      <h3 className="text-xs font-semibold text-muted-foreground">
-                        {groupLabel(group.type)} ({group.changes.length})
-                      </h3>
-                      <ul className="divide-y rounded-lg border">
-                        {group.changes.map((change) => (
-                          <li
-                            key={change.id}
-                            data-slot="local-change"
-                            className={cn('flex items-center gap-2 px-3 py-2', openId === change.id && 'bg-muted/60')}
-                          >
+              <div className="flex flex-col gap-4 xl:grid xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] xl:items-start">
+                <div className="flex min-w-0 flex-col gap-2">
+                  <div className="overflow-x-auto rounded-lg border">
+                    <table data-slot="local-changes-table" className="w-full border-collapse text-sm">
+                      <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+                        <tr className="border-b">
+                          <th scope="col" className="w-8 px-3 py-2">
                             <input
                               type="checkbox"
-                              aria-label={`Select ${change.fullName}`}
-                              checked={selected.includes(change.id)}
-                              onChange={() => setChecked(toggleId(selected, change.id))}
+                              aria-label={`Select all shown (${visible.length})`}
+                              checked={allVisibleChecked}
+                              disabled={visibleIds.length === 0}
+                              onChange={() =>
+                                setChecked(
+                                  allVisibleChecked
+                                    ? selected.filter((id) => !visibleIds.includes(id))
+                                    : [...new Set([...selected, ...visibleIds])],
+                                )
+                              }
+                              className={CHECKBOX_CLASS}
                             />
-                            <button
-                              type="button"
-                              aria-pressed={openId === change.id}
-                              onClick={() => setOpenId(change.id)}
-                              className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left text-sm"
+                          </th>
+                          <th scope="col" className="px-2 py-2 font-medium">
+                            Type
+                          </th>
+                          <th scope="col" className="px-2 py-2 font-medium">
+                            Name
+                          </th>
+                          <th scope="col" className="px-3 py-2 text-right font-medium">
+                            Status
+                          </th>
+                        </tr>
+                      </thead>
+                      {visible.length === 0 ? (
+                        <tbody>
+                          <tr>
+                            <td colSpan={4} className="px-3 py-3 text-sm text-muted-foreground">
+                              No changes match the filters.
+                            </td>
+                          </tr>
+                        </tbody>
+                      ) : null}
+                      {groups.map((group) => (
+                        <tbody key={group.type} className="border-b last:border-b-0">
+                          <tr>
+                            <th
+                              scope="colgroup"
+                              colSpan={4}
+                              className="bg-muted/20 px-3 py-1.5 text-left text-xs font-semibold text-muted-foreground"
                             >
-                              {isUnrecognized(change) ? (
-                                <span className="min-w-0 truncate font-mono text-xs" title={change.fullName}>
-                                  {change.files[0]?.path ?? change.fullName}
-                                </span>
-                              ) : (
-                                <ComponentName
-                                  displayName={change.displayName}
-                                  namespace={change.namespace}
-                                  fullName={change.fullName}
-                                  nameClassName="font-medium"
+                              {groupLabel(group.type)} ({group.changes.length})
+                            </th>
+                          </tr>
+                          {group.changes.map((change) => (
+                            <tr
+                              key={change.id}
+                              data-slot="local-change"
+                              className={cn('border-t hover:bg-muted/40', openId === change.id && 'bg-muted/60')}
+                            >
+                              <td className="px-3 py-2 align-middle">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Select ${change.fullName}`}
+                                  checked={selected.includes(change.id)}
+                                  onChange={() => setChecked(toggleId(selected, change.id))}
+                                  className={CHECKBOX_CLASS}
                                 />
-                              )}
-                              <KindChip kind={change.class} />
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
+                              </td>
+                              <td className="max-w-28 truncate px-2 py-2 align-middle text-xs text-muted-foreground" title={change.type}>
+                                {groupLabel(change.type)}
+                              </td>
+                              <td className="max-w-0 px-2 py-2 align-middle">
+                                <button
+                                  type="button"
+                                  aria-pressed={openId === change.id}
+                                  onClick={() => setOpenId(change.id)}
+                                  className="flex w-full min-w-0 items-center rounded-sm text-left text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                                >
+                                  {isUnrecognized(change) ? (
+                                    <span className="min-w-0 truncate font-mono text-xs" title={change.fullName}>
+                                      {change.files[0]?.path ?? change.fullName}
+                                    </span>
+                                  ) : (
+                                    <ComponentName
+                                      displayName={change.displayName}
+                                      namespace={change.namespace}
+                                      fullName={change.fullName}
+                                      nameClassName="font-medium"
+                                    />
+                                  )}
+                                </button>
+                              </td>
+                              <td className="px-3 py-2 text-right align-middle">
+                                <KindChip kind={change.class} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      ))}
+                    </table>
+                  </div>
                 </div>
 
                 <SourceViewer

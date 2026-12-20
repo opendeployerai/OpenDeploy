@@ -5,10 +5,25 @@ import {
   countByClass,
   describeBaseline,
   filterChanges,
-  retrieveFinished,
+  formatRelativeTime,
   summarizeChanges,
   toggleId,
 } from './project-detail-view'
+
+describe('formatRelativeTime', () => {
+  const now = Date.parse('2026-12-01T12:00:00.000Z')
+  it('reads just now, minutes, hours, and days, rounding down', () => {
+    expect(formatRelativeTime('2026-12-01T11:59:30.000Z', now)).toBe('just now')
+    expect(formatRelativeTime('2026-12-01T12:00:05.000Z', now)).toBe('just now')
+    expect(formatRelativeTime('2026-12-01T11:59:00.000Z', now)).toBe('1 minute ago')
+    expect(formatRelativeTime('2026-12-01T11:01:00.000Z', now)).toBe('59 minutes ago')
+    expect(formatRelativeTime('2026-12-01T10:00:00.000Z', now)).toBe('2 hours ago')
+    expect(formatRelativeTime('2026-11-28T12:00:00.000Z', now)).toBe('3 days ago')
+  })
+  it('falls back to the raw text for a bad date', () => {
+    expect(formatRelativeTime('soon', now)).toBe('soon')
+  })
+})
 
 describe('changeHeading', () => {
   it('names a component and an unrecognized file', () => {
@@ -52,12 +67,5 @@ describe('picker helpers', () => {
     expect(buildRetrieveBody(null, ['a'])).toMatchObject({ ok: false })
     expect(buildRetrieveBody('e', [])).toMatchObject({ ok: false })
     expect(buildRetrieveBody('e', ['a'])).toEqual({ ok: true, body: { sourceEnvId: 'e', changeIds: ['a'] } })
-  })
-
-  it('detects a finished retrieve', () => {
-    expect(retrieveFinished(null, null)).toBe(false)
-    expect(retrieveFinished('t1', 't1')).toBe(false)
-    expect(retrieveFinished('t1', 't2')).toBe(true)
-    expect(retrieveFinished(null, 't2')).toBe(true)
   })
 })

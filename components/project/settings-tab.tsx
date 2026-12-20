@@ -1,5 +1,6 @@
 'use client'
 
+import { GitBranch } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
 import { IdentityPrompt, RemoteList } from '@/components/git-panel'
@@ -12,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { StatusPill } from '@/components/ui/status-pill'
 import { requestJson } from '@/lib/environments/settings-view'
 import type { GitPanelData } from '@/lib/projects/git-view'
 import { versionControlBadge } from '@/lib/projects/projects-view'
@@ -48,6 +50,7 @@ export function SettingsTab({
   const [error, setError] = useState<string | null>(null)
   const [needsIdentity, setNeedsIdentity] = useState(false)
   const [confirmingRemove, setConfirmingRemove] = useState(false)
+  const remote = git?.remotes[0] ?? null
 
   async function setVersionControl(body: VcBody, fallback: string) {
     setBusy(true)
@@ -83,25 +86,36 @@ export function SettingsTab({
     <div className="flex flex-col gap-4">
       <section aria-label="Project" data-slot="settings-project-panel" className={PANEL_CLASS}>
         <h3 className="text-sm font-semibold">Project</h3>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-6 gap-y-2 text-sm">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-sm sm:grid-cols-[12rem_minmax(0,1fr)] sm:gap-y-3">
           <dt className="text-muted-foreground">Label</dt>
           <dd className="truncate">{project.label}</dd>
           <dt className="text-muted-foreground">Project folder</dt>
-          <dd className="truncate font-mono text-xs" title={project.root}>
+          <dd className="truncate font-mono text-xs leading-5" title={project.root}>
             {project.root}
           </dd>
           <dt className="text-muted-foreground">Default package directory</dt>
-          <dd className="truncate font-mono text-xs">{project.defaultPackageDir}</dd>
+          <dd className="truncate font-mono text-xs leading-5">{project.defaultPackageDir}</dd>
+          <dt className="text-muted-foreground">Version control</dt>
+          <dd>
+            <StatusPill tone={project.versionControl ? 'info' : 'neutral'} icon={GitBranch}>
+              {versionControlBadge(project.versionControl)}
+            </StatusPill>
+          </dd>
+          {project.versionControl ? (
+            <>
+              <dt className="text-muted-foreground">Branch</dt>
+              <dd className="truncate font-mono text-xs leading-5">{git?.currentBranch ?? '—'}</dd>
+              <dt className="text-muted-foreground">Remote</dt>
+              <dd className="truncate font-mono text-xs leading-5" title={remote?.fetchUrl ?? undefined}>
+                {git ? (remote ? [remote.name, remote.fetchUrl].filter(Boolean).join(' · ') : 'None') : '—'}
+              </dd>
+            </>
+          ) : null}
         </dl>
       </section>
 
       <section aria-label="Version control" data-slot="settings-vc-panel" className={PANEL_CLASS}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className="text-sm font-semibold">Version control</h3>
-          <span className="rounded-md border px-2 py-0.5 text-xs text-muted-foreground">
-            {versionControlBadge(project.versionControl)}
-          </span>
-        </div>
+        <h3 className="text-sm font-semibold">Version control</h3>
         {project.versionControl ? (
           <>
             <p className="text-sm text-muted-foreground">

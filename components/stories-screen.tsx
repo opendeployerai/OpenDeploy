@@ -1,10 +1,13 @@
 'use client'
 
+import { GitBranch } from 'lucide-react'
 import Link from 'next/link'
-import { useId, useState, type FormEvent } from 'react'
+import { Fragment, useId, useState, type FormEvent } from 'react'
 import useSWR from 'swr'
 import { AgentBadge } from '@/components/agent-badge'
 import { Button } from '@/components/ui/button'
+import { StatusPill } from '@/components/ui/status-pill'
+import { featureBranchName } from '@/lib/git/refs'
 import {
   buildCommitBody,
   checkCommitForm,
@@ -197,36 +200,87 @@ export function StoriesList({
         <p className="text-sm text-muted-foreground">No user stories yet. Create one above to get a feature branch.</p>
       ) : null}
       {stories && stories.length > 0 ? (
-        <ul className="divide-y rounded-lg border">
-          {stories.map((story) => (
-            <li key={story.id} className="flex flex-col gap-3 px-4 py-3">
-              <div className="flex flex-wrap items-start gap-3">
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                  <span className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-medium">
-                      <span className="font-mono">{story.id}</span> {story.title}
-                    </span>
-                    <AgentBadge startedBy={story.startedBy} />
-                  </span>
-                  <span className="text-xs text-muted-foreground">Stage: {stageLabel(story.id)}</span>
-                  <span className="break-words font-mono text-xs text-muted-foreground">
-                    {story.changeList.length === 0 ? 'No components committed yet.' : story.changeList.join(', ')}
-                  </span>
-                </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  aria-expanded={committing === story.id}
-                  aria-label={`Commit to ${story.id}`}
-                  onClick={() => onToggleCommit(story.id)}
-                >
-                  {committing === story.id ? 'Close' : 'Commit'}
-                </Button>
-              </div>
-              {committing === story.id ? renderCommit(story) : null}
-            </li>
-          ))}
-        </ul>
+        <div className="overflow-x-auto rounded-lg border">
+          <table data-slot="stories-table" className="w-full border-collapse text-sm">
+            <thead className="bg-muted/40 text-left text-xs text-muted-foreground">
+              <tr className="border-b">
+                <th scope="col" className="px-4 py-2 font-medium">
+                  ID
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Title
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Feature branch
+                </th>
+                <th scope="col" className="px-3 py-2 text-right font-medium">
+                  Components
+                </th>
+                <th scope="col" className="px-3 py-2 font-medium">
+                  Stage
+                </th>
+                <th scope="col" className="px-4 py-2">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {stories.map((story) => {
+                const stage = stageLabel(story.id)
+                const components =
+                  story.changeList.length === 0 ? 'No components committed yet.' : story.changeList.join(', ')
+                return (
+                  <Fragment key={story.id}>
+                    <tr data-slot="story-row" className="border-t align-top first:border-t-0 hover:bg-muted/40">
+                      <td className="px-4 py-2.5 font-mono text-xs whitespace-nowrap">{story.id}</td>
+                      <td className="max-w-80 px-3 py-2.5">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">{story.title}</span>
+                          <AgentBadge startedBy={story.startedBy} />
+                        </span>
+                        <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground" title={components}>
+                          {components}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                          <GitBranch aria-hidden="true" className="size-3.5 shrink-0" />
+                          {featureBranchName(story.id)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">{story.changeList.length}</td>
+                      <td className="px-3 py-2.5">
+                        {stage === '—' ? (
+                          <span className="text-muted-foreground">—</span>
+                        ) : (
+                          <StatusPill tone="info">{stage}</StatusPill>
+                        )}
+                      </td>
+                      <td className="px-4 py-2 text-right">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          aria-expanded={committing === story.id}
+                          aria-label={`Commit to ${story.id}`}
+                          onClick={() => onToggleCommit(story.id)}
+                        >
+                          {committing === story.id ? 'Close' : 'Commit'}
+                        </Button>
+                      </td>
+                    </tr>
+                    {committing === story.id ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 pb-3">
+                          {renderCommit(story)}
+                        </td>
+                      </tr>
+                    ) : null}
+                  </Fragment>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       ) : null}
     </section>
   )

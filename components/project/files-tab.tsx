@@ -1,5 +1,6 @@
 'use client'
 
+import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen } from 'lucide-react'
 import { useEffect, useId, useState } from 'react'
 import useSWR from 'swr'
 import { KindChip } from '@/components/project/local-changes-tab'
@@ -90,6 +91,14 @@ export function FilesTab({ projectId, path, onOpen, onRetrieve }: FilesTabProps)
 
 // --- File_Tree -----------------------------------------------------------------
 
+const TREE_ROW_CLASS =
+  'flex w-full min-w-0 items-center gap-1.5 rounded-sm py-1 pr-2 text-left text-sm outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50'
+
+/** Each level indents by 1 rem, as in the demo's tree. */
+function treeIndent(depth: number): { paddingLeft: string } {
+  return { paddingLeft: `${0.5 + depth}rem` }
+}
+
 function listingUrl(base: string, dir: string): string {
   return dir === '' ? base : `${base}?dir=${encodeURIComponent(dir)}`
 }
@@ -115,7 +124,7 @@ function TreeLevel({
   const listing = useSWR<DirListing>(listingUrl(base, dir), (url: string) =>
     requestJson<DirListing>(url, {}, 'Could not load the folder.'),
   )
-  const indent = { paddingLeft: `${0.5 + depth * 0.875}rem` }
+  const indent = treeIndent(depth)
 
   if (listing.error) {
     return (
@@ -174,17 +183,17 @@ function TreeEntry({
   onToggle: (dir: string) => void
   onOpen: (path: string) => void
 }) {
-  const indent = { paddingLeft: `${0.5 + depth * 0.875}rem` }
-  const row = 'flex w-full min-w-0 items-center gap-1.5 py-1 pr-2 text-left text-sm hover:bg-muted/60'
+  const indent = treeIndent(depth)
 
   if (entry.kind === 'dir') {
     const open = expanded.has(entry.path)
+    const Chevron = open ? ChevronDown : ChevronRight
+    const FolderIcon = open ? FolderOpen : Folder
     return (
       <li data-slot="file-tree-dir">
-        <button type="button" aria-expanded={open} onClick={() => onToggle(entry.path)} style={indent} className={row}>
-          <span aria-hidden="true" className="w-3 shrink-0 text-xs text-muted-foreground">
-            {open ? '▾' : '▸'}
-          </span>
+        <button type="button" aria-expanded={open} onClick={() => onToggle(entry.path)} style={indent} className={TREE_ROW_CLASS}>
+          <Chevron aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <FolderIcon aria-hidden="true" className="size-4 shrink-0 text-primary/80" />
           <span className="min-w-0 truncate" title={entry.path}>
             {entry.name}
           </span>
@@ -212,9 +221,10 @@ function TreeEntry({
         aria-current={current ? 'true' : undefined}
         onClick={() => onOpen(entry.path)}
         style={indent}
-        className={cn(row, current && 'bg-muted font-medium')}
+        className={cn(TREE_ROW_CLASS, current && 'bg-muted font-medium')}
       >
-        <span aria-hidden="true" className="w-3 shrink-0" />
+        <span aria-hidden="true" className="w-3.5 shrink-0" />
+        <FileText aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 truncate font-mono text-xs" title={entry.path}>
           {entry.name}
         </span>
@@ -275,11 +285,12 @@ function SearchResults({
                 onClick={() => onOpen(match)}
                 title={match}
                 className={cn(
-                  'w-full truncate px-2 py-1 text-left font-mono text-xs hover:bg-muted/60',
+                  'flex w-full min-w-0 items-center gap-1.5 px-2 py-1 text-left font-mono text-xs outline-none hover:bg-muted/60 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50',
                   selected === match && 'bg-muted font-medium',
                 )}
               >
-                {match}
+                <FileText aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 truncate">{match}</span>
               </button>
             </li>
           ))}

@@ -12,7 +12,7 @@ import {
 } from './project-page-state'
 
 // Feature: pipeline-project-ux-and-org-tracking, Property 7
-// Page state round trip: parse(serialize(state)) equals state; an unknown tab parses to `changes`.
+// Page state round trip: parse(serialize(state)) equals state; an unknown tab parses to the default tab (`files`).
 // **Validates: Requirements 3.5**
 
 const RUNS = { numRuns: 200 }
@@ -60,7 +60,7 @@ describe('Property 7: Page state round trip', () => {
     )
   })
 
-  it('serialize omits tab=changes and an absent path', () => {
+  it('serialize omits the default tab and an absent path', () => {
     fc.assert(
       fc.property(stateArb, (state) => {
         const params = new URLSearchParams(projectPageState.serialize(state))
@@ -74,7 +74,7 @@ describe('Property 7: Page state round trip', () => {
     )
   })
 
-  it('an unknown or missing tab parses to changes', () => {
+  it('an unknown or missing tab parses to the default tab', () => {
     fc.assert(
       fc.property(fc.option(unknownTabArb, { nil: undefined }), fc.option(pathArb, { nil: null }), (tab, path) => {
         const params = new URLSearchParams()
@@ -137,7 +137,7 @@ describe('Property 7: tab visibility', () => {
     )
   })
 
-  it('effectiveProjectTab returns the tab when visible and changes when hidden', () => {
+  it('effectiveProjectTab returns the tab when visible and the default tab when hidden', () => {
     fc.assert(
       fc.property(tabArb, fc.boolean(), (tab: ProjectTab, versionControl) => {
         const hidden = !versionControl && VERSION_CONTROL_TABS.includes(tab)

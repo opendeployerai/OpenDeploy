@@ -8,7 +8,7 @@ import { KindChip, LocalChangesTab } from '@/components/project/local-changes-ta
 import type { ProjectDetailResponse } from '@/components/project/project-detail-types'
 import { ProjectHeader } from '@/components/project/project-header'
 import { ProjectPage } from '@/components/project/project-page'
-import { ProjectSummary } from '@/components/project/project-summary'
+import { ProjectOverview, UNAVAILABLE_RECOVERY_HINT } from '@/components/project/project-overview'
 import { SettingsTab } from '@/components/project/settings-tab'
 import { fileContentUrl, SourceViewer } from '@/components/project/source-viewer'
 import { StoriesPanel } from '@/components/stories-screen'
@@ -132,25 +132,38 @@ function renderPage(
   })
 }
 
-const tabLabels = (html: string) => [...html.matchAll(/role="tab"[^>]*>([^<]+)<\/button>/g)].map((m) => m[1])
+/** Each tab's label text, before any count badge. */
+const tabLabels = (html: string) => [...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1])
 
 describe('Project_Page tabs', () => {
-  it('shows every tab and opens on Local changes (R3.2)', () => {
+  it('shows every tab in order and opens on Files (R3.5)', () => {
     const html = renderPage('')
-    expect(tabLabels(html)).toEqual(['Local changes', 'Files', 'Git', 'User stories', 'Pipeline', 'Settings'])
+    expect(tabLabels(html)).toEqual(['Files', 'Local changes', 'User stories', 'Pipeline', 'Git', 'Settings'])
+    expect(html).toMatch(/aria-selected="true"[^>]*>Files</)
+    expect(html).toContain('data-slot="files-tab"')
+  })
+
+  it('hides User stories, Pipeline, and Git while Version_Control is off (R3.5)', () => {
+    const html = renderPage('', { p: project({ versionControl: false }) })
+    expect(tabLabels(html)).toEqual(['Files', 'Local changes', 'Settings'])
+  })
+
+  it('falls back to Files when the address asks for a hidden tab (R3.5)', () => {
+    const html = renderPage('?tab=git', { p: project({ versionControl: false }) })
+    expect(html).toContain('data-slot="files-tab"')
+    expect(html).not.toContain('data-slot="git-tab"')
+  })
+
+  it('keeps the old tab=changes address on Local changes (R3.7)', () => {
+    const html = renderPage('?tab=changes')
     expect(html).toMatch(/aria-selected="true"[^>]*>Local changes</)
     expect(html).toContain('data-slot="changes-tab"')
   })
 
-  it('hides Git, User stories, and Pipeline while Version_Control is off (R3.3)', () => {
-    const html = renderPage('', { p: project({ versionControl: false }) })
-    expect(tabLabels(html)).toEqual(['Local changes', 'Files', 'Settings'])
-  })
-
-  it('falls back to Local changes when the address asks for a hidden tab (R3.3)', () => {
-    const html = renderPage('?tab=git', { p: project({ versionControl: false }) })
-    expect(html).toContain('data-slot="changes-tab"')
-    expect(html).not.toContain('data-slot="git-tab"')
+  it('shows the Local_Changes count on the Local changes tab (R3.6)', () => {
+    const html = renderPage('')
+    expect(html).toMatch(/id="project-tab-changes"[^>]*>Local changes<span data-slot="tab-count"[^>]*><span class="sr-only">, <\/span>3<\/span>/)
+    expect(renderPage('', { changes: { status: 'no_baseline', message: 'x', offerRetrieve: true } })).not.toContain('data-slot="tab-count"')
   })
 
   it('opens the tab in the address (R3.5)', () => {
@@ -159,40 +172,69 @@ describe('Project_Page tabs', () => {
     expect(renderPage('?tab=stories')).toContain('data-slot="stories-tab"')
   })
 
-  it('shows the summary next to the tabs (R3.4)', () => {
+  it('shows the overview strip above the tabs (R3.4)', () => {
     const html = renderPage('')
-    expect(html).toContain('aria-label="Project summary"')
-    expect(html).toContain('lg:col-start-2')
+    expect(html).toContain('aria-label="Project overview"')
+    expect(html).toContain('sm:grid-cols-3')
+    expect(html.indexOf('data-slot="project-overview"')).toBeLessThan(html.indexOf('role="tablist"'))
   })
 })
 
-describe('ProjectHeader (R3.1)', () => {
-  const header = (p: LocalProjectView, currentBranch: string | null = 'main') =>
-    render(createElement(ProjectHeader, { project: p, currentBranch, isRetrieving: false, onRetrieve: noop }))
+describe('ProjectHeader (R3.1, R3.2, R3.3)', () => {
+  const header = (
+    p: LocalProjectView,
+    currentBranch: string | null = 'main',
+    extra: { isRetrieving?: boolean; pipelineHref?: string } = {},
+  ) =>
+    render(
+      createElement(ProjectHeader, {
+        project: p,
+        currentBranch,
+        isRetrieving: extra.isRetrieving ?? false,
+        onRetrieve: noop,
+        pipelineHref: extra.pipelineHref ?? '/projects/p1?tab=pipeline',
+      }),
+    )
+  const retrieveButton = (html: string) => /<button[^>]*data-slot="retrieve-action"[^>]*>/.exec(html)?.[0] ?? ''
 
-  it('shows label, root, badges, branch chip, and Retrieve', () => {
+  it('shows label, root, status pills, branch with icon, and Retrieve', () => {
     const html = header(project())
-    expect(html).toContain('Acme App')
+    expect(html).toMatch(/<h1[^>]*>Acme App<\/h1>/)
     expect(html).toContain('/work/acme-app')
-    expect(html).toMatch(/data-slot="availability-badge"[^>]*>Available</)
-    expect(html).toMatch(/data-slot="vc-badge"[^>]*>Version control on</)
+    expect(html).toMatch(/data-slot="availability-badge" data-tone="success"[\s\S]*?Available<\/span>/)
+    expect(html).toMatch(/data-slot="vc-badge" data-tone="info"[\s\S]*?Version control on<\/span>/)
     expect(html).toContain('data-slot="branch-chip"')
     expect(html).toContain('title="Current branch: main"')
-    expect(html).toMatch(/<button[^>]*>Retrieve<\/button>/)
+    expect(html).toMatch(/data-slot="branch-chip"[^>]*><svg[^>]*aria-hidden="true"/)
+    expect(retrieveButton(html)).not.toMatch(/ (aria-)?disabled=/)
+  })
+
+  it('shows the Pipeline action only while Version_Control is on', () => {
+    const link = /<a[^>]*data-slot="pipeline-action"[^>]*>/.exec(header(project()))?.[0] ?? ''
+    expect(link).toContain('href="/projects/p1?tab=pipeline"')
+    expect(header(project({ versionControl: false }))).not.toContain('data-slot="pipeline-action"')
   })
 
   it('hides the branch chip while Version_Control is off or the branch is unknown', () => {
     const off = header(project({ versionControl: false }))
-    expect(off).toMatch(/data-slot="vc-badge"[^>]*>Version control off</)
+    expect(off).toMatch(/data-slot="vc-badge" data-tone="neutral"[\s\S]*?Version control off<\/span>/)
     expect(off).not.toContain('data-slot="branch-chip"')
     expect(header(project(), null)).not.toContain('data-slot="branch-chip"')
   })
 
-  it('marks an unavailable project and disables Retrieve', () => {
+  it('marks an unavailable project and disables Retrieve natively', () => {
     const html = header(project({ availability: { available: false, reason: 'missing_root' } }))
-    expect(html).toMatch(/data-slot="availability-badge"[^>]*>Unavailable</)
-    expect(html).toContain('The project folder cannot be found.')
-    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Retrieve<\/button>/)
+    expect(html).toMatch(/data-slot="availability-badge" data-tone="danger"[\s\S]*?Unavailable<\/span>/)
+    expect(retrieveButton(html)).toMatch(/ disabled=""/)
+    expect(retrieveButton(html)).not.toContain('aria-disabled="true"')
+  })
+
+  it('keeps Retrieve focusable but aria-disabled while a retrieve runs (R1.5, R2.16)', () => {
+    const html = header(project(), 'main', { isRetrieving: true })
+    const button = retrieveButton(html)
+    expect(button).toContain('aria-disabled="true"')
+    expect(button).not.toMatch(/ disabled=/)
+    expect(html).toContain('Retrieving…')
   })
 
   it('takes the branch chip from the Git data on the page', () => {
@@ -200,35 +242,57 @@ describe('ProjectHeader (R3.1)', () => {
   })
 })
 
-describe('ProjectSummary (R3.4)', () => {
-  it('lists the Package_Directories and the last Project_Retrieve', () => {
-    const html = render(
-      createElement(ProjectSummary, {
-        packageDirectories: detail(project()).packageDirectories,
-        lastRetrieve: {
-          sourceEnvId: 'dev',
-          sourceLabel: 'Dev sandbox',
-          componentIds: ['ApexClass:A', 'ApexClass:B'],
-          fileCount: 1,
-          finishedAt: '2026-12-01T10:00:00.000Z',
-        },
-        isRetrieving: true,
+describe('ProjectOverview (R3.4, R3.8)', () => {
+  const overview = (
+    p: LocalProjectView,
+    extra: Partial<Parameters<typeof ProjectOverview>[0]> = {},
+  ) =>
+    render(
+      createElement(ProjectOverview, {
+        project: p,
+        packageDirectories: detail(p).packageDirectories,
+        lastRetrieve: null,
+        changes: okChanges,
+        changesHref: '/projects/p1?tab=changes',
+        ...extra,
       }),
     )
+
+  it('shows the default directory with "+N more", the last retrieve, and the change counts', () => {
+    const html = overview(project(), {
+      lastRetrieve: {
+        sourceEnvId: 'dev',
+        sourceLabel: 'Dev sandbox',
+        componentIds: ['ApexClass:A'],
+        fileCount: 1,
+        finishedAt: '2026-12-01T10:00:00.000Z',
+      },
+    })
     expect(html).toContain('Package directories')
     expect(html).toContain('force-app')
-    expect(html).toContain('unpackaged')
-    expect(html).toContain('Default')
-    expect(html).toContain('From Dev sandbox on')
-    expect(html).toContain('2 components, 1 file.')
-    expect(html).toContain('Retrieve started.')
+    expect(html).toMatch(/title="unpackaged"[^>]*>\+1 more/)
+    expect(html).toContain('Dev sandbox')
+    expect(html).toContain('dateTime="2026-12-01T10:00:00.000Z"')
+    expect(html).toMatch(/<a[^>]*href="\/projects\/p1\?tab=changes"/)
+    expect(html).toContain('3 components')
+    expect(html).toContain('(1 added, 1 modified, 1 deleted)')
   })
 
-  it('says when nothing was retrieved or no directories exist', () => {
-    const html = render(createElement(ProjectSummary, { packageDirectories: [], lastRetrieve: null, isRetrieving: false }))
-    expect(html).toContain('No package directories are available.')
-    expect(html).toContain('Nothing has been retrieved into this project yet.')
-    expect(html).not.toContain('Retrieve started.')
+  it('says Never without a retrieve and handles a missing baseline', () => {
+    const html = overview(project(), {
+      packageDirectories: [],
+      changes: { status: 'no_baseline', message: 'x', offerRetrieve: true },
+    })
+    expect(html).toContain('Never')
+    expect(html).toContain('No baseline yet')
+    expect(html).not.toContain('more')
+  })
+
+  it('shows the reason and recovery hint instead while unavailable (R3.8)', () => {
+    const html = overview(project({ availability: { available: false, reason: 'missing_root' } }))
+    expect(html).toContain('The project folder cannot be found.')
+    expect(html).toContain(UNAVAILABLE_RECOVERY_HINT)
+    expect(html).not.toContain('Package directories')
   })
 })
 

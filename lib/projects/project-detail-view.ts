@@ -55,6 +55,26 @@ export function formatTimestamp(iso: string): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString()
 }
 
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+const DAY_MS = 24 * HOUR_MS
+
+/**
+ * A time as relative text, such as "3 minutes ago". Under a minute (and slightly in
+ * the future, from clock skew) reads "just now"; units round down. Falls back to the
+ * raw text when it is not a date.
+ */
+export function formatRelativeTime(iso: string, now: number): string {
+  const at = Date.parse(iso)
+  if (Number.isNaN(at) || Number.isNaN(now)) return iso
+  const age = now - at
+  const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? '' : 's'} ago`
+  if (age < MINUTE_MS) return 'just now'
+  if (age < HOUR_MS) return unit(Math.floor(age / MINUTE_MS), 'minute')
+  if (age < DAY_MS) return unit(Math.floor(age / HOUR_MS), 'hour')
+  return unit(Math.floor(age / DAY_MS), 'day')
+}
+
 /** Adds or removes `id` from the selection, keeping the order stable. */
 export function toggleId(selected: readonly string[], id: string): string[] {
   return selected.includes(id) ? selected.filter((value) => value !== id) : [...selected, id]
@@ -76,13 +96,4 @@ export function buildRetrieveBody(sourceEnvId: string | null, selected: readonly
   if (!sourceEnvId) return { ok: false, message: 'Choose a source environment.' }
   if (selected.length === 0) return { ok: false, message: 'Select at least one change to retrieve.' }
   return { ok: true, body: { sourceEnvId, changeIds: [...selected] } }
-}
-
-/** How long to keep checking for a finished retrieve after one starts. */
-export const RETRIEVE_POLL_INTERVAL_MS = 2000
-export const RETRIEVE_POLL_TIMEOUT_MS = 10 * 60 * 1000
-
-/** A retrieve is done once the recorded last retrieve differs from the one seen when it started. */
-export function retrieveFinished(before: string | null, current: string | null): boolean {
-  return current !== null && current !== before
 }

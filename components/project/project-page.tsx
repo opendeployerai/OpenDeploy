@@ -2,23 +2,24 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import useSWR from 'swr'
 import { GitPanel } from '@/components/git-panel'
 import { PIPELINE_INTRO, PipelinePanel } from '@/components/pipeline-board-screen'
 import { ProjectHeader } from '@/components/project/project-header'
 import type { ProjectDetailResponse } from '@/components/project/project-detail-types'
-import { ProjectSummary } from '@/components/project/project-summary'
+import { ProjectOverview } from '@/components/project/project-overview'
 import { ProjectTabs } from '@/components/project/project-tabs'
 import { FilesTab } from '@/components/project/files-tab'
 import { LocalChangesTab } from '@/components/project/local-changes-tab'
-import { RetrievePickerDialog } from '@/components/project-detail-screen'
+import { RetrievePanel, retryInitial, type RetrieveInitial } from '@/components/project/retrieve-panel'
+import { RetrieveStatus } from '@/components/project/retrieve-status'
+import { useRetrieveJob } from '@/components/project/use-retrieve-job'
 import { SettingsTab } from '@/components/project/settings-tab'
 import { STORIES_INTRO, StoriesPanel } from '@/components/stories-screen'
 import { requestJson } from '@/lib/environments/settings-view'
 import { requestGitJson, type GitPanelData } from '@/lib/projects/git-view'
 import type { LocalChangesResult } from '@/lib/projects/local-changes'
-import { RETRIEVE_POLL_INTERVAL_MS, RETRIEVE_POLL_TIMEOUT_MS, retrieveFinished } from '@/lib/projects/project-detail-view'
 import {
   effectiveProjectTab,
   projectPageState,
@@ -43,14 +44,11 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   const state = projectPageState.parse(searchParams)
 
   const base = `/api/projects/${encodeURIComponent(projectId)}`
-  const [retrieving, setRetrieving] = useState<{ before: string | null; startedAt: number } | null>(null)
   const [picking, setPicking] = useState(false)
-  const [lastSeen, setLastSeen] = useState<string | null>(null)
-  const isRetrieving = retrieving !== null && !retrieveFinished(retrieving.before, lastSeen)
+  // The selection a Retry reopens the picker with (R1.8); cleared when the picker opens normally.
+  const [pickerInitial, setPickerInitial] = useState<RetrieveInitial | undefined>(undefined)
 
-  const detail = useSWR<ProjectDetailResponse>(base, fetchJson('Could not load the project.'), {
-    refreshInterval: isRetrieving ? RETRIEVE_POLL_INTERVAL_MS : 0,
-  })
+  const detail = useSWR<ProjectDetailResponse>(base, fetchJson('Could not load the project.'))
   const project = detail.data?.project ?? null
   const available = project ? availabilityBadge(project.availability).available : false
   const versionControl = project?.versionControl ?? false
@@ -58,27 +56,34 @@ export function ProjectPage({ projectId }: { projectId: string }) {
   const changes = useSWR<LocalChangesResult>(
     project && available ? `${base}/changes` : null,
     fetchJson('Could not compute the local changes.'),
-    { refreshInterval: isRetrieving ? RETRIEVE_POLL_INTERVAL_MS : 0 },
   )
   // Same key and fetcher as the Git panel, so the branch chip follows its actions.
   const git = useSWR<GitPanelData>(project && available && versionControl ? `${base}/git` : null, (url: string) =>
     requestGitJson<GitPanelData>(url, {}, 'Could not load Git status.'),
   )
 
-  const lastFinishedAt = detail.data?.lastRetrieve?.finishedAt ?? null
-  if (lastFinishedAt !== lastSeen) setLastSeen(lastFinishedAt)
-  // A failed retrieve never records a snapshot, so stop waiting after a while.
-  useEffect(() => {
-    if (!retrieving) return
-    const timer = setTimeout(() => setRetrieving(null), RETRIEVE_POLL_TIMEOUT_MS)
-    return () => clearTimeout(timer)
-  }, [retrieving])
+  // Reload the detail and Local_Changes once the job finishes (R1.7). A failed run
+  // may also have left files changed (R1.9), so both outcomes refresh.
+  const retrieve = useRetrieveJob(projectId, () => {
+    void detail.mutate()
+    void changes.mutate()
+  })
+  const isRetrieving = retrieve.state.kind === 'running'
+
+  function openPicker(initial?: RetrieveInitial) {
+    setPickerInitial(initial)
+    setPicking(true)
+  }
 
   function navigate(next: ProjectPageState) {
     router.push(`${pathname}${projectPageState.serialize(next)}`, { scroll: false })
   }
 
   const activeTab = effectiveProjectTab(state.tab, versionControl)
+  // `changes` is not the default tab, so this always carries `tab=changes`.
+  const changesHref = `${pathname}${projectPageState.serialize({ tab: 'changes', path: null })}`
+  // The Local changes tab count, shown once the changes are known (R3.6).
+  const tabCounts = changes.data?.status === 'ok' ? { changes: changes.data.changes.length } : undefined
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -86,7 +91,8 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         project={project}
         currentBranch={git.data?.currentBranch ?? null}
         isRetrieving={isRetrieving}
-        onRetrieve={() => setPicking(true)}
+        onRetrieve={() => openPicker()}
+        pipelineHref={`${pathname}${projectPageState.serialize({ tab: 'pipeline', path: null })}`}
       />
 
       <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 px-6 py-8 md:px-10">
@@ -97,19 +103,28 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         ) : null}
         {detail.isLoading && !detail.data ? <p className="text-sm text-muted-foreground">Loading project…</p> : null}
 
+        <RetrieveStatus
+          state={retrieve.state}
+          checkFailed={retrieve.checkFailed}
+          changesHref={changesHref}
+          onRetry={(job) => openPicker(retryInitial(job) ?? undefined)}
+          onDismiss={retrieve.dismiss}
+        />
+
         {detail.data && project ? (
-          <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_18rem] lg:items-start">
-            <div className="lg:col-start-2 lg:row-start-1">
-              <ProjectSummary
-                packageDirectories={detail.data.packageDirectories}
-                lastRetrieve={detail.data.lastRetrieve}
-                isRetrieving={isRetrieving}
-              />
-            </div>
-            <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+          <div className="flex flex-col gap-6">
+            <ProjectOverview
+              project={project}
+              packageDirectories={detail.data.packageDirectories}
+              lastRetrieve={detail.data.lastRetrieve}
+              changes={changes.data ?? null}
+              changesHref={changesHref}
+            />
+            <div className="min-w-0">
               <ProjectTabs
                 versionControl={versionControl}
                 active={activeTab}
+                counts={tabCounts}
                 onSelect={(tab: ProjectTab) => navigate({ tab, path: state.path })}
               >
                 <TabContent
@@ -125,7 +140,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
                       error={changes.error ? errorMessage(changes.error, 'Could not compute the local changes.') : null}
                       isRefreshing={changes.isValidating}
                       onRefresh={() => changes.mutate()}
-                      onRetrieve={() => setPicking(true)}
+                      onRetrieve={() => openPicker()}
                     />
                   }
                   files={
@@ -133,7 +148,7 @@ export function ProjectPage({ projectId }: { projectId: string }) {
                       projectId={projectId}
                       path={state.path}
                       onOpen={(path) => navigate({ tab: 'files', path })}
-                      onRetrieve={() => setPicking(true)}
+                      onRetrieve={() => openPicker()}
                     />
                   }
                   settings={
@@ -155,13 +170,14 @@ export function ProjectPage({ projectId }: { projectId: string }) {
         ) : null}
       </main>
 
-      <RetrievePickerDialog
+      <RetrievePanel
         projectId={projectId}
         open={picking}
         onOpenChange={setPicking}
-        onStarted={() => {
-          setRetrieving({ before: lastFinishedAt, startedAt: Date.now() })
-          void detail.mutate()
+        initial={pickerInitial}
+        onStarted={(job) => {
+          setPickerInitial(undefined)
+          retrieve.start(job)
         }}
       />
     </div>
@@ -216,6 +232,7 @@ function TabContent({
           <p className="text-sm text-muted-foreground">{PIPELINE_INTRO}</p>
           <PipelinePanel
             projectId={projectId}
+            editable
             setupHref={`${root}/pipeline/setup`}
             onSelectProject={(id) => {
               if (id !== projectId) router.push(`/projects/${encodeURIComponent(id)}${projectPageState.serialize({ tab: 'pipeline', path: null })}`)
