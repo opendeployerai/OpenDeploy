@@ -54,6 +54,13 @@ export const TIMEOUTS = {
   job: 60_000,
 } as const
 
+/**
+ * Name of the Staging_Project that job commands (`report`, `cancel`, `quick`) run in.
+ * Some CLI versions resolve an SFDX project from the working directory while reporting
+ * an in-progress job and fail outside one, so these commands need a project as `cwd`.
+ */
+export const JOB_STATUS_PROJECT = '00000000-0000-4000-8000-00000000a0b5'
+
 /** At most this many `org list metadata` commands run at once for one listing. */
 export const LIST_METADATA_PARALLELISM = 3
 
@@ -935,6 +942,7 @@ export class CliOrgGateway implements OrgGateway {
       await runSf<unknown>({
         args: ['project', 'deploy', 'quick', '--job-id', jobId, '--target-org', target, '--async'],
         timeoutMs: TIMEOUTS.job, class: 'batch',
+        cwd: await this.jobStatusProject(),
       }),
     )
     return parseJobId(result, 'project deploy quick')
@@ -947,6 +955,7 @@ export class CliOrgGateway implements OrgGateway {
       await runSf<unknown>({
         args: ['project', 'deploy', 'report', '--job-id', jobId, '--target-org', target],
         timeoutMs: TIMEOUTS.job, class: 'interactive',
+        cwd: await this.jobStatusProject(),
       }),
     )
     return parseDeployReport(result)
@@ -959,8 +968,17 @@ export class CliOrgGateway implements OrgGateway {
       await runSf<unknown>({
         args: ['project', 'deploy', 'cancel', '--job-id', jobId, '--target-org', target, '--async'],
         timeoutMs: TIMEOUTS.job, class: 'interactive',
+        cwd: await this.jobStatusProject(),
       }),
     )
+  }
+
+  /**
+   * The minimal Staging_Project job commands run in. Created on every call, so it
+   * survives the startup cleanup of stale staging folders.
+   */
+  private async jobStatusProject(): Promise<string> {
+    return createStagingProject(this.stagingRoot, JOB_STATUS_PROJECT)
   }
 
   /* ------------------------------------------------------------ validation */
