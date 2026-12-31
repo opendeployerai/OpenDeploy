@@ -1,0 +1,38 @@
+{
+  "voice": "cjVigY5qzO86Huf0OWal",
+  "model": "eleven_v4",
+  "lines": [
+    {
+      "id": "team",
+      "text": "Meet your new release team: two AI agents, five orgs, and one pipeline, all through MCP."
+    },
+    {
+      "id": "rules",
+      "text": "You set the rules once. Agents can deploy anywhere, except production. Production always waits for you."
+    },
+    {
+      "id": "agents",
+      "text": "One agent drives the release train. Another fixes an urgent bug in the hotfix org, at the same time."
+    },
+    {
+      "id": "pipeline",
+      "text": "Every promotion merges the stories, validates, and deploys, one stage at a time."
+    },
+    {
+      "id": "approve",
+      "text": "The hotfix reaches production, and stops. You check the changes and the tests, type the org name, and approve. The agent can't."
+    },
+    {
+      "id": "back",
+      "text": "Then the fix is back-promoted, so UAT never loses it."
+    },
+    {
+      "id": "audit",
+      "text": "And every tool call is on the record."
+    },
+    {
+      "id": "end",
+      "text": "OpenDeployer. Rapid Salesforce delivery, automated through MCP. On npm, or as a desktop app."
+    }
+  ]
+}

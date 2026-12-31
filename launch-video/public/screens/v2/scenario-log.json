@@ -1,0 +1,26 @@
+[
+ {
+  "agent": "wait",
+  "text": "Job job_gvzf4runkk4g (promotion) succeeded, step Completed. Screen: http://127.0.0.1:3000/projects/33f89284-9fa7-426c-af4a-06275147efe3/pipeline."
+ },
+ {
+  "agent": "wait",
+  "text": "Job job_spedzwxqtrc7 (promotion) succeeded, step Deploying. Screen: http://127.0.0.1:3000/projects/33f89284-9fa7-426c-af4a-06275147efe3/pipeline."
+ },
+ {
+  "agent": "wait",
+  "text": "Job job_sfjebbvpz4sc is awaiting approval. Next: ask the user to approve in OpenDeployer at http://127.0.0.1:3000/approvals/AP0001. Screen: http://127.0.0.1:3000/approvals/AP0001."
+ },
+ {
+  "agent": "wait",
+  "text": "Job job_sfjebbvpz4sc (promotion) succeeded, step Completed. Screen: http://127.0.0.1:3000/projects/33f89284-9fa7-426c-af4a-06275147efe3/pipeline."
+ },
+ {
+  "agent": "wait",
+  "text": "Job job_amqn2ms4it4p (promotion) succeeded, step Completed. Screen: http://127.0.0.1:3000/projects/33f89284-9fa7-426c-af4a-06275147efe3/pipeline."
+ },
+ {
+  "agent": "wait",
+  "text": "Job job_2gb35cn4p4rl is awaiting approval. Next: ask the user to approve in OpenDeployer at http://127.0.0.1:3000/approvals/AP0002. Screen: http://127.0.0.1:3000/approvals/AP0002."
+ }
+]

@@ -35,5 +35,5 @@ export default defineConfig([
       'no-restricted-imports': ['error', { paths: sqliteLibraryPaths }],
     },
   },
-  globalIgnores(['.next/**', 'out/**', 'build/**', 'dist/**', 'next-env.d.ts']),
+  globalIgnores(['.next/**', 'out/**', 'build/**', 'dist/**', 'next-env.d.ts', 'launch-video/**']),
 ])

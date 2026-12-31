@@ -35,3 +35,10 @@ next-env.d.ts
 
 # Playwright MCP screenshots and logs
 /.playwright-mcp/
+
+# Launch and demo videos: commit the Remotion source, not renders or licensed audio
+/launch-video/node_modules/
+/launch-video/out/
+/launch-video/stills/
+/launch-video/public/audio/*.mp3
+/demo-video/

@@ -1,0 +1,26 @@
+{
+  "voice": "cjVigY5qzO86Huf0OWal",
+  "model": "eleven_v4",
+  "lines": [
+    {
+      "id": "s1",
+      "text": "Every Salesforce release starts with a pile of changes."
+    },
+    {
+      "id": "s2",
+      "text": "Today, you copy them into a change set, deploy, and hope nothing's missing."
+    },
+    {
+      "id": "s3",
+      "text": "With OpenDeployer, your AI agent ships it through MCP. It finds the changes, runs the tests, and deploys."
+    },
+    {
+      "id": "s4",
+      "text": "Production waits for you. The agent can't approve. You can."
+    },
+    {
+      "id": "s5",
+      "text": "OpenDeployer. Rapid Salesforce delivery, automated through MCP."
+    }
+  ]
+}
